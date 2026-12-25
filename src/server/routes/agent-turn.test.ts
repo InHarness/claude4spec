@@ -3666,35 +3666,37 @@ describe('runAgentTurn — transagent-tools only on a top-level chat thread (2.1
     expect(prompt).toMatch(/<mcp name="c4s-tools"/);
   });
 
-  /**
-   * Rozjazd kodu ze specyfikacją (brief pkt 10; M44 `sf7rtxwi`, AC
-   * `ac-watek-context-type-chat-z-parent-thre`, `ac-watek-dziecko-w-typie-ktorego-wiersz`):
-   * on a project of type spec a child (and a delegated) chat thread still mounts
-   * transagent-tools — the turn's cell filter reads no `parentThreadId` and the
-   * companions keep the server. Skipped until the code follows the specification.
-   */
-  it.skip('[ac:ac-watek-context-type-chat-z-parent-thre] a context_type=\'chat\' thread with parent_thread_id IS NULL and delegated_by IS NULL has transagent-tools mounted (runTransagent resolvable); a child or delegated chat thread does not', async () => {
+  it('[ac:ac-watek-context-type-chat-z-parent-thre] a context_type=\'chat\' thread with parent_thread_id IS NULL and delegated_by IS NULL has transagent-tools mounted (runTransagent resolvable); a delegated chat thread does not', async () => {
     const top = await turnFor('chat', { parentThreadId: null, delegatedBy: null });
     expect(top.mounted).toContain('transagent-tools');
     // `<tooling>` is derived from the post-gate mount's own tool lists.
     // 2.1.18 — the server also carries the orchestrator's `list_patches`.
     expect(top.prompt).toMatch(/<mcp name="transagent-tools">[^<]*\brunTransagent\b[^<]*<\/mcp>/);
 
-    // The condition is part of the criterion: the same `chat` row with a parent is stripped.
-    const child = await turnFor('chat', { parentThreadId: 'parent-1' });
-    expect(child.mounted).not.toContain('transagent-tools');
-    expect(child.prompt).not.toMatch(/<mcp name="transagent-tools"/);
-    // 2.1.193 (M44 `3f5ej79s`): and so is a top-level thread carrying the delegation marker.
+    // 2.1.193 (M44 `3f5ej79s`): a top-level thread carrying the delegation marker is stripped —
+    // the delegated-thread modifier subtracts `threads:dispatch` and the companions follow it.
     const delegated = await turnFor('chat', { parentThreadId: null, delegatedBy: 'ws/proj/caller' });
     expect(delegated.mounted).not.toContain('transagent-tools');
     expect(delegated.prompt).not.toMatch(/<mcp name="transagent-tools"/);
   });
 
-  // Rozjazd kodu ze specyfikacją (brief pkt 10; M44 `sf7rtxwi`, AC `ac-runtransagent-wywolany-w-watku-dziecku`):
-  // a child chat thread of a spec project still mounts transagent-tools.
-  it.skip('[ac:ac-runtransagent-wywolany-w-watku-dziecku] runTransagent in a child thread (parent_thread_id IS NOT NULL) is impossible: transagent-tools is not mounted in a banka runtime, whatever its context type — recursion depth stays at most 1', async () => {
+  /**
+   * Rozjazd kodu ze specyfikacją (brief pkt 10; M44 `sf7rtxwi`, AC
+   * `ac-watek-context-type-chat-z-parent-thre`): a chat thread carrying ONLY
+   * `parent_thread_id` (no `delegated_by`, no `workflow_step_pin`) still mounts
+   * transagent-tools, because the code has no turn modifier for such a thread —
+   * `src/server/access/turn-modifiers.ts` l. 8–13 knows plan mode, consultation
+   * turn, workflow sub-thread (by `workflow_step_pin`) and delegated thread (by
+   * `delegated_by`) only. Skipped until the code follows the specification.
+   */
+  it.skip('[ac:ac-watek-context-type-chat-z-parent-thre] a context_type=\'chat\' thread with only parent_thread_id set has no transagent-tools mounted', async () => {
+    const child = await turnFor('chat', { parentThreadId: 'parent-1' });
+    expect(child.mounted).not.toContain('transagent-tools');
+    expect(child.prompt).not.toMatch(/<mcp name="transagent-tools"/);
+  });
+
+  it('[ac:ac-runtransagent-wywolany-w-watku-dziecku] a top-level chat thread has transagent-tools; a child patch or codebase_chat thread has no runTransagent', async () => {
     for (const [contextType, opts] of [
-      ['chat', {}],
       ['patch', { patchPath: 'p.md' }],
       ['codebase_chat', { briefPath: 'b.md' }],
     ] as const) {
@@ -3704,9 +3706,19 @@ describe('runAgentTurn — transagent-tools only on a top-level chat thread (2.1
       expect(child.prompt, contextType).not.toMatch(/<mcp name="[^"]*">[^<]*\brunTransagent\b/);
       expect(JSON.stringify(hoisted.lastExecute?.allowedTools ?? []), contextType).not.toContain('runTransagent');
     }
-    // Depth 0 does have it — the gate is the parent column, not the tool being gone.
+    // Depth 0 does have it.
     const top = await turnFor('chat', { parentThreadId: null });
     expect(top.mounted).toContain('transagent-tools');
+  });
+
+  // Rozjazd kodu ze specyfikacją (brief pkt 10; M44 `sf7rtxwi`, AC `ac-runtransagent-wywolany-w-watku-dziecku`):
+  // a chat thread carrying only `parent_thread_id` still mounts transagent-tools — the code has no
+  // turn modifier for a thread with only `parent_thread_id` (src/server/access/turn-modifiers.ts l. 8–13).
+  it.skip('[ac:ac-runtransagent-wywolany-w-watku-dziecku] runTransagent in a chat thread with only parent_thread_id is impossible: transagent-tools is not mounted', async () => {
+    const child = await turnFor('chat', { parentThreadId: 'parent-1' });
+    expect(child.mounted).not.toContain('transagent-tools');
+    expect(child.prompt).not.toMatch(/<mcp name="[^"]*">[^<]*\brunTransagent\b/);
+    expect(JSON.stringify(hoisted.lastExecute?.allowedTools ?? [])).not.toContain('runTransagent');
   });
 
   it('[ac:ac-watek-context-type-patch-ma-zamontowa-2] a context_type=\'patch\' thread has c4s-tools mounted', async () => {
@@ -3758,19 +3770,26 @@ describe('runAgentTurn — transagent-tools only on a top-level chat thread (2.1
     expect(prompt).toContain('<mcp name="patch-tools">get_patch, mark_patch_applied</mcp>');
   });
 
-  // Rozjazd kodu ze specyfikacją (brief pkt 10; M05 `iatop5pj`, M44 `sf7rtxwi`): a child chat
-  // thread of a spec project still lists list_plans on transagent-tools.
-  it.skip('[section:iatop5pj] a top-level chat thread has list_plans on transagent-tools; a child chat thread and a patch thread do not, and plan-tools carries no list', async () => {
+  it('[section:iatop5pj] a top-level chat thread has list_plans on transagent-tools; a delegated chat thread and a patch thread do not, and plan-tools carries no list', async () => {
     // 2.1.18 (M10 `m10mcp00`, M44 `3f5ej79s`, M05 `iatop5pj`) — the orchestrator's plan picker.
     const top = await turnFor('chat', { parentThreadId: null });
     expect(top.prompt).toMatch(/<mcp name="transagent-tools">[^<]*\blist_plans\b[^<]*<\/mcp>/);
     expect(top.prompt).not.toMatch(/<mcp name="plan-tools">[^<]*\blist_plans\b/);
 
-    const child = await turnFor('chat', { parentThreadId: 'parent-1' });
-    expect(child.prompt).not.toMatch(/<mcp name="[^"]*">[^<]*\blist_plans\b/);
+    // The companion follows `threads:dispatch` out through the delegated-thread modifier.
+    const delegated = await turnFor('chat', { parentThreadId: null, delegatedBy: 'ws/proj/caller' });
+    expect(delegated.prompt).not.toMatch(/<mcp name="[^"]*">[^<]*\blist_plans\b/);
 
     const patch = await turnFor('patch', { patchPath: 'p.md' });
     expect(patch.prompt).not.toMatch(/<mcp name="[^"]*">[^<]*\blist_plans\b/);
+  });
+
+  // Rozjazd kodu ze specyfikacją (brief pkt 10; M05 `iatop5pj`, M44 `sf7rtxwi`): a chat thread
+  // carrying only `parent_thread_id` still lists list_plans on transagent-tools — the code has no
+  // turn modifier for a thread with only `parent_thread_id` (src/server/access/turn-modifiers.ts l. 8–13).
+  it.skip('[section:iatop5pj] a chat thread with only parent_thread_id has no list_plans', async () => {
+    const child = await turnFor('chat', { parentThreadId: 'parent-1' });
+    expect(child.prompt).not.toMatch(/<mcp name="[^"]*">[^<]*\blist_plans\b/);
   });
 
   it('[ac:ac-list-briefs-wywolane-w-watku-codebase] [section:01ytpznn] a codebase_chat thread — with a pinned brief or without one — has list_briefs on brief-tools, with the five brief operations; transagent-tools no longer carries it', async () => {
@@ -5999,9 +6018,7 @@ describe('runAgentTurn — the turn argument: host pool, handler servers, profil
     }
   });
 
-  // Rozjazd kodu ze specyfikacją (brief pkt 10; M44 `sf7rtxwi`, AC `ac-watek-dziecko-w-typie-ktorego-wiersz`):
-  // on a project of type spec a delegated or child chat thread still mounts transagent-tools.
-  it.skip('[ac:ac-watek-dziecko-w-typie-ktorego-wiersz] a delegated thread of a type whose row names the orchestrator (chat) has transagent-tools stripped — delegated_by describes the thread, and the thread marker wins over the row', async () => {
+  it('[ac:ac-watek-dziecko-w-typie-ktorego-wiersz] a delegated thread of a type whose row names the orchestrator (chat) has transagent-tools stripped — delegated_by describes the thread, and the thread marker wins over the row', async () => {
     // The row: chat has the cell `threads:dispatch`.
     expect(CONTEXT_TYPE_REGISTRY.chat.cells.self).toContain('threads:dispatch');
     const top = await turnFor('chat', { parentThreadId: null });
@@ -6010,7 +6027,12 @@ describe('runAgentTurn — the turn argument: host pool, handler servers, profil
     const delegated = await turnFor('chat', { parentThreadId: null, delegatedBy: 'ws/proj/caller' });
     expect(delegated.mounted).not.toContain('transagent-tools');
     expect(delegated.prompt).not.toMatch(/<mcp name="transagent-tools"/);
-    // Nor does a workflow sub-thread (parent_thread_id).
+  });
+
+  // Rozjazd kodu ze specyfikacją (brief pkt 10; M44 `sf7rtxwi`, AC `ac-watek-dziecko-w-typie-ktorego-wiersz`):
+  // a chat thread carrying only `parent_thread_id` (no `delegated_by`, no `workflow_step_pin`) still mounts
+  // transagent-tools — the code has no turn modifier for such a thread (src/server/access/turn-modifiers.ts l. 8–13).
+  it.skip('[ac:ac-watek-dziecko-w-typie-ktorego-wiersz] a chat thread with only parent_thread_id has transagent-tools stripped', async () => {
     const child = await turnFor('chat', { parentThreadId: 'parent-1' });
     expect(child.mounted).not.toContain('transagent-tools');
   });
@@ -6649,7 +6671,13 @@ describe('runAgentTurn — plugin tool cells in a pages_reader thread (2.2.8, cr
 describe('runAgentTurn — servers of a turn per row × project type', () => {
   async function inventoryFor(
     contextType: string,
-    opts: { parentThreadId?: string | null; planMode?: boolean; slug?: string; briefPath?: string | null } = {},
+    opts: {
+      parentThreadId?: string | null;
+      delegatedBy?: string | null;
+      planMode?: boolean;
+      slug?: string;
+      briefPath?: string | null;
+    } = {},
   ): Promise<Map<string, string[]>> {
     const { createEntityToolsServer } = await import('../mcp/entity-tools.js');
     const { createReferenceToolsServer } = await import('../mcp/reference-tools.js');
@@ -6708,12 +6736,14 @@ describe('runAgentTurn — servers of a turn per row × project type', () => {
       patchPath: string | null;
       briefPath: string | null;
       parentThreadId: string | null;
+      delegatedBy: string | null;
       planMode: boolean;
     };
     thread.contextType = contextType;
     thread.patchPath = contextType === 'patch' ? 'p.md' : null;
     thread.briefPath = contextType === 'codebase_chat' ? (opts.briefPath === undefined ? 'b.md' : opts.briefPath) : null;
     thread.parentThreadId = opts.parentThreadId ?? null;
+    thread.delegatedBy = opts.delegatedBy ?? null;
     thread.planMode = opts.planMode ?? false;
     await runAgentTurn(deps, input);
     const prompt = String(hoisted.lastExecute?.systemPrompt);
@@ -6744,13 +6774,21 @@ describe('runAgentTurn — servers of a turn per row × project type', () => {
     expect(inv.get('transagent-tools')).not.toContain('list_briefs');
   });
 
-  it('[section:iatop5pj] chat × spec in plan mode keeps the same servers', async () => {
+  it('[section:sf7rtxwi] chat × spec in plan mode: ask, transagent-tools and read servers stay; spec-skill-tools goes', async () => {
     const inv = await inventoryFor('chat', { planMode: true });
     expectServers(
       inv,
-      ['c4s-tools', 'entity-tools', 'reference-tools', 'release-tools'],
-      ['brief-tools', 'dispatch-tools', 'patch-tools', 'code-tools', 'implementation-tools'],
+      ['c4s-tools', 'transagent-tools', 'entity-tools', 'reference-tools', 'release-tools'],
+      ['spec-skill-tools', 'brief-tools', 'dispatch-tools', 'patch-tools', 'code-tools', 'implementation-tools'],
     );
+    expect(inv.get('c4s-tools')).toContain('ask');
+    expect(inv.get('transagent-tools')).toContain('runTransagent');
+  });
+
+  it('[section:sf7rtxwi] [ac:ac-watek-dziecko-w-typie-ktorego-wiersz] a delegated thread of chat × spec keeps ask and has no transagent-tools or dispatch-tools', async () => {
+    const inv = await inventoryFor('chat', { delegatedBy: 'ws/proj/caller' });
+    expectServers(inv, ['c4s-tools'], ['transagent-tools', 'dispatch-tools']);
+    expect(inv.get('c4s-tools')).toContain('ask');
   });
 
   it('[section:sf7rtxwi] a child thread of chat × spec keeps ask and has no dispatch-tools', async () => {
@@ -6760,7 +6798,8 @@ describe('runAgentTurn — servers of a turn per row × project type', () => {
   });
 
   // Rozjazd kodu ze specyfikacją (brief pkt 10; M44 `sf7rtxwi`, AC `ac-watek-dziecko-w-typie-ktorego-wiersz`):
-  // a child chat thread of a spec project still mounts transagent-tools.
+  // a chat thread carrying only `parent_thread_id` (no `delegated_by`, no `workflow_step_pin`) still mounts
+  // transagent-tools — the code has no turn modifier for such a thread (src/server/access/turn-modifiers.ts l. 8–13).
   it.skip('[section:sf7rtxwi] [ac:ac-watek-dziecko-w-typie-ktorego-wiersz] a child thread of chat × spec has no transagent-tools with its companions', async () => {
     const inv = await inventoryFor('chat', { parentThreadId: 'parent-1' });
     expectServers(inv, [], ['transagent-tools']);
