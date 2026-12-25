@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import type { ChatMessage, TransagentChildRef } from '../../shared/entities.js';
+import type { ChatMessage } from '../../shared/entities.js';
 import type { UserInputRequest } from '@inharness-ai/agent-adapters';
 import {
   questionClosedBy,
@@ -14,14 +14,16 @@ import {
  * the call's `tool_result`, whose answer carries `project`, `threadId` and the
  * turn marker `turnMessageId`. Old delegations carry `threadId` only (current
  * project, whole thread); a result naming no thread stays a plain tool card.
+ * The panel's `contextType` comes from the call's `input.contextType` alone,
+ * `'default'` when absent — no column of the delegated thread is read.
  */
 describe('reconstructTransagents (2.1.193)', () => {
-  const toolUse = (toolId: string, contextType = 'chat'): ChatMessage =>
+  const toolUse = (toolId: string, contextType: string | null = 'chat'): ChatMessage =>
     ({
       role: 'tool_use',
       toolName: TRANSAGENT_TOOL_NAME,
       toolId,
-      content: JSON.stringify({ input: { contextType, message: 'go' } }),
+      content: JSON.stringify({ input: contextType === null ? { message: 'go' } : { contextType, message: 'go' } }),
     }) as unknown as ChatMessage;
   const toolResult = (toolId: string, body: Record<string, unknown>, isError = false): ChatMessage =>
     ({
@@ -38,18 +40,34 @@ describe('reconstructTransagents (2.1.193)', () => {
       toolResult('tu_cont', { project: 'other', threadId: 'thr', turnMessageId: 25, summary: 's' }),
     ];
 
-    expect(reconstructTransagents(rows, [])).toEqual([
+    expect(reconstructTransagents(rows)).toEqual([
       { toolUseId: 'tu_spawn', childThreadId: 'thr', contextType: 'chat', status: 'completed', project: 'other', turnMessageId: 10 },
       { toolUseId: 'tu_cont', childThreadId: 'thr', contextType: 'chat', status: 'completed', project: 'other', turnMessageId: 25 },
     ]);
   });
 
   it('an old delegation: threadId without project and marker — the current project, the whole thread', () => {
-    const rows = [toolUse('tu_old'), toolResult('tu_old', { threadId: 'row_old', summary: 's' })];
-    const children: TransagentChildRef[] = [{ id: 'row_old', spawnedByToolUseId: 'tu_old', contextType: 'patch' }];
+    const rows = [toolUse('tu_old'), toolResult('tu_old', { threadId: 'thr_old', summary: 's' })];
 
-    expect(reconstructTransagents(rows, children)).toEqual([
-      { toolUseId: 'tu_old', childThreadId: 'row_old', contextType: 'patch', status: 'completed', project: null, turnMessageId: null },
+    expect(reconstructTransagents(rows)).toEqual([
+      { toolUseId: 'tu_old', childThreadId: 'thr_old', contextType: 'chat', status: 'completed', project: null, turnMessageId: null },
+    ]);
+  });
+
+  it('contextType comes from the call input.contextType and defaults to "default"', () => {
+    const rows = [
+      toolUse('tu_patch', 'patch'),
+      toolResult('tu_patch', { project: 'p', threadId: 't1', turnMessageId: 1, summary: 's' }),
+      toolUse('tu_none', null),
+      toolResult('tu_none', { project: 'p', threadId: 't2', turnMessageId: 2, summary: 's' }),
+      toolUse('tu_empty', ''),
+      toolResult('tu_empty', { project: 'p', threadId: 't3', turnMessageId: 3, summary: 's' }),
+    ];
+
+    expect(reconstructTransagents(rows).map((e) => [e.toolUseId, e.contextType])).toEqual([
+      ['tu_patch', 'patch'],
+      ['tu_none', 'default'],
+      ['tu_empty', 'default'],
     ]);
   });
 
@@ -63,11 +81,8 @@ describe('reconstructTransagents (2.1.193)', () => {
       toolResult('tu_refused', { error: 'x', code: 'VALIDATION' }, true),
       toolUse('tu_live'),
     ];
-    const children: TransagentChildRef[] = [
-      { id: 'row_legacy', spawnedByToolUseId: 'tu_legacy_failed', contextType: 'patch' },
-    ];
 
-    expect(reconstructTransagents(rows, children)).toEqual([
+    expect(reconstructTransagents(rows)).toEqual([
       { toolUseId: 'tu_failed', childThreadId: 't', contextType: 'chat', status: 'error', project: 'p', turnMessageId: 3 },
     ]);
   });

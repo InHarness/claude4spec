@@ -10,7 +10,6 @@ import type {
   ChatSubagentTask,
   ChatThread,
   ChatThreadDetail,
-  TransagentChildRef,
 } from '../../shared/entities.js';
 import { isMainModelEvent } from '../../shared/agent-turn.js';
 import { parseServerTime } from './elapsed.js';
@@ -1164,7 +1163,7 @@ export function useChat({ serverUrl = '', threadId, onThreadCreated, onThreadMis
         // runTransagent tool_use+tool_result rows. In-flight children are not
         // reconstructed here — the live join replays `transagent_started` which
         // re-adds them via onEvent.
-        setTransagents(reconstructTransagents(thread.messages, thread.childThreads ?? []));
+        setTransagents(reconstructTransagents(thread.messages));
         // M53 (F5 / cold reload): rebuild the background-task panel from persisted
         // rows. In-flight ('running') entries dedup against the live replay's
         // `background_task_started` (onEvent upserts by taskId).
@@ -1423,13 +1422,12 @@ function transagentContextTypeOf(toolUseContent: string): string | null {
  * the project it lies in. An old delegation's result carries `threadId` without
  * `project` (the current project) and without a marker (the whole thread: it had
  * one thread per call). A result naming no thread stays a plain tool card that
- * shows its error; the old column pair (`childThreads`) only names the value of
- * an old delegation's thread.
+ * shows its error. The panel's `contextType` comes from the call's own
+ * `input.contextType`, `'default'` when absent.
  * Calls without a tool_result are in flight and left to the live
  * `transagent_started` replay.
  */
-export function reconstructTransagents(rows: ChatMessageRow[], children: TransagentChildRef[]): TransagentEntry[] {
-  const childBySpawn = new Map(children.map((c) => [c.spawnedByToolUseId, c]));
+export function reconstructTransagents(rows: ChatMessageRow[]): TransagentEntry[] {
   const out: TransagentEntry[] = [];
   for (const row of rows) {
     if (row.role !== 'tool_use' || row.toolName !== TRANSAGENT_TOOL_NAME || !row.toolId) continue;
@@ -1439,11 +1437,10 @@ export function reconstructTransagents(rows: ChatMessageRow[], children: Transag
     // A result naming no thread (a refusal before founding, an old failed
     // delegation) stays the plain tool card, which shows the error.
     if (anchor.threadId === null) continue;
-    const child = childBySpawn.get(row.toolId);
     out.push({
       toolUseId: row.toolId,
       childThreadId: anchor.threadId,
-      contextType: child?.contextType ?? transagentContextTypeOf(row.content) ?? 'default',
+      contextType: transagentContextTypeOf(row.content) ?? 'default',
       status: anchor.isError ? 'error' : 'completed',
       project: anchor.project,
       turnMessageId: anchor.turnMessageId,

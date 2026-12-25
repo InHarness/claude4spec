@@ -104,7 +104,7 @@ const toolResult = (toolId: string, threadId: string, turnMessageId: number): Ch
 describe('F5 — the parent restores the banka panel (M46)', () => {
   it('[ac:ac-po-reloadzie-f5-rodzic-odtwarza-panel] [ac:ac-f5-na-watku-wolajacym-po-turze-zlecon] a running delegation re-joins the delegated thread\'s live stream; a finished one renders the history narrowed to its turn', async () => {
     const rows = [toolUse('tu_1'), toolResult('tu_1', 'child-row', 1)];
-    const [entry] = reconstructTransagents(rows, []);
+    const [entry] = reconstructTransagents(rows);
     expect(entry).toMatchObject({ toolUseId: 'tu_1', childThreadId: 'child-row', turnMessageId: 1, project: null });
 
     // Running: the nested live-join succeeds and the persisted rows are not read.
