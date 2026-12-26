@@ -120,7 +120,40 @@ describe('INTERACTION_RULES', () => {
     expect(rules).toContain('You hold no file, shell or web built-in tools.');
     expect(rules).toContain('The one built-in group you keep is delegation, and it reaches diff-explore only');
     expect(rules).toContain('use it solely to hand slices of a release delta to diff-explore');
-    expect(rules).toContain('You change no code: no source file, no branch, no commit.');
+    expect(rules).toContain('You change no code: no source file, no branch; the only commit is the release commit of this project, after consent.');
+    expect(rules).not.toContain('no branch, no commit.');
+  });
+
+  /**
+   * 2.2.38 (M74 `aaico1m4`, `z88ybqlk`, `wyusbska`, `qok1sl39`): with explicit consent a
+   * turn may release this project. The `Release:` section is the brief's English
+   * proposal (the snippet does not carry these rules in 2.2.38). The rules rest on
+   * M17 (release, release commit, RELEASE_WORKFLOW_RUNNING) and M43 (consent rule).
+   */
+  it('[section:aaico1m4] [ac:ac-reguly-trybu-codebase-chat-mowia-ze-r] [ac:ac-reguly-trybu-codebase-chat-mowia-ze-z] codebase_chat: release_create only after explicit consent, by the consent rule that also leaves the name and description to the agent', () => {
+    const rules = INTERACTION_RULES.codebase_chat;
+    expect(rules).toContain('With explicit consent, a turn may also release this project.');
+    expect(rules).toContain(
+      "  - Call release_create or release_update only after a person's explicit consent, by the consent rule in the description of release_create; it also says when you set the release name and description yourself and what a dispatched thread answers with. In this mode a write of a brief also changes the scope of a release.",
+    );
+    expect(rules.indexOf('Release:\n')).toBeGreaterThan(rules.indexOf('Brief:\n'));
+    expect(rules.indexOf('Release:\n')).toBeLessThan(rules.indexOf('Turn invariant:\n'));
+  });
+
+  it('[section:aaico1m4] [section:z88ybqlk] [ac:ac-reguly-trybu-codebase-chat-mowia-ze-p] codebase_chat: the node prompt of a workflow sub-thread is consent for briefs, not for a release', () => {
+    const rules = INTERACTION_RULES.codebase_chat;
+    expect(rules).toContain('  - In a workflow sub-thread the node prompt is the consent for briefs: you ask no one about it,');
+    expect(rules).toContain('  - In a workflow sub-thread the node prompt is not consent to a release: there you do not call the release operations.');
+  });
+
+  it('[section:aaico1m4] [ac:ac-reguly-trybu-codebase-chat-mowia-ze-p-3] [ac:ac-reguly-trybu-codebase-chat-mowia-ze-p-4] [ac:ac-reguly-trybu-codebase-chat-mowia-ze-p-5] codebase_chat: checks the working tree with get_code_diff from HEAD without to, and with uncommitted changes does not release and reports them', () => {
+    const rules = INTERACTION_RULES.codebase_chat;
+    expect(rules).toContain('  - Before a release, check the working tree of the code roots with get_code_diff with from: "HEAD" and no to.');
+    expect(rules).toContain('A non-empty file list means uncommitted changes: do not release, and report them, because the release commit would commit them.');
+  });
+
+  it('[section:aaico1m4] [ac:ac-reguly-trybu-codebase-chat-mowia-ze-p-2] codebase_chat: on RELEASE_WORKFLOW_RUNNING follows the tool description and does not retry', () => {
+    expect(INTERACTION_RULES.codebase_chat).toContain('  - On RELEASE_WORKFLOW_RUNNING, follow the tool\'s description and do not retry the release.');
   });
 
   /**
@@ -232,7 +265,7 @@ describe('INTERACTION_RULES', () => {
     expect(rules).not.toContain('In a peer turn');
     expect(rules).not.toContain('consult you about how the code really works');
     expect(rules).not.toContain('When you are consulted, you are a leaf');
-    expect(rules).toContain('plus at most one brief by bucket, or a skill package the person asked for.');
+    expect(rules).toContain('plus at most one brief by bucket, a skill package the person asked for, or a release of this project after consent.');
     expect(rules).toContain('No chaining:\n  - Reading the declared specification projects is not a consultation chain.\n  - Leaving a brief is not a consultation chain.');
   });
 
