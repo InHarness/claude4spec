@@ -360,10 +360,11 @@ describe('update_brief textEdits + brief version tools', () => {
     return { isError: res.isError === true, body: JSON.parse(text) as Record<string, any> };
   }
 
-  it('exposes exactly the four brief tools', async () => {
+  // 2.1.151 — plus `list_briefs`, rendered by brief-tools in the thread mount.
+  it('exposes exactly the five brief tools', async () => {
     const { tools } = await client.listTools();
     expect(tools.map((t) => t.name).sort()).toEqual(
-      ['get_brief', 'get_brief_version', 'list_brief_versions', 'update_brief'],
+      ['get_brief', 'get_brief_version', 'list_brief_versions', 'list_briefs', 'update_brief'],
     );
   });
 
@@ -621,7 +622,8 @@ describe('update_brief — entity shape and insert_after_section addressing', ()
     const thread = await connect(BODY);
     const int = (await thread.client.listTools()).tools.find((t) => t.name === 'update_brief')!;
     expect(int).toBeDefined();
-    const entityParams = ['title', 'action', 'content', 'textEdits', 'anchor', 'heading', 'expectedHash', 'changeSummary'];
+    // 2.2.36: plus the founding-only `origin`.
+    const entityParams = ['title', 'origin', 'action', 'content', 'textEdits', 'anchor', 'heading', 'expectedHash', 'changeSummary'];
     // Thread mount: exactly the entity's parameters — no `path` (M21 thread isolation).
     expect(Object.keys(int.inputSchema.properties!).sort()).toEqual([...entityParams].sort());
     // 2.1.151: `expectedHash` is required on every edit of an existing brief, not by the schema.
@@ -1722,8 +1724,7 @@ describe('brief-tools — the get_brief window and the brief catalog rows (2.1.1
         cli: D,
         mcp: {
           kind: 'na',
-          reason:
-            'serwer zewnętrzny nie niesie narzędzia: lista briefów jest powierzchnią użytkownika (UI, `c4s list-briefs`, trasa REST), a agentowo renderuje ją wyłącznie `transagent-tools` w wątku wartości z serwerem orkiestracji',
+          reason: 'projekt z briefami nie ma powierzchni zewnętrznej MCP: ta wymaga stron, których projekt codebase nie ma',
         },
         rest: D,
       },
@@ -1752,7 +1753,7 @@ describe('brief-tools — the get_brief window and the brief catalog rows (2.1.1
     expect(service.listBriefs({ implemented: false }).map((b) => b.path).sort()).toEqual([talk, 'v1-to-v2-big.md'].sort());
   });
 
-  it('[entity:update-brief] update_brief as its record declares it: project, direct, cli n/a with the record\'s reason, the rest direct, file+db+ui-notify, conditionally idempotent, content described both ways, guard required on editing an existing brief, codes BRIEF_NOT_FOUND, BRIEF_CONFLICT, VALIDATION, INVALID_ARGUMENT, IMMUTABLE_FIELD, MISSING_TARGET, MISSING_TITLE, FIND_NOT_FOUND, MATCH_COUNT_MISMATCH, BRIEF_INVALID_FRONTMATTER, rendered by brief-tools · update_brief (internal thread mount; 2.1.121: mcp n/a) — exactly one shape, a missing hash VALIDATION, `replace` idempotent by content while `append` is not, an immutable frontmatter field IMMUTABLE_FIELD, `implemented` immutable for the agent', async () => {
+  it('[entity:update-brief] update_brief as its record declares it: project, direct, cli n/a with the record\'s reason, the rest direct, file+db+ui-notify, conditionally idempotent, content described both ways, guard required on editing an existing brief, founding-only `origin` (2.2.36), codes BRIEF_NOT_FOUND, BRIEF_CONFLICT, VALIDATION, INVALID_ARGUMENT, IMMUTABLE_FIELD, MISSING_TARGET, MISSING_TITLE, FIND_NOT_FOUND, MATCH_COUNT_MISMATCH, BRIEF_INVALID_FRONTMATTER, BRIEF_SAME_RELEASE, BRIEF_WINDOW_REVERSED, SPEC_PROJECT_UNAVAILABLE, RELEASE_NOT_FOUND, rendered by brief-tools · update_brief (internal thread mount; 2.1.121: mcp n/a) — exactly one shape, a missing hash VALIDATION, `replace` idempotent by content while `append` is not, an immutable frontmatter field IMMUTABLE_FIELD, `implemented` immutable for the agent', async () => {
     const op = expectOperationRecord({
       nazwa: 'update_brief',
       channels: {
@@ -1775,11 +1776,16 @@ describe('brief-tools — the get_brief window and the brief catalog rows (2.1.1
         'FIND_NOT_FOUND',
         'MATCH_COUNT_MISMATCH',
         'BRIEF_INVALID_FRONTMATTER',
+        // 2.2.36: the founding call's optional origin, validated like create_brief.
+        'BRIEF_SAME_RELEASE',
+        'BRIEF_WINDOW_REVERSED',
+        'SPEC_PROJECT_UNAVAILABLE',
+        'RELEASE_NOT_FOUND',
       ],
       narzedzia: { internal: ['brief-tools-update-brief'] },
     });
     expect(Object.keys(op.inputSchema).sort()).toEqual(
-      ['action', 'anchor', 'changeSummary', 'content', 'expectedHash', 'heading', 'path', 'textEdits', 'title'],
+      ['action', 'anchor', 'changeSummary', 'content', 'expectedHash', 'heading', 'origin', 'path', 'textEdits', 'title'],
     );
     // `guard: wymagany` on editing an existing brief (2.1.151): the schema field is
     // optional only because the founding call carries none — on a pinned brief a
@@ -1921,8 +1927,9 @@ describe('brief-tools — the get_brief window and the brief catalog rows (2.1.1
       channels: {
         internal: {
           kind: 'na',
+          // 2.2.36 — the `create-brief` record's `powody.internal`, verbatim.
           reason:
-            'tura wątku `brief` jest zakotwiczona w jednym artefakcie i pisze jego treść; powołanie kolejnego briefu nie jest czynnością autora briefu',
+            'agent zakłada brief pierwszym zapisem briefu z tytułem w swoim wątku, który przypina brief do tego wątku; osobna operacja zakładania dałaby brief bez wątku albo z cudzym. Brak kanału nie odbiera agentowi okna, bo okno niesie wariant zakładania zapisu briefu',
         },
         cli: D,
         mcp: NO_MCP_SURFACE,
