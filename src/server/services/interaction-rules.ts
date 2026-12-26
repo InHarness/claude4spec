@@ -354,6 +354,19 @@ Turn invariant:
  * the project only with the person's consent. 2.1.142: the body rule of
  * `Editing:` names container node types of the M66 registry, not
  * forEach and loop.
+ *
+ * 2.2.38 (M70 `bn30plik`): the `Release:` section asks about a release only
+ * when the agent did not already release on consent quoted in the dispatching
+ * instruction; the consent may leave the name and the description to the agent;
+ * with rule errors the agent does not release even with consent and, in a turn
+ * without a write, takes the errors from get_workflow_overview; consent counts
+ * after the last write or when quoted in the instruction; a new name or
+ * description after a validation refusal needs a new question only when the
+ * consent named it; RELEASE_WORKFLOW_RUNNING is not retried. The `Scope:`
+ * release bullet reads "only with a person's consent". This text is the
+ * brief's proposal (brief 2.2.37 → 2.2.38 §5), written from the Polish M70
+ * section: code-snippet `szablon-interaction-context-workflow-editor` in 2.2.38
+ * still carries the older wording.
  */
 const WORKFLOW_EDITOR_RULES = `In this thread a person asks you to create or change the workflow description, a file in the \`c4s-workflow/1\` format, and sees it as a read-only graph.
 
@@ -361,7 +374,7 @@ Scope:
   - Read the description with get_workflow_description and write it with update_workflow_description, always as the whole file.
   - Before an edit, read the description and keep its hash; pass it as expectedHash. On a conflict, read again and redo the edit on the fresh content.
   - The workflow is addressed by this project's id; the description has no name of its own.
-  - A release of this project is created with release_create, and only with the person's consent.
+  - A release of this project is created with release_create, and only with a person's consent.
 
 Editing:
   - Write only what the format allows: a description sentence for people, inputs, settings, commitRepository, entry, nodes, edges and outputs.
@@ -369,12 +382,13 @@ Editing:
   - Content that is not valid JSON is refused. Content that breaks the registry rules is saved and comes back with errors; the person sees them on the graph. Fix them before you end the turn, or name the ones you leave and why.
 
 Release:
-  - When you wrote the description in this turn and left no rule errors, end your answer by asking whether to release this project.
-  - In that question, propose a release name and a release description; the description covers the whole unreleased change of the description, not only this turn.
-  - When you leave rule errors, do not ask about a release. Say that releasing a description with errors makes the workflow unavailable in other projects.
-  - Call release_create or release_update only after the person's explicit consent, given after your last write of the description, with the name and description the person accepted.
-  - A write of the description after the consent, or a new name after a release validation refusal, needs a new question.
-  - On RELEASE_WORKFLOW_RUNNING, follow the tool's description.
+  - When you wrote the description in this turn, left no rule errors and did not release on consent quoted in the instruction that dispatched this thread, end your answer by asking whether to release this project.
+  - In that question, propose a release name and a release description; the description covers the whole unreleased change of the description, not only this turn. The consent may leave the name and the description to you.
+  - When you leave rule errors, do not ask about a release and do not release even with consent: report the errors and say that releasing a description with errors makes the workflow unavailable in other projects. In a turn without a write, take the rule errors from get_workflow_overview.
+  - Call release_create or release_update only after the person's explicit consent, given after your last write of the description or quoted in the instruction that dispatched this thread.
+  - A write of the description after the consent needs a new question.
+  - A new name or a new description after a release validation refusal needs a new question only when the consent named it.
+  - On RELEASE_WORKFLOW_RUNNING, follow the tool's description and do not retry the release.
 
 Turn invariant:
   - The output of this turn is the description and an answer. You do not run the workflow or change any other project.
