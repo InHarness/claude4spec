@@ -14,7 +14,13 @@
  *   refuses (M44 `8rnqx0vu`).
  * - The row names no servers (2.2.8, M44 `7q3ny9bb`): its tools come from its
  *   cells. Without `threads:dispatch` the conversation opens no child threads
- *   (`runTransagent` is absent, M46 `exchr4q9`). The engine tools of a workflow
+ *   (`runTransagent` is absent, M46 `exchr4q9`); its only delegation is spawning
+ *   `diff-explore`.
+ * - `releases:write` in `self` (2.2.38, M74 `t6h0l0p3`, `aaico1m4`): the release
+ *   of the own project after consent — `release_create` / `release_update` are in
+ *   the turn outside plan mode. The release commit is the mode's ONLY git write;
+ *   it stages the `sources` root, as in every other project type (M62 `fxwttx2v`,
+ *   M17 `ue08e9a1`). The agent still writes no code and switches no branch. The engine tools of a workflow
  *   node come from the pin (M66 `8icfbtzp`); in such a sub-thread `ask` stays,
  *   since the row has `consultations:dispatch` toward others.
  * - `Postura: niedostępna` — the agent changes no code; the brief comes as an
@@ -45,9 +51,12 @@ export const CODEBASE_CHAT_ROW: ContextTypeRow = {
   owner: 'M74',
   moduleRequires: CODEBASE_CHAT_MODULE_REQUIRES,
   requires: [],
-  // 2.2.8 (brief §3.1): no `threads:dispatch`, so `runTransagent` is absent.
+  // 2.2.8 (brief §3.1): no `threads:dispatch`, so `runTransagent` is absent and
+  // the only delegation is `diff-explore`. 2.2.38 (M74 `t6h0l0p3`): `releases:write`
+  // for the own project's release after consent — the release commit (staging the
+  // `sources` root) is the only git write of this mode.
   cells: {
-    self: ['*:read', 'briefs:write', 'skills:write'],
+    self: ['*:read', 'briefs:write', 'releases:write', 'skills:write'],
     others: ['consultations:dispatch', 'releases:read'],
     except: [
       { operation: 'list_commands', reason: 'project commands belong to a brief implementation' },

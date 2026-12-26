@@ -820,7 +820,8 @@ describe('brief-tools — one tool per internal brief operation', () => {
     for (const op of briefOps) expect(onServer, op).toContain(op);
     // 2.2.8 (M44 `7q3ny9bb`): no row names the server; the codebase_chat row passes
     // `briefs:write` (2.1.151: it replaces `brief`), `pages_reader` does not.
-    expect(CONTEXT_TYPE_REGISTRY.codebase_chat.cells.self).toContain('briefs:write');
+    // 2.2.38 (M74 `t6h0l0p3`): self is exactly `*:read`, `briefs:write`, `releases:write`, `skills:write`.
+    expect(CONTEXT_TYPE_REGISTRY.codebase_chat.cells.self).toEqual(['*:read', 'briefs:write', 'releases:write', 'skills:write']);
     expect(rowSelfPasses(CONTEXT_TYPE_REGISTRY.pages_reader, 'briefs', 'write')).toBe(false);
   });
 });
@@ -1480,8 +1481,14 @@ describe('brief-tools — the get_brief window and the brief catalog rows (2.1.1
     // 2.1.121 (M21 `m21ctxreg`): a brief thread has the delta read of the attached
     // specification; the diff-explore subagent reads it. 2.2.8: through the cell
     // `releases:read` toward others of the `codebase_chat` row.
-    expect(CONTEXT_TYPE_REGISTRY.codebase_chat.cells.others).toContain('releases:read');
+    expect(CONTEXT_TYPE_REGISTRY.codebase_chat.cells.others).toEqual(['consultations:dispatch', 'releases:read']);
     expect(toolAdmittedByProfile('codebase_chat', 'spec_project_release_diff')).toBe(true);
+    // 2.2.38 (M74 `t6h0l0p3`, `aaico1m4`): `releases:write` in self — the own project's release
+    // after consent; still no `threads:dispatch`, so no runTransagent.
+    expect(toolAdmittedByProfile('codebase_chat', 'release_create')).toBe(true);
+    expect(toolAdmittedByProfile('codebase_chat', 'release_update')).toBe(true);
+    expect(toolAdmittedByProfile('codebase_chat', 'runTransagent')).toBe(false);
+    expect(CONTEXT_TYPE_REGISTRY.codebase_chat.cells.self).not.toContain('threads:dispatch');
     expect(operationClassOf(CATALOG.require('spec_project_release_diff'))).toBe('read');
 
     // Incremental edits, each armed with the previous answer's hash.
@@ -1580,6 +1587,8 @@ describe('brief-tools — the get_brief window and the brief catalog rows (2.1.1
     // 2.1.128 (M21 `m21ctxreg`): the row's `Grupy wbudowane` column keeps only `delegation`:
     // the turn must still spawn diff-explore, and every other group is taken away.
     expect(CONTEXT_TYPE_REGISTRY.codebase_chat.builtinGroups).toEqual(['delegation']);
+    // 2.2.38: `releases:write` in self changes no group — the release commit is the host's, not a built-in's.
+    expect(CONTEXT_TYPE_REGISTRY.codebase_chat.cells.self).toEqual(['*:read', 'briefs:write', 'releases:write', 'skills:write']);
     const rowDenied = (row: ContextTypeRow) => ALL_TOOL_GROUPS.filter((g) => !(rowKeptGroups(row) as string[]).includes(g));
 
     // The denial holds whether the project's "Block direct file access" flag is on or off.

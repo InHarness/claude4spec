@@ -64,7 +64,7 @@ function server(name: string, tools: Array<string | [string, McpToolOperationCla
 const POOL_FACTORIES: ReadonlyArray<readonly [string, string[]]> = [
   ['entity-tools', ['find_references', 'describe_entity_type']],
   ['reference-tools', ['list_tags', 'create_tag']],
-  ['release-tools', ['release_list', 'release_create']],
+  ['release-tools', ['release_list', 'release_create', 'release_update']],
 ];
 
 /**
@@ -259,6 +259,22 @@ describe('step 1 — a tool is in the turn when its cell passes presence (brief 
     expect(allTools(codebase)).not.toContain('runTransagent');
     expect(names(codebase)).not.toContain('transagent-tools');
     expect(turnOperationPresent(codebaseChat, { parentThreadId: null, capabilities: CODE_CAPS }, 'spawn_child_turn')).toBe(false);
+  });
+
+  it('[section:t6h0l0p3] [section:aaico1m4] 2.2.38: codebase_chat passes releases:write — release-tools carries release_create and release_update outside plan mode; runTransagent stays absent', () => {
+    // The row's self, exactly (M74 `t6h0l0p3`, 2.2.38): nothing but `releases:write` was added.
+    expect(codebaseChat.cells.self).toEqual(['*:read', 'briefs:write', 'releases:write', 'skills:write']);
+    expect(codebaseChat.cells.others).toEqual(['consultations:dispatch', 'releases:read']);
+    for (const op of ['release_create', 'release_update']) {
+      expect(hostOperationCells()[op], op).toMatchObject({ przedmiot: 'releases', dzialanie: 'write' });
+    }
+    const codebase = assemble(codebaseChat, { capabilities: CODE_CAPS }).out;
+    expect(tools(codebase, 'release-tools')).toEqual(['release_list', 'release_create', 'release_update']);
+    expect(turnOperationPresent(codebaseChat, { parentThreadId: null, capabilities: CODE_CAPS }, 'release_create')).toBe(true);
+    expect(turnOperationPresent(codebaseChat, { parentThreadId: null, capabilities: CODE_CAPS }, 'release_update')).toBe(true);
+    expect(allTools(codebase)).not.toContain('runTransagent');
+    // code_reader has no releases:write: no release write in its turn.
+    expect(allTools(assemble(codeReader, { capabilities: CODE_CAPS }).out)).not.toContain('release_create');
   });
 
   it('[section:01ytpznn] [section:m21ctxreg] 3.6-04: a host tool with a briefs:write record is in a value whose self passes briefs:write', () => {
@@ -878,6 +894,46 @@ describe('step 3 — the turn modifiers (M44 sf7rtxwi)', () => {
   it('a delegated thread subtracts the dispatch cells in every turn', () => {
     expect(allTools(assemble(chat, { delegatedBy: 'ws/p0/t1' }).out)).not.toContain('runTransagent');
     expect(turnOperationPresent(chat, { parentThreadId: null, capabilities: SPEC_CAPS, delegatedBy: 'ws/p0/t1' }, 'spawn_child_turn')).toBe(false);
+  });
+});
+
+/**
+ * 2.2.38 (M74 `t6h0l0p3` / `aaico1m4`, M05 `ihs99qec` / `snotvxlk`, M44 `sf7rtxwi`) —
+ * release_create in a delegated turn: the delegated-thread modifier subtracts only the
+ * dispatch cells, so `releases:write` survives it; the plan-mode modifier does not keep
+ * `releases:write`. The assembly takes the turn's EFFECTIVE plan mode (M05 `snotvxlk`):
+ * the counter-example feeds `planMode: true` straight to it.
+ */
+describe('release_create in a delegated turn — the matrix (2.2.38)', () => {
+  const DELEGATED = 'ws/p0/t1';
+  /** One row per pair project type / context type: the type's capabilities and the row. */
+  const MATRIX: ReadonlyArray<{ ac: string; label: string; capabilities: ReturnType<typeof projectCapabilitySet>; row: ContextTypeRow }> = [
+    { ac: 'ac-w-turze-zleconej-bez-trybu-planu-w-ty-6', label: 'Codebase / codebase_chat', capabilities: CODE_CAPS, row: codebaseChat },
+  ];
+
+  for (const { ac, label, capabilities, row } of MATRIX) {
+    it(`[ac:${ac}] ${label}: a delegated thread outside plan mode has release_create in its turn tool set`, () => {
+      const turn = { parentThreadId: null, capabilities, delegatedBy: DELEGATED, planMode: false } as const;
+      const out = assemble(row, turn).out;
+      expect(tools(out, 'release-tools')).toEqual(expect.arrayContaining(['release_create']));
+      expect(turnOperationPresent(row, turn, 'release_create')).toBe(true);
+      // The delegated-thread modifier still takes the dispatch away.
+      expect(allTools(out)).not.toContain('runTransagent');
+    });
+
+    it(`[section:sf7rtxwi] ${label}: the same delegated turn in plan mode has no release_create`, () => {
+      const turn = { parentThreadId: null, capabilities, delegatedBy: DELEGATED, planMode: true } as const;
+      const out = assemble(row, turn).out;
+      expect(allTools(out)).not.toContain('release_create');
+      expect(turnOperationPresent(row, turn, 'release_create')).toBe(false);
+      // The release reads stay.
+      expect(tools(out, 'release-tools')).toEqual(['release_list']);
+    });
+  }
+
+  it('[section:snotvxlk] codebase_chat has the posture `niedostępna`: its effective plan mode is false whatever the thread flag', () => {
+    expect(effectivePlanMode(codebaseChat, true)).toBe(false);
+    expect(effectivePlanMode(codebaseChat, false)).toBe(false);
   });
 });
 

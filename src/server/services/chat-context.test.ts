@@ -650,17 +650,20 @@ describe('buildSystemPrompt — <tooling> is derived from the mount (0.2.50)', (
  * the same three operations, one of them fictional.
  */
 describe('buildSystemPrompt — brief frame <tooling> (0.2.50)', () => {
-  it('derives from the mount, and names no invented release tool', () => {
+  it('[section:t6h0l0p3] derives from the mount, and names no invented release tool', () => {
+    // 2.2.38 (M74 `t6h0l0p3`): the codebase_chat row's self is exactly these four cells —
+    // `releases:write` brings release_create / release_update into the mount, nothing else is added.
+    expect(CONTEXT_TYPE_REGISTRY.codebase_chat.cells.self).toEqual(['*:read', 'briefs:write', 'releases:write', 'skills:write']);
     const out = build({
       contextType: 'codebase_chat',
       brief: null,
       mcpInventory: inv(
         ['brief-tools', ['get_brief', 'update_brief']],
-        ['release-tools', ['release_list', 'release_show', 'release_diff']],
+        ['release-tools', ['release_list', 'release_show', 'release_diff', 'release_create', 'release_update']],
         ['skill-tools', ['load_skill_file']],
       ),
     });
-    expect(out).toContain('<mcp name="release-tools">release_list, release_show, release_diff</mcp>');
+    expect(out).toContain('<mcp name="release-tools">release_list, release_show, release_diff, release_create, release_update</mcp>');
     for (const phantom of ['get_release', 'get_release_diff', 'list_releases']) {
       expect(out).not.toContain(phantom);
     }
