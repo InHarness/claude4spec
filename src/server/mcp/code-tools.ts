@@ -158,7 +158,7 @@ const ADAPTERS: Record<string, CodeToolAdapter> = {
   },
   get_code_diff: {
     description: GET_CODE_DIFF_DESCRIPTION,
-    call: (o, a) => rootsOf(o).getDiff(a as { from: string; to: string; rootId?: string; path?: string }),
+    call: (o, a) => rootsOf(o).getDiff(a as { from: string; to?: string; rootId?: string; path?: string }),
   },
   // 2.1.95 (M64 `ygpbjnpf`): the reads of the declared specification projects;
   // 2.1.121: released states only, the scope first.

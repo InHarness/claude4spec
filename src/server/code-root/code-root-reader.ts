@@ -158,7 +158,8 @@ export interface CodeCommitResult extends GitCommitSummary {
 
 export interface CodeDiffResult {
   from: string;
-  to: string;
+  /** 2.2.38 (M62): `null` when `from` is compared with the working tree of the code roots. */
+  to: string | null;
   roots: CodeRootFiles[];
   /** Changed files outside the directories of every code root: counted, never listed. */
   omittedOutsideRoots: number;
@@ -681,21 +682,26 @@ export class CodeRootReader {
   /**
    * `get_code_diff`, before grouping — the changed files (repository-relative)
    * and the whole patch of two refs. Scope `root`: this root's directory, or
-   * `path` in it; scope `repo`: the whole repository.
+   * `path` in it; scope `repo`: the whole repository. 2.2.38 (M62): `to`
+   * omitted (or empty — empty means absent in this file) compares `from` with
+   * the working tree, untracked files included; no repository is still
+   * `GIT_UNAVAILABLE`.
    */
-  async readDiff(args: { from: string; to: string; path?: string }, scope: 'root' | 'repo' = 'root'): Promise<RawHistoryChange> {
+  async readDiff(args: { from: string; to?: string; path?: string }, scope: 'root' | 'repo' = 'root'): Promise<RawHistoryChange> {
     this.refresh();
-    for (const name of ['from', 'to'] as const) {
-      if (typeof args[name] !== 'string' || args[name].trim() === '') {
-        throw new CodeRootError('INVALID_ARGUMENT', `\`${name}\` is required`);
-      }
+    if (typeof args.from !== 'string' || args.from.trim() === '') {
+      throw new CodeRootError('INVALID_ARGUMENT', '`from` is required');
     }
+    if (args.to !== undefined && args.to !== null && typeof args.to !== 'string') {
+      throw new CodeRootError('INVALID_ARGUMENT', '`to` must be a string');
+    }
+    const to = worktreeOrRef(args.to);
     const rel = scope === 'root' ? this.historyPath(args.path) : null;
     const prefix = await this.repoPrefix();
     if (prefix === null) throw gitUnavailable();
     const result = await this.opts.git.diffText(
       args.from,
-      args.to,
+      to,
       scope === 'root' ? this.scopePath(prefix, rel) : null,
       Number.MAX_SAFE_INTEGER,
     );
@@ -737,10 +743,28 @@ export class CodeRootReader {
     return { rootId: this.rootId, path: rel, ref, lines, truncated: lines.length < sorted.length || end > totalLines };
   }
 
+  /**
+   * 2.2.38 (M62): a predicate over root-relative paths — true when the root
+   * excludes the path (`.git`, `node_modules`, `.claude4spec`, the root's
+   * `.gitignore`). The `.gitignore` is re-read once, when the predicate is made.
+   */
+  exclusionFilter(): (rel: string) => boolean {
+    this.refresh();
+    return (rel: string) => this.excluded(rel, false);
+  }
+
   /** The diff's share of the response budget (JSON escaping may double a diff's length). */
   diffBudget(): number {
     return Math.max(1_000, Math.floor((this.budget - ENVELOPE_RESERVE) / 2));
   }
+}
+
+/**
+ * 2.2.38 (M62): the compared ref of `get_code_diff` — `null` (the working
+ * tree) when `to` is omitted or empty, the ref otherwise.
+ */
+export function worktreeOrRef(to: string | null | undefined): string | null {
+  return typeof to !== 'string' || to.trim() === '' ? null : to;
 }
 
 /** A file's first `max` bytes, never split inside a UTF-8 sequence; `truncated` when the file is longer. */

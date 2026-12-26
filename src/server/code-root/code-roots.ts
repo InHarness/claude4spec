@@ -13,6 +13,7 @@ import {
   type CodeSearchGroup,
   type CodeSearchHit,
   type CodeSearchResult,
+  worktreeOrRef,
 } from './code-root-reader.js';
 
 /**
@@ -164,15 +165,22 @@ export class CodeRoots {
    * `get_code_diff` — without `rootId` every code root, with `rootId` that
    * root's directory, with `rootId` + `path` that path in the root. The file
    * list is always whole; only the diff is cut.
+   *
+   * 2.2.38 (M62): `to` omitted compares `from` with the working tree of the
+   * code roots, untracked files included (`A`), and answers `to: null`. A
+   * file the root excludes — `.git`, `node_modules`, `.claude4spec`, the
+   * root's `.gitignore` — is neither listed nor in the diff, tracked or
+   * untracked alike, as it is never staged into a release commit.
    */
-  async getDiff(args: { from: string; to: string; rootId?: string; path?: string }): Promise<CodeDiffResult> {
+  async getDiff(args: { from: string; to?: string; rootId?: string; path?: string }): Promise<CodeDiffResult> {
     const one = this.optionalRoot(args.rootId, args.path, 'path');
     const reader = one ?? this.anyReader();
     const raw = await reader.readDiff({ from: args.from, to: args.to, path: args.path }, one ? 'root' : 'repo');
-    const grouped = await this.group(raw.files, raw.patch, reader.diffBudget());
+    const to = worktreeOrRef(args.to);
+    const grouped = await this.group(raw.files, raw.patch, reader.diffBudget(), to === null);
     return {
       from: args.from,
-      to: args.to,
+      to,
       roots: grouped.roots,
       omittedOutsideRoots: grouped.omittedOutsideRoots,
       diff: grouped.diff,
@@ -191,26 +199,30 @@ export class CodeRoots {
    * directory holds it (the deepest, should directories nest), groups in
    * registry order, paths ascending in a group; a file outside every root is
    * only counted. The patch keeps the blocks of the roots' files, then is cut
-   * to `budget` on a line boundary, with a marker.
+   * to `budget` on a line boundary, with a marker. With `dropExcluded`
+   * (2.2.38, the working tree) a file its root excludes is dropped — neither
+   * listed, nor counted, nor in the patch.
    */
   private async group(
     files: GitHistoryFile[],
     patch: string,
     budget: number,
+    dropExcluded = false,
   ): Promise<{ roots: CodeRootFiles[]; omittedOutsideRoots: number; diff: string; truncated: boolean }> {
-    const dirs: Array<{ rootId: string; dir: string }> = [];
+    const dirs: Array<{ rootId: string; dir: string; excludes: ((rel: string) => boolean) | null }> = [];
     for (const reader of this.all()) {
       const dir = await reader.repoDir();
-      if (dir !== null) dirs.push({ rootId: reader.rootId, dir });
+      if (dir !== null) dirs.push({ rootId: reader.rootId, dir, excludes: dropExcluded ? reader.exclusionFilter() : null });
     }
-    const owner = (repoPath: string): { rootId: string; path: string } | null => {
-      let best: { rootId: string; dir: string } | null = null;
+    const owner = (repoPath: string): { rootId: string; path: string; excluded: boolean } | null => {
+      let best: (typeof dirs)[number] | null = null;
       for (const d of dirs) {
         const inside = d.dir === '' || repoPath === d.dir || repoPath.startsWith(`${d.dir}/`);
         if (inside && (best === null || d.dir.length > best.dir.length)) best = d;
       }
       if (!best) return null;
-      return { rootId: best.rootId, path: best.dir === '' ? repoPath : repoPath.slice(best.dir.length + 1) };
+      const rel = best.dir === '' ? repoPath : repoPath.slice(best.dir.length + 1);
+      return { rootId: best.rootId, path: rel, excluded: best.excludes !== null && best.excludes(rel) };
     };
     const byRoot = new Map<string, GitHistoryFile[]>();
     const kept = new Set<string>();
@@ -221,6 +233,7 @@ export class CodeRoots {
         omittedOutsideRoots += 1;
         continue;
       }
+      if (own.excluded) continue;
       kept.add(file.path);
       const list = byRoot.get(own.rootId) ?? [];
       list.push({ path: own.path, status: file.status });
@@ -231,7 +244,7 @@ export class CodeRoots {
       const list = byRoot.get(rootId);
       if (list) roots.push({ rootId, files: [...list].sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0)) });
     }
-    const filtered = omittedOutsideRoots === 0 ? patch : keepBlocks(patch, files, kept);
+    const filtered = kept.size === files.length ? patch : keepBlocks(patch, files, kept);
     const cut = cutAtLine(filtered.replace(/^\n+/, ''), budget);
     return { roots, omittedOutsideRoots, diff: cut.text, truncated: cut.truncated };
   }

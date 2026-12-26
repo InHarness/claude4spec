@@ -167,11 +167,14 @@ export const GET_CODE_COMMIT_ERROR_CODES = ['GIT_REF_NOT_FOUND', 'GIT_UNAVAILABL
 // --- get_code_diff ----------------------------------------------------------
 
 export const GET_CODE_DIFF_DESCRIPTION =
-  "Show the text diff between two git refs of this project's repository, optionally limited to one code root or one path in it, cut to the response budget. Changed files come grouped by code root; files outside every code root are only counted. Use it to compare branches or releases of the code without switching anything.";
+  "Show the text diff between two git refs of this project's repository, or between a ref and the working tree of the code roots, optionally limited to one code root or one path in it, cut to the response budget. Changed files come grouped by code root; files outside every code root are only counted. Use it to compare branches or releases of the code, or `from: \"HEAD\"` without `to` to see uncommitted changes, without switching anything.";
 
 export const GET_CODE_DIFF_INPUT_SCHEMA = {
   from: z.string().describe('Base ref: branch, tag or commit SHA.'),
-  to: z.string().describe('Compared ref: branch, tag or commit SHA.'),
+  to: z
+    .string()
+    .optional()
+    .describe('Compared ref; omit to compare against the working tree of the code roots, untracked files included except those the root excludes.'),
   rootId: z
     .string()
     .optional()
@@ -183,7 +186,7 @@ export const GET_CODE_DIFF_INPUT_SCHEMA = {
 };
 
 export const GET_CODE_DIFF_SUMMARY =
-  'Wydaje diff tekstowy między dwoma refami repozytorium projektu, opcjonalnie dla jednej ścieżki.';
+  'Wydaje diff tekstowy między dwoma refami albo między refem a drzewem roboczym korzeni kodu, opcjonalnie dla jednej ścieżki.';
 
 export const GET_CODE_DIFF_ERROR_CODES = [
   'ROOT_NOT_FOUND',

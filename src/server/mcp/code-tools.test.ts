@@ -124,10 +124,15 @@ const RECORDS: Record<string, WriteToolRecord & { defaults: Record<string, unkno
     server: 'code-tools',
     name: 'get_code_diff',
     description:
-      "Show the text diff between two git refs of this project's repository, optionally limited to one code root or one path in it, cut to the response budget. Changed files come grouped by code root; files outside every code root are only counted. Use it to compare branches or releases of the code without switching anything.",
+      "Show the text diff between two git refs of this project's repository, or between a ref and the working tree of the code roots, optionally limited to one code root or one path in it, cut to the response budget. Changed files come grouped by code root; files outside every code root are only counted. Use it to compare branches or releases of the code, or `from: \"HEAD\"` without `to` to see uncommitted changes, without switching anything.",
     params: [
       { name: 'from', type: 'string', required: true, description: 'Base ref: branch, tag or commit SHA.' },
-      { name: 'to', type: 'string', required: true, description: 'Compared ref: branch, tag or commit SHA.' },
+      {
+        name: 'to',
+        type: 'string',
+        required: false,
+        description: 'Compared ref; omit to compare against the working tree of the code roots, untracked files included except those the root excludes.',
+      },
       { name: 'rootId', type: 'string', required: false, description: 'Only changes in this code root (an id from `<project_roots>`); omitted means every code root.' },
       { name: 'path', type: 'string', required: false, description: 'Only changes under this path, relative to the code root `rootId`. Requires `rootId`.' },
     ],
@@ -987,6 +992,120 @@ describe('code-tools — logic of each tool', () => {
     expect((await call(client, 'get_code_diff', { from: 'main', to: 'nope' })).body.code).toBe('GIT_REF_NOT_FOUND');
     expect((await call(client, 'get_code_diff', { from: 'main', to: 'feature', path: 'out/bundle.js' })).body.code).toBe('CODE_PATH_EXCLUDED');
     expect(git(cwd, 'rev-parse', '--abbrev-ref', 'HEAD')).toBe('main');
+  });
+
+  // --- 2.2.38 (M62): `to` omitted — `from` against the working tree of the code roots ---
+
+  it('[ac:ac-deklaracja-narzedzia-get-code-diff-ma] the declaration of get_code_diff has the parameter `to` optional', async () => {
+    const { reader } = project();
+    const { client } = await connect(reader);
+    const listed = (await client.listTools()).tools.find((t) => t.name === 'get_code_diff')!;
+    expect(Object.keys(listed.inputSchema.properties ?? {})).toContain('to');
+    expect(listed.inputSchema.required ?? []).toContain('from');
+    expect(listed.inputSchema.required ?? []).not.toContain('to');
+  });
+
+  it('[ac:ac-get-code-diff-bez-to-przy-zmienionym] get_code_diff without `to`, with a changed, uncommitted tracked file of the code root, lists that file and answers `to: null`', async () => {
+    const { reader, cwd } = project({ repo: true });
+    write(cwd, 'src/main.ts', 'export const main = 7; // uncommitted\nconsole.log(main);\n');
+    const { client } = await connect(reader);
+    const { isError, body } = await call(client, 'get_code_diff', { from: 'HEAD' });
+    expect(isError, JSON.stringify(body)).toBe(false);
+    expect(body).toMatchObject({
+      from: 'HEAD',
+      to: null,
+      roots: [{ rootId: CODE_ROOT.id, files: [{ path: 'src/main.ts', status: 'M' }] }],
+      omittedOutsideRoots: 0,
+      truncated: false,
+    });
+    expect(body.diff).toContain('+export const main = 7; // uncommitted');
+    // An empty `to` means absent, as everywhere in the code reader.
+    expect((await call(client, 'get_code_diff', { from: 'HEAD', to: '' })).body).toMatchObject({ to: null, roots: body.roots });
+    // Committed and uncommitted work against an older ref.
+    write(cwd, 'src/util.ts', 'export function util() {\n  return 3;\n}\n');
+    git(cwd, 'commit', '-q', '-m', 'util', '--', 'src/util.ts');
+    const fromOlder = await call(client, 'get_code_diff', { from: 'HEAD~1' });
+    expect(fromOlder.body.roots).toEqual([
+      { rootId: CODE_ROOT.id, files: [{ path: 'src/main.ts', status: 'M' }, { path: 'src/util.ts', status: 'M' }] },
+    ]);
+    // Nothing switched, the uncommitted change still uncommitted.
+    expect(git(cwd, 'rev-parse', '--abbrev-ref', 'HEAD')).toBe('main');
+    expect(git(cwd, 'status', '--porcelain')).toContain('src/main.ts');
+  });
+
+  it('[ac:ac-get-code-diff-bez-to-wymienia-nowy-pl] get_code_diff without `to` lists a new untracked file of the code root with status `A`, its content in the diff', async () => {
+    const { reader, cwd } = project({ repo: true });
+    write(cwd, 'src/fresh.ts', 'export const fresh = 1;\n');
+    const { client } = await connect(reader);
+    const { isError, body } = await call(client, 'get_code_diff', { from: 'HEAD' });
+    expect(isError, JSON.stringify(body)).toBe(false);
+    expect(body).toMatchObject({ to: null, roots: [{ rootId: CODE_ROOT.id, files: [{ path: 'src/fresh.ts', status: 'A' }] }] });
+    expect(body.diff).toContain('+export const fresh = 1;');
+    // Still untracked: the index is untouched.
+    expect(git(cwd, 'status', '--porcelain')).toContain('?? src/fresh.ts');
+    // With `rootId` + `path` the scope narrows to that file.
+    const scoped = await call(client, 'get_code_diff', { from: 'HEAD', path: 'src/fresh.ts' });
+    expect(scoped.body.roots).toEqual([{ rootId: CODE_ROOT.id, files: [{ path: 'src/fresh.ts', status: 'A' }] }]);
+  });
+
+  it('[ac:ac-get-code-diff-bez-to-nie-wymienia-pli] get_code_diff without `to` does not list an untracked file matching the `.gitignore` of the code root, nor any file the root excludes, tracked or untracked', async () => {
+    const { reader, cwd } = project({ repo: true });
+    write(cwd, 'out/new.js', 'IGNORED bundle\n');
+    write(cwd, 'debug.log', 'IGNORED log\n');
+    // The root's own exclusions, which no `.gitignore` names.
+    write(cwd, '.claude4spec/state.json', '{"EXCLUDED": true}\n');
+    write(cwd, 'node_modules/fresh/index.js', 'EXCLUDED untracked\n');
+    write(cwd, 'node_modules/pkg/index.js', 'EXCLUDED tracked\n');
+    write(cwd, 'src/kept.ts', 'export const kept = 1;\n');
+    const { client } = await connect(reader);
+    const { isError, body } = await call(client, 'get_code_diff', { from: 'HEAD' });
+    expect(isError, JSON.stringify(body)).toBe(false);
+    expect(body.roots).toEqual([{ rootId: CODE_ROOT.id, files: [{ path: 'src/kept.ts', status: 'A' }] }]);
+    expect(body.omittedOutsideRoots).toBe(0);
+    expect(body.diff).toContain('+export const kept = 1;');
+    expect(body.diff).not.toMatch(/IGNORED|EXCLUDED/);
+    // A ref-to-ref diff is unchanged by the filter.
+    expect((await call(client, 'get_code_diff', { from: 'main', to: 'feature' })).body.roots).toEqual([
+      { rootId: CODE_ROOT.id, files: [{ path: 'src/main.ts', status: 'M' }] },
+    ]);
+  });
+
+  it('[ac:ac-get-code-diff-bez-to-nie-wymienia-pli] with several code roots, an untracked file matching one root\'s `.gitignore` is not listed, while the same path in a root without that pattern is', async () => {
+    const { cwd, codeRoots } = multiRootProject({ repo: true });
+    write(cwd, 'api/dist/new.js', 'IGNORED api\n');
+    write(cwd, 'web/dist/new.js', 'export const webDist = 1;\n');
+    write(cwd, 'web/node_modules/fresh/index.js', 'EXCLUDED web\n');
+    write(cwd, 'NOTES.md', 'outside\n');
+    const { client } = await connectRoots(codeRoots);
+    const { isError, body } = await call(client, 'get_code_diff', { from: 'HEAD' });
+    expect(isError, JSON.stringify(body)).toBe(false);
+    expect(body).toMatchObject({
+      to: null,
+      roots: [{ rootId: 'web', files: [{ path: 'dist/new.js', status: 'A' }] }],
+      omittedOutsideRoots: 1,
+    });
+    expect(body.diff).toContain('+export const webDist = 1;');
+    expect(body.diff).not.toMatch(/IGNORED|EXCLUDED|NOTES\.md/);
+  });
+
+  it('[ac:ac-get-code-diff-z-from-head-bez-to-przy] get_code_diff with `from: "HEAD"` and no `to`, on a working tree without changes in the code roots, answers an empty file list and `to: null`', async () => {
+    const { reader } = project({ repo: true });
+    const { client } = await connect(reader);
+    const { isError, body } = await call(client, 'get_code_diff', { from: 'HEAD' });
+    expect(isError, JSON.stringify(body)).toBe(false);
+    expect(body).toEqual({ from: 'HEAD', to: null, roots: [], omittedOutsideRoots: 0, diff: '', truncated: false });
+  });
+
+  it('[ac:ac-w-projekcie-bez-repozytorium-git-get] in a project without a git repository get_code_diff without `to` refuses GIT_UNAVAILABLE', async () => {
+    const { reader } = project({ repo: false });
+    const { client } = await connect(reader);
+    for (const args of [{ from: 'HEAD' }, { from: 'HEAD', to: '' }, { from: 'HEAD', path: 'src/main.ts' }]) {
+      const res = await call(client, 'get_code_diff', args);
+      expect(res.isError, JSON.stringify(args)).toBe(true);
+      expect(res.body.code, JSON.stringify(args)).toBe('GIT_UNAVAILABLE');
+    }
+    // `from` stays required.
+    expect((await call(client, 'get_code_diff', { from: ' ' })).body.code).toBe('INVALID_ARGUMENT');
   });
 
   it('[entity:code-tools-get-code-blame] [entity:get-code-blame] per line of the range, ascending, the commit that last changed it; ref defaults to HEAD; outside → CODE_PATH_NOT_FOUND, excluded → CODE_PATH_EXCLUDED, binary → CODE_FILE_BINARY, unknown ref → GIT_REF_NOT_FOUND', async () => {
