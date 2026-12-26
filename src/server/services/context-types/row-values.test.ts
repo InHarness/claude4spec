@@ -61,7 +61,7 @@ describe('context-type row values (brief §3.1, 2.2.8)', () => {
     const row = CONTEXT_TYPE_REGISTRY.codebase_chat;
     expect(row.requires).toEqual([]);
     expect(rowRequires(row)).toEqual(['sources', 'briefs']);
-    expect(row.cells.self).toEqual(['*:read', 'briefs:write', 'skills:write']);
+    expect(row.cells.self).toEqual(['*:read', 'briefs:write', 'releases:write', 'skills:write']);
     expect(row.cells.others).toEqual(['consultations:dispatch', 'releases:read']);
     expect(exceptOps('codebase_chat')).toEqual(['list_commands', 'mark_brief_implemented', 'get_dependencies']);
     expect([...row.cells.self, ...row.cells.others]).not.toContain('threads:dispatch');

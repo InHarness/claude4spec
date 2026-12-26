@@ -15,14 +15,14 @@
  * - The row names no servers (2.2.8, M44 `7q3ny9bb`): its tools come from its
  *   cells. Without `threads:dispatch` the conversation opens no child threads
  *   (`runTransagent` is absent, M46 `exchr4q9`); its only delegation is spawning
- *   `diff-explore`.
+ *   `diff-explore`. The engine tools of a workflow node come from the pin
+ *   (M66 `8icfbtzp`); in such a sub-thread `ask` stays, since the row has
+ *   `consultations:dispatch` toward others.
  * - `releases:write` in `self` (2.2.38, M74 `t6h0l0p3`, `aaico1m4`): the release
  *   of the own project after consent — `release_create` / `release_update` are in
  *   the turn outside plan mode. The release commit is the mode's ONLY git write;
  *   it stages the `sources` root, as in every other project type (M62 `fxwttx2v`,
- *   M17 `ue08e9a1`). The agent still writes no code and switches no branch. The engine tools of a workflow
- *   node come from the pin (M66 `8icfbtzp`); in such a sub-thread `ask` stays,
- *   since the row has `consultations:dispatch` toward others.
+ *   M17 `ue08e9a1`). The agent still writes no code and switches no branch.
  * - `Postura: niedostępna` — the agent changes no code; the brief comes as an
  *   artifact-proposal, not through plan mode.
  * - `Grupy wbudowane: delegation` — only to spawn `diff-explore`.

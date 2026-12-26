@@ -23,10 +23,11 @@ describe('the codebase_chat row of the context-type registry (M74 t6h0l0p3, 2.1.
     expect(Object.keys(CONTEXT_TYPE_REGISTRY)).not.toContain('brief');
   });
 
-  it('[section:t6h0l0p3] 2.2.8: cells instead of servers and classes — reads, briefs and skills written, consultation and release reads toward others, no `threads:dispatch`', () => {
+  it('[section:t6h0l0p3] 2.2.8: cells instead of servers and classes — reads, briefs and skills written, consultation and release reads toward others, no `threads:dispatch`; since 2.2.38 also `releases:write` in self', () => {
     expect(row).not.toHaveProperty('servers');
     expect(row).not.toHaveProperty('operationClasses');
-    expect(row.cells.self).toEqual(['*:read', 'briefs:write', 'skills:write']);
+    // 2.2.38 (M74 `t6h0l0p3`): `releases:write` in self — the own project's release after consent.
+    expect(row.cells.self).toEqual(['*:read', 'briefs:write', 'releases:write', 'skills:write']);
     expect(row.cells.others).toEqual(['consultations:dispatch', 'releases:read']);
     expect([...row.cells.self, ...row.cells.others]).not.toContain('threads:dispatch');
   });

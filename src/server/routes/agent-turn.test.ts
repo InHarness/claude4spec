@@ -5543,22 +5543,27 @@ describe('runAgentTurn — the turn argument: host pool, handler servers, profil
         .filter(([name]) => !o?.include || o.include(name))
         .map(([name, tools]) => ({ name, server: fixture(name, tools) }));
   };
-  /** The own-project release reads a codebase_chat turn keeps through `*:read` (M74 `t6h0l0p3`). */
-  const CODEBASE_RELEASE_READS = ['release_diff', 'release_list', 'release_show'];
+  /**
+   * The own-project release tools a codebase_chat turn keeps: the reads through `*:read`
+   * and, since 2.2.38 (M74 `t6h0l0p3`, `aaico1m4`), `release_create` / `release_update`
+   * through `releases:write` in `self` (the turn's effective plan mode is always off).
+   */
+  const CODEBASE_RELEASE_TOOLS = ['release_create', 'release_diff', 'release_list', 'release_show', 'release_update'];
 
-  it('[ac:ac-watek-brief-w-projekcie-codebase-ma-s] [section:t6h0l0p3] a codebase_chat thread with a brief mounts brief-tools, code-tools, skill-tools and release-tools with release_list, release_show and release_diff — no entity servers, no reference-tools, no plan-tools, no transagent-tools', async () => {
+  it('[ac:ac-watek-brief-w-projekcie-codebase-ma-s] [section:t6h0l0p3] a codebase_chat thread with a brief mounts brief-tools, code-tools, skill-tools and release-tools with the release reads and writes — no entity servers, no reference-tools, no plan-tools, no transagent-tools', async () => {
     const { mounted, toolsOf } = await turnFor('codebase_chat', { briefPath: 'b.md', setup: withCodeToolsAndReleasePool });
     // ASSUMPTION:dev-0014 — the M44 row adds workspace-tools to every type, codebase_chat included.
     for (const name of ['brief-tools', 'code-tools', 'skill-tools', 'workspace-tools']) expect(mounted, name).toContain(name);
-    // M74 `t6h0l0p3`: the own project's release reads pass through `*:read`; the writes do not.
+    // Since 2.2.38 (M74 `t6h0l0p3`, `aaico1m4`) `releases:write` in `self` brings
+    // `release_create` and `release_update` next to the reads of `*:read`.
     expect(mounted).toContain('release-tools');
-    expect([...(toolsOf('release-tools') ?? [])].sort()).toEqual(CODEBASE_RELEASE_READS);
+    expect([...(toolsOf('release-tools') ?? [])].sort()).toEqual(CODEBASE_RELEASE_TOOLS);
     for (const name of ['entity-tools', 'reference-tools', 'plan-tools', 'transagent-tools', 'workflow-tools']) {
       expect(mounted, name).not.toContain(name);
     }
   });
 
-  it('[section:3f5ej79s] [section:pmm7cm4c] [section:dcb29sjo] [section:t6h0l0p3] a codebase_chat turn mounts neither the entity-tools nor the reference-tools pool server, but mounts release-tools with release_list, release_show and release_diff', async () => {
+  it('[section:3f5ej79s] [section:pmm7cm4c] [section:dcb29sjo] [section:t6h0l0p3] a codebase_chat turn mounts neither the entity-tools nor the reference-tools pool server, but mounts release-tools with the own-project release reads and writes', async () => {
     const { mounted, prompt, toolsOf } = await turnFor('codebase_chat', { briefPath: 'b.md', setup: withCodeToolsAndReleasePool });
     // Whether a pool factory runs before the cell filter drops its server is not specified;
     // the mount is (M44 `3f5ej79s`).
@@ -5566,10 +5571,11 @@ describe('runAgentTurn — the turn argument: host pool, handler servers, profil
       expect(mounted, name).not.toContain(name);
       expect(prompt, name).not.toContain(`<mcp name="${name}"`);
     }
-    // M74 `t6h0l0p3`: release-tools stays, with the own project's release reads.
+    // M74 `t6h0l0p3`: release-tools stays; since 2.2.38 (`aaico1m4`) `releases:write`
+    // in `self` brings `release_create` and `release_update` next to the reads.
     expect(mounted).toContain('release-tools');
     expect(prompt).toContain('<mcp name="release-tools"');
-    expect([...(toolsOf('release-tools') ?? [])].sort()).toEqual(CODEBASE_RELEASE_READS);
+    expect([...(toolsOf('release-tools') ?? [])].sort()).toEqual(CODEBASE_RELEASE_TOOLS);
     // A chat turn, by contrast, builds the whole pool.
     const chat = await turnFor('chat');
     expect(new Set(chat.built)).toEqual(new Set(['entity-tools', 'reference-tools', 'release-tools']));
@@ -6901,7 +6907,7 @@ describe('runAgentTurn — servers of a turn per row × project type', () => {
     expect(inv.get('dispatch-tools')).toEqual(expect.arrayContaining(['run_workflow', 'stop_workflow', 'get_run_overview']));
   });
 
-  it('[section:t6h0l0p3] [ac:ac-liczba-encji-mcp-tool-serwera-brief-t] [ac:ac-tura-codebase-chat-nie-ma-narzedzia-r] codebase_chat × codebase: ask, brief-tools with five tools (with and without a brief), code-tools, spec-skill-tools, release-tools with release_list, release_show and release_diff; no transagent, dispatch, implementation, entity or reference tools', async () => {
+  it('[section:t6h0l0p3] [ac:ac-liczba-encji-mcp-tool-serwera-brief-t] [ac:ac-tura-codebase-chat-nie-ma-narzedzia-r] codebase_chat × codebase: ask, brief-tools with five tools (with and without a brief), code-tools, spec-skill-tools, release-tools with the release reads and writes; no transagent, dispatch, implementation, entity or reference tools', async () => {
     for (const briefPath of ['b.md', null]) {
       const inv = await inventoryFor('codebase_chat', { slug: 'codebase', briefPath });
       const label = `briefPath=${briefPath}`;
@@ -6914,8 +6920,15 @@ describe('runAgentTurn — servers of a turn per row × project type', () => {
       expect(inv.get('brief-tools'), label).toEqual(
         ['get_brief', 'get_brief_version', 'list_brief_versions', 'list_briefs', 'update_brief'].sort(),
       );
-      // M74 `t6h0l0p3`: the real release-tools server, cut to the own project's reads by `*:read`.
-      expect(inv.get('release-tools'), label).toEqual(['release_diff', 'release_list', 'release_show']);
+      // M74 `t6h0l0p3`: the real release-tools server, cut to the own project's reads by `*:read`
+      // plus, since 2.2.38 (`aaico1m4`), release_create / release_update through `releases:write`.
+      expect(inv.get('release-tools'), label).toEqual([
+        'release_create',
+        'release_diff',
+        'release_list',
+        'release_show',
+        'release_update',
+      ]);
     }
   });
 
