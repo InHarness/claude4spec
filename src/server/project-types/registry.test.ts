@@ -40,11 +40,11 @@ const PROMPT_DESCRIPTION = {
 const SPEC_START_TEMPLATE =
   '---\ntitle: "Welcome"\norder: 0\n---\n\n# Welcome to your specification\n\nStart by creating pages in the sidebar, or use the chat to generate content with AI assistance.\n\n## Quick start\n\n1. Create pages in **Pages** sidebar\n2. Define entities (Endpoints, DTOs) in **Entities** sidebar\n3. Reference entities in pages using slash commands (`/mention`, `/element`)\n4. Use **Chat** to get AI help writing your specification\n';
 
-/** The start-page templates, verbatim. */
-const SNIPPET = {
-  'szablon-strony-wejscia-skilla':
+/** The `startTemplate` of the `project-type-entry` records `skill` and `writing-style`, keyed by type slug, verbatim (2.2.36). */
+const START_TEMPLATE = {
+  skill:
     '---\ntitle: "{skill.name}"\norder: 0\n---\n\n# {skill.name}\n\n{skill.description}\n\nThis page is the entry of the skill: an agent that loads `{skill.name}` reads it first.\n\n## When to use\n\nDescribe the situations in which an agent should load this skill.\n\n## Procedure\n\n1. Write the steps the agent follows.\n2. Point to subpages for longer parts — every other page of this project is a file of the skill package.\n\n## Files\n\nList the subpages the procedure points to.\n',
-  'szablon-strony-wejscia-stylu':
+  'writing-style':
     '---\ntitle: "{skill.name}"\norder: 0\n---\n\n# {skill.name}\n\n{skill.description}\n\nThis page is the entry of the writing style: a project that selects `{skill.name}` binds its agent to it, and the agent reads this page before its first write.\n\n## Conventions\n\nState the rules every page written in this style follows.\n\n## Route\n\n| The task | Workflow |\n| --- | --- |\n| describe the kind of task | point to the subpage that carries its rules |\n\n## Files\n\nList the workflows, templates and checklists the route points to.\n',
 };
 
@@ -248,25 +248,25 @@ describe('M57 L20 — the host project-type registry (2.1.77)', () => {
     expect(starter.template).not.toMatch(/\{[A-Za-z][\w.-]*\}/);
   });
 
-  it('[snippet:szablon-strony-wejscia-skilla] the Skill starter content is the entry-page template verbatim, at pages/index.md, its placeholders filled from skill.name/skill.description, skill.entry pointing at it', () => {
+  it('[entity:skill] the Skill starter content is the type record\'s startTemplate verbatim, at pages/index.md, its placeholders filled from skill.name/skill.description, skill.entry pointing at it', () => {
     const starter = hostProjectTypeRegistry().get('skill')!.starterContent!;
-    expect(starter.template).toBe(SNIPPET['szablon-strony-wejscia-skilla']);
+    expect(starter.template).toBe(START_TEMPLATE.skill);
     expect(starter.path).toBe('index.md');
     expect(starter.entryKeys).toEqual(['skill.entry']);
     const filled = fillStarterPlaceholders(starter.template, { skill: { name: 'my-skill', description: 'Does X.' } });
     expect(filled).toBe(
-      SNIPPET['szablon-strony-wejscia-skilla'].replaceAll('{skill.name}', 'my-skill').replaceAll('{skill.description}', 'Does X.'),
+      START_TEMPLATE.skill.replaceAll('{skill.name}', 'my-skill').replaceAll('{skill.description}', 'Does X.'),
     );
   });
 
-  it('[snippet:szablon-strony-wejscia-stylu] the Writing Style starter content is the entry-page template verbatim, at pages/index.md, its placeholders filled from skill.name/skill.description, skill.entry pointing at it', () => {
+  it('[entity:writing-style] the Writing Style starter content is the type record\'s startTemplate verbatim, at pages/index.md, its placeholders filled from skill.name/skill.description, skill.entry pointing at it', () => {
     const starter = hostProjectTypeRegistry().get('writing-style')!.starterContent!;
-    expect(starter.template).toBe(SNIPPET['szablon-strony-wejscia-stylu']);
+    expect(starter.template).toBe(START_TEMPLATE['writing-style']);
     expect(starter.path).toBe('index.md');
     expect(starter.entryKeys).toEqual(['skill.entry']);
     const filled = fillStarterPlaceholders(starter.template, { skill: { name: 'terse', description: 'Short sentences.' } });
     expect(filled).toBe(
-      SNIPPET['szablon-strony-wejscia-stylu'].replaceAll('{skill.name}', 'terse').replaceAll('{skill.description}', 'Short sentences.'),
+      START_TEMPLATE['writing-style'].replaceAll('{skill.name}', 'terse').replaceAll('{skill.description}', 'Short sentences.'),
     );
   });
 

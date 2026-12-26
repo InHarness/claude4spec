@@ -126,8 +126,8 @@ Start by creating pages in the sidebar, or use the chat to generate content with
 `;
 
 /**
- * M59 `4dvcvsa7` — code-snippet `szablon-strony-wejscia-skilla` (`pages/index.md`),
- * verbatim. Placeholders `{skill.name}`, `{skill.description}` (type keys).
+ * M59 — `startTemplate` of the `project-type-entry` record `skill` (`pages/index.md`),
+ * verbatim (2.2.36). Placeholders `{skill.name}`, `{skill.description}` (type keys).
  */
 export const SKILL_ENTRY_TEMPLATE = `---
 title: "{skill.name}"
@@ -155,8 +155,8 @@ List the subpages the procedure points to.
 `;
 
 /**
- * M60 `zw3gpb7p` — code-snippet `szablon-strony-wejscia-stylu` (`pages/index.md`),
- * verbatim. Placeholders `{skill.name}`, `{skill.description}` (type keys).
+ * M60 — `startTemplate` of the `project-type-entry` record `writing-style` (`pages/index.md`),
+ * verbatim (2.2.36). Placeholders `{skill.name}`, `{skill.description}` (type keys).
  */
 export const WRITING_STYLE_ENTRY_TEMPLATE = `---
 title: "{skill.name}"
@@ -236,7 +236,8 @@ export const SPEC_PROJECT_TYPE: ProjectTypeEntry = {
 /**
  * M59 — Project Type: Skill. Onboarding (`wt5a7bbe`): the `Skill details` step
  * after `Project name`, writing `skill.name` and `skill.description`. Starter
- * content (`4dvcvsa7`): the skill's entry page; `skill.entry` points at it.
+ * content (record `skill`, `startTemplate` / `startPageKeys`): the skill's entry
+ * page; `skill.entry` points at it.
  */
 export const SKILL_PROJECT_TYPE: ProjectTypeEntry = {
   slug: 'skill',
@@ -267,7 +268,8 @@ export const SKILL_PROJECT_TYPE: ProjectTypeEntry = {
 /**
  * M60 — Project Type: Writing Style. Onboarding (`usl75l6i`): the `Style details`
  * step after `Project name`, writing `skill.name` and `skill.description`.
- * Starter content (`zw3gpb7p`): the style's entry page; `skill.entry` points at it.
+ * Starter content (record `writing-style`, `startTemplate` / `startPageKeys`): the
+ * style's entry page; `skill.entry` points at it.
  * 2.1.150 (`ycxv72ar`): position 40, right after Skill (30).
  */
 export const WRITING_STYLE_PROJECT_TYPE: ProjectTypeEntry = {

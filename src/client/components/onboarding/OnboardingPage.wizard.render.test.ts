@@ -240,7 +240,7 @@ describe('onboarding wizard — composition by project type (M16 / L19)', () => 
     expect(titles).toEqual(['Project name', 'Skill details', 'Writing style', 'Languages', 'Pages directory']);
   });
 
-  it('[ac:ac-onboarding-projektu-typu-skill-pokazu] onboarding of a Skill project shows Skill details with the skill name and description fields', async () => {
+  it('[ac:ac-onboarding-projektu-typu-skill-pokazu] [entity:skill] onboarding of a Skill project shows Skill details with the skill name and description fields', async () => {
     await render('skill');
     await click(button('Next'));
     expect(stepTitle()).toBe('Skill details');
@@ -258,7 +258,7 @@ describe('onboarding wizard — composition by project type (M16 / L19)', () => 
     expect(titles.slice(0, 2)).toEqual(['Project name', 'Style details']);
   });
 
-  it('[ac:ac-onboarding-projektu-typu-writing-styl] onboarding of a Writing Style project shows Style details with the style name and description fields', async () => {
+  it('[ac:ac-onboarding-projektu-typu-writing-styl] [entity:writing-style] onboarding of a Writing Style project shows Style details with the style name and description fields', async () => {
     await render('writing-style');
     await click(button('Next'));
     expect(stepTitle()).toBe('Style details');
