@@ -6,7 +6,8 @@ import type { PromptBlock } from '../types.js';
  * `szablon-project-tresc-typu`. The frame and its attributes are M48's own
  * (`m48-own.ts`, template `szablon-project`); this module supplies only what
  * stands between the tags: the prompt description of the current project's type
- * entry (L20 "Opis do promptu", `opis-typu-*-do-promptu`), inserted verbatim.
+ * entry (L20 "Opis do promptu", the `promptDescription` of the type's
+ * `project-type-entry` record), inserted verbatim.
  * The text is fixed per type — no insertion from the project's data, and no
  * repetition of the slug, which the `type="…"` attribute of the same block
  * already carries.

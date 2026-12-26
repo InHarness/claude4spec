@@ -9,7 +9,8 @@ import { projectTypePromptBody } from './m57-project-types.js';
 /**
  * 2.1.77 (u06), 2.2.26 — the project type in the agent's prompt:
  *   - M57 `7ngvgv5z`: the BODY of `<project>` (template `szablon-project-tresc-typu`)
- *     is the type entry's prompt description (`opis-typu-*-do-promptu`), verbatim;
+ *     is the type entry's prompt description (the `promptDescription` of the
+ *     type's `project-type-entry` record), verbatim;
  *     the separate `<project_type>` block is gone;
  *   - M48 `7yqp77g8`: `type="…"` on `<project>`, in every composition;
  *   - M48 `j9sxaiqy`: `<entities>` reads the capability `entities`;
@@ -24,17 +25,17 @@ import { projectTypePromptBody } from './m57-project-types.js';
 /** `szablon-project-tresc-typu`, verbatim. */
 const SZABLON_PROJECT_TRESC_TYPU = '{opis do promptu z wpisu typu projektu — wstawiany dosłownie, bez wstawek z danych projektu}';
 
-/** The `code` of `opis-typu-spec-do-promptu`, verbatim. */
-const OPIS_SPEC =
+/** The `promptDescription` of the `project-type-entry` record `spec`, verbatim. */
+const PROMPT_DESCRIPTION_SPEC =
   'You are the agent of this Specification project: you answer for this specification — what it says, and how it changes. A Specification describes a system in markdown pages and structured entities, so that people and agents can build and change that system from one source of truth. Pages carry the prose; entities carry the shapes that pages reference. Changes to the specification are released; codebase projects that declare it read the released changes and write and implement briefs on their side. What comes back here are patches: proposals to change the specification, each tied to the release it was raised against.';
-/** The `code` of `opis-typu-skill-do-promptu`, verbatim. */
-const OPIS_SKILL =
+/** The `promptDescription` of the `project-type-entry` record `skill`, verbatim. */
+const PROMPT_DESCRIPTION_SKILL =
   'You are the agent of this Skill project: you answer for one package of instructions that agents of other projects in this workspace load and follow. The pages of this project, as a whole, are that package. The entry page is what an agent reads first when the skill is loaded; every other page is a subfile the entry page may point to. Every page is written for the agent that will follow it, not for a human reader of a specification.';
-/** The `code` of `opis-typu-writing-style-do-promptu`, verbatim. */
-const OPIS_WRITING_STYLE =
+/** The `promptDescription` of the `project-type-entry` record `writing-style`, verbatim. */
+const PROMPT_DESCRIPTION_WRITING_STYLE =
   "You are the agent of this Writing Style project: you answer for one writing style that other projects of this workspace can select as binding on everything their agent writes. The pages of this project, as a whole, are that style. The entry page is what an agent reads first when the style is active; every other page is a subfile — a workflow, a template, a checklist — that the entry page routes to. Every page is a rule an agent will follow in someone else's specification.";
-/** The `code` of `opis-typu-workflow-do-promptu`, verbatim. */
-const OPIS_WORKFLOW =
+/** The `promptDescription` of the `project-type-entry` record `workflow`, verbatim. */
+const PROMPT_DESCRIPTION_WORKFLOW =
   "You are the agent of this Workflow project: you work on one workflow description, a JSON graph of agent steps kept in a single file. Other projects of this workspace run only the description from this project's latest release, never the working copy, so an edit changes nothing that runs until the next release. A release is created only with a person's consent.";
 
 const emptyHost = { listEntities: () => [] } as unknown as ProjectPluginHost;
@@ -84,16 +85,16 @@ describe('M57 — the body of <project> (L16 `7ngvgv5z`)', () => {
     expect(projectTypePromptBody('spec')).toBe(descriptionOf('spec'));
   });
 
-  it('[entity:opis-typu-spec-do-promptu] the Specification entry\'s prompt description is the snippet\'s code, verbatim', () => {
-    expect(descriptionOf('spec')).toBe(OPIS_SPEC);
+  it('[entity:spec] the Specification entry\'s prompt description is the type record\'s promptDescription, verbatim', () => {
+    expect(descriptionOf('spec')).toBe(PROMPT_DESCRIPTION_SPEC);
   });
 
-  it('[entity:opis-typu-skill-do-promptu] the Skill entry\'s prompt description is the snippet\'s code, verbatim', () => {
-    expect(descriptionOf('skill')).toBe(OPIS_SKILL);
+  it('[entity:skill] the Skill entry\'s prompt description is the type record\'s promptDescription, verbatim', () => {
+    expect(descriptionOf('skill')).toBe(PROMPT_DESCRIPTION_SKILL);
   });
 
-  it('[entity:opis-typu-writing-style-do-promptu] the Writing Style entry\'s prompt description is the snippet\'s code, verbatim', () => {
-    expect(descriptionOf('writing-style')).toBe(OPIS_WRITING_STYLE);
+  it('[entity:writing-style] the Writing Style entry\'s prompt description is the type record\'s promptDescription, verbatim', () => {
+    expect(descriptionOf('writing-style')).toBe(PROMPT_DESCRIPTION_WRITING_STYLE);
   });
 
   it('[ac:ac-blok-project-type-w-projekcie-typu-sk] in a Skill project the <project> body holds the Skill description verbatim', () => {
@@ -106,13 +107,13 @@ describe('M57 — the body of <project> (L16 `7ngvgv5z`)', () => {
 
   it('[ac:ac-blok-project-type-w-projekcie-typu-wr] in a Writing Style project the <project> body holds the Writing Style description verbatim', () => {
     expect(projectBody(promptFor('writing-style'))).toBe(descriptionOf('writing-style'));
-    expect(projectBody(promptFor('writing-style'))).toBe(OPIS_WRITING_STYLE);
+    expect(projectBody(promptFor('writing-style'))).toBe(PROMPT_DESCRIPTION_WRITING_STYLE);
   });
 
   it('[ac:ac-blok-project-type-w-prompcie-projektu-workflow] in a Workflow project the <project> body holds the Workflow description verbatim', () => {
     const out = promptFor('workflow', { contextType: 'workflow_editor', brief: null, patch: null });
     expect(projectBody(out)).toBe(descriptionOf('workflow'));
-    expect(projectBody(out)).toBe(OPIS_WORKFLOW);
+    expect(projectBody(out)).toBe(PROMPT_DESCRIPTION_WORKFLOW);
   });
 
   it('every type description declares the agent\'s role: it starts with "You are the agent of this … project:"', () => {

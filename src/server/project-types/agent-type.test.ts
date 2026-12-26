@@ -4,7 +4,8 @@
  * steps, `9dzeprhi` the entry page), its place in the registry (position 60,
  * right after Workflow), its activation (the entry page from the template), its
  * default context type (`chat`) and the body of its `<project>` prompt block
- * (`opis-typu-agent-do-promptu`; 2.2.26 — the separate `<project_type>` block is gone).
+ * (the `promptDescription` of the `project-type-entry` record `agent`; 2.2.26 — the
+ * separate `<project_type>` block is gone).
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import fs from 'node:fs';
@@ -48,8 +49,8 @@ vi.mock('../routes/agent-turn.js', async (importOriginal) => {
   };
 });
 
-/** code-snippet `opis-typu-agent-do-promptu`, the record's `code` verbatim (2.2.26). */
-const OPIS_AGENT =
+/** The `promptDescription` of the `project-type-entry` record `agent`, verbatim (2.2.36). */
+const PROMPT_DESCRIPTION_AGENT =
   "You are the agent of this Agent project: an orchestrator of the projects its user connected to it. The pages of this project hold your instructions, and it may keep entities and plans of its own. You read the pages and entities of a connected project by passing that project's id as `project`, and you change another project only by dispatching work there: a turn, or a workflow run. That project's own agent does the work, in that project's style, and the change waits there for that project's release. A release follows a person's consent. You never accept or reject a shadow and never change which projects you are connected to; both belong to a person.";
 
 /** code-snippet `szablon-strony-wejscia-agenta` (`pages/index.md`), the record's `code` verbatim (2.2.20). */
@@ -251,13 +252,13 @@ describe('M76 / M44 — threads of an Agent project (2.2.18)', () => {
 });
 
 describe('M76 — the `<project>` block body of an Agent project (2.2.26)', () => {
-  it('[entity:opis-typu-agent-do-promptu] the entry carries the snippet verbatim as its prompt description', () => {
-    expect(hostProjectTypeRegistry().get('agent')!.promptDescription).toBe(OPIS_AGENT);
+  it('[entity:agent] the entry carries the type record\'s promptDescription verbatim as its prompt description', () => {
+    expect(hostProjectTypeRegistry().get('agent')!.promptDescription).toBe(PROMPT_DESCRIPTION_AGENT);
   });
 
-  it('[ac:ac-blok-project-type-w-prompcie-projektu-2] [ac:ac-kazdy-projekt-niezaleznie-od-typu-dos] [entity:opis-typu-agent-do-promptu] the `<project>` block in the prompt of an Agent project carries the Agent type description verbatim as its body', () => {
-    const block = `<project name="orchestrator" cwd="/w/orchestrator" type="agent">\n${OPIS_AGENT}\n</project>`;
-    expect(projectTypePromptBody('agent')).toBe(OPIS_AGENT);
+  it('[ac:ac-blok-project-type-w-prompcie-projektu-2] [ac:ac-kazdy-projekt-niezaleznie-od-typu-dos] [entity:agent] the `<project>` block in the prompt of an Agent project carries the Agent type description verbatim as its body', () => {
+    const block = `<project name="orchestrator" cwd="/w/orchestrator" type="agent">\n${PROMPT_DESCRIPTION_AGENT}\n</project>`;
+    expect(projectTypePromptBody('agent')).toBe(PROMPT_DESCRIPTION_AGENT);
 
     const prompt = buildSystemPrompt({
       host: { listEntities: () => [] } as unknown as ProjectPluginHost,
@@ -273,14 +274,14 @@ describe('M76 — the `<project>` block body of an Agent project (2.2.26)', () =
     expect(prompt.split('<project ')).toHaveLength(2);
     expect(prompt).toContain(block);
     const body = /^<project [^\n]*>\n([\s\S]*?)\n<\/project>$/m.exec(prompt)?.[1];
-    expect(body).toBe(OPIS_AGENT);
+    expect(body).toBe(PROMPT_DESCRIPTION_AGENT);
     // … and no other type's description.
     for (const other of HOST_PROJECT_TYPE_ENTRIES.filter((e) => e.slug !== 'agent')) {
       expect(prompt).not.toContain(other.promptDescription);
     }
   });
 
-  it('[ac:ac-blok-project-type-projektu-typu-agent] [entity:opis-typu-agent-do-promptu] the `<project>` body of an Agent project says that accepting and rejecting a shadow belong to a person, and that a release follows a person\'s consent', () => {
+  it('[ac:ac-blok-project-type-projektu-typu-agent] [entity:agent] the `<project>` body of an Agent project says that accepting and rejecting a shadow belong to a person, and that a release follows a person\'s consent', () => {
     const block = projectTypePromptBody('agent')!;
     expect(block).toContain(
       "A release follows a person's consent. You never accept or reject a shadow and never change which projects you are connected to; both belong to a person.",

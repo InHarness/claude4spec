@@ -22,18 +22,22 @@ import { fillStarterPlaceholders } from '../workspace/bootstrap.js';
 import { COMMON_ONBOARDING_STEPS } from '../../shared/onboarding-steps.js';
 import { cellModeOf } from '../../shared/project-types.js';
 
-/** The code-snippets' `code`, verbatim (the type descriptions at 2.2.26). */
-const SNIPPET = {
-  'opis-typu-spec-do-promptu':
+/** The `promptDescription` of each `project-type-entry` record, keyed by type slug, verbatim (2.2.36). */
+const PROMPT_DESCRIPTION = {
+  spec:
     'You are the agent of this Specification project: you answer for this specification — what it says, and how it changes. A Specification describes a system in markdown pages and structured entities, so that people and agents can build and change that system from one source of truth. Pages carry the prose; entities carry the shapes that pages reference. Changes to the specification are released; codebase projects that declare it read the released changes and write and implement briefs on their side. What comes back here are patches: proposals to change the specification, each tied to the release it was raised against.',
-  'opis-typu-codebase-do-promptu':
+  codebase:
     'You are the agent of this Codebase project: you work with its code and with the specifications it declares. Its content is one or more code roots and the git history of their repository. The specifications it follows live in other projects, and its code is held to their released changes. Code changes here come only from implementing a brief: briefs live in this project, and a brief implementation run a person starts commits step by step on the current branch. Releases of this project carry the code.',
-  'opis-typu-workflow-do-promptu':
+  workflow:
     "You are the agent of this Workflow project: you work on one workflow description, a JSON graph of agent steps kept in a single file. Other projects of this workspace run only the description from this project's latest release, never the working copy, so an edit changes nothing that runs until the next release. A release is created only with a person's consent.",
-  'opis-typu-skill-do-promptu':
+  skill:
     'You are the agent of this Skill project: you answer for one package of instructions that agents of other projects in this workspace load and follow. The pages of this project, as a whole, are that package. The entry page is what an agent reads first when the skill is loaded; every other page is a subfile the entry page may point to. Every page is written for the agent that will follow it, not for a human reader of a specification.',
-  'opis-typu-writing-style-do-promptu':
+  'writing-style':
     "You are the agent of this Writing Style project: you answer for one writing style that other projects of this workspace can select as binding on everything their agent writes. The pages of this project, as a whole, are that style. The entry page is what an agent reads first when the style is active; every other page is a subfile — a workflow, a template, a checklist — that the entry page routes to. Every page is a rule an agent will follow in someone else's specification.",
+};
+
+/** The start-page templates, verbatim. */
+const SNIPPET = {
   'welcome-template-index':
     '---\ntitle: "Welcome"\norder: 0\n---\n\n# Welcome to your specification\n\nStart by creating pages in the sidebar, or use the chat to generate content with AI assistance.\n\n## Quick start\n\n1. Create pages in **Pages** sidebar\n2. Define entities (Endpoints, DTOs) in **Entities** sidebar\n3. Reference entities in pages using slash commands (`/mention`, `/element`)\n4. Use **Chat** to get AI help writing your specification\n',
   'szablon-strony-wejscia-skilla':
@@ -184,12 +188,12 @@ describe('M57 L20 — the host project-type registry (2.1.77)', () => {
     expect(cellModeOf(reg.get('agent')!.capabilities.others, 'workflow-runs', 'read')).toBe('none');
   });
 
-  it('[snippet:opis-typu-spec-do-promptu] the Specification entry carries the snippet verbatim as its prompt description', () => {
-    expect(hostProjectTypeRegistry().get('spec')!.promptDescription).toBe(SNIPPET['opis-typu-spec-do-promptu']);
+  it('[entity:spec] the Specification entry carries the type record\'s promptDescription verbatim as its prompt description', () => {
+    expect(hostProjectTypeRegistry().get('spec')!.promptDescription).toBe(PROMPT_DESCRIPTION.spec);
   });
 
-  it('[snippet:opis-typu-codebase-do-promptu] the Codebase entry carries the snippet verbatim as its prompt description (2.1.121)', () => {
-    expect(hostProjectTypeRegistry().get('codebase')!.promptDescription).toBe(SNIPPET['opis-typu-codebase-do-promptu']);
+  it('[entity:codebase] the Codebase entry carries the type record\'s promptDescription verbatim as its prompt description', () => {
+    expect(hostProjectTypeRegistry().get('codebase')!.promptDescription).toBe(PROMPT_DESCRIPTION.codebase);
   });
 
   it('[ac-projekt-zarejestrowany-jako-codebase] the `briefs` subject moved from Specification to Codebase and requires nothing (2.1.121)', () => {
@@ -214,8 +218,8 @@ describe('M57 L20 — the host project-type registry (2.1.77)', () => {
     expect(slugs.indexOf('writing-style')).toBe(slugs.indexOf('skill') + 1);
   });
 
-  it('[snippet:opis-typu-workflow-do-promptu] the Workflow entry carries the snippet verbatim as its prompt description (2.1.129; text 2.2.26)', () => {
-    expect(hostProjectTypeRegistry().get('workflow')!.promptDescription).toBe(SNIPPET['opis-typu-workflow-do-promptu']);
+  it('[entity:workflow] the Workflow entry carries the type record\'s promptDescription verbatim as its prompt description', () => {
+    expect(hostProjectTypeRegistry().get('workflow')!.promptDescription).toBe(PROMPT_DESCRIPTION.workflow);
   });
 
   it('[ac:ac-aktywacja-projektu-typu-workflow-nie] 2.1.129: the Workflow entry has no starter content and no type onboarding steps', () => {
@@ -224,14 +228,12 @@ describe('M57 L20 — the host project-type registry (2.1.77)', () => {
     expect(wf.onboarding).toBeNull();
   });
 
-  it('[snippet:opis-typu-skill-do-promptu] the Skill entry carries the snippet verbatim as its prompt description', () => {
-    expect(hostProjectTypeRegistry().get('skill')!.promptDescription).toBe(SNIPPET['opis-typu-skill-do-promptu']);
+  it('[entity:skill] the Skill entry carries the type record\'s promptDescription verbatim as its prompt description', () => {
+    expect(hostProjectTypeRegistry().get('skill')!.promptDescription).toBe(PROMPT_DESCRIPTION.skill);
   });
 
-  it('[snippet:opis-typu-writing-style-do-promptu] the Writing Style entry carries the snippet verbatim as its prompt description', () => {
-    expect(hostProjectTypeRegistry().get('writing-style')!.promptDescription).toBe(
-      SNIPPET['opis-typu-writing-style-do-promptu'],
-    );
+  it('[entity:writing-style] the Writing Style entry carries the type record\'s promptDescription verbatim as its prompt description', () => {
+    expect(hostProjectTypeRegistry().get('writing-style')!.promptDescription).toBe(PROMPT_DESCRIPTION['writing-style']);
   });
 
   it('[snippet:welcome-template-index] the Specification starter content is the welcome template verbatim, at pages/index.md, with no placeholders and no entry keys', () => {
