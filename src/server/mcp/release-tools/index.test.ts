@@ -575,7 +575,8 @@ describe('release_diff — a section cut by a budget shared with entity rows (2.
     });
     const tool = server.tools.find((t) => t.name === 'release_diff')!;
     const res = (await tool.handler(
-      { fromReleaseName: 'v1', toReleaseName: 'v2', paths: ['pages/big.md'], sectionOffset: 0, sectionLimit: 1 },
+      // `entityView: 'full'`: the entity rows carry both full states, so they share the budget (2.1.193 made `hunks` the default).
+      { fromReleaseName: 'v1', toReleaseName: 'v2', paths: ['pages/big.md'], sectionOffset: 0, sectionLimit: 1, entityView: 'full' },
       {} as never,
     )) as { isError?: boolean; content: Array<{ text: string }> };
     expect(res.isError).toBeFalsy();
@@ -1828,13 +1829,13 @@ describe('release_diff — refused payloads, filters as pathspecs, one read pass
     const diffRefToWorkingTree = vi.spyOn(rig.gitService, 'diffRefToWorkingTree');
     try {
       const call = toolOver(rig);
-      const first = await call({ fromReleaseName: 'v1', toReleaseName: 'current', include: ['entities'] });
+      const first = await call({ fromReleaseName: 'v1', toReleaseName: 'current', include: ['entities'], entityView: 'full' });
       expect(first.isError).toBe(false);
       expect((entityRow(first.body, 'ep-ok')!.after as Row).name).toBe('OK 2');
 
       rig.writeEntity('endpoint', 'ep-ok', { name: 'OK 3' });
       diffRefToWorkingTree.mockClear();
-      const second = await call({ fromReleaseName: 'v1', toReleaseName: 'current', include: ['entities'] });
+      const second = await call({ fromReleaseName: 'v1', toReleaseName: 'current', include: ['entities'], entityView: 'full' });
       expect(second.isError).toBe(false);
       expect((entityRow(second.body, 'ep-ok')!.after as Row).name).toBe('OK 3');
       expect(diffRefToWorkingTree).toHaveBeenCalled();
@@ -1851,14 +1852,14 @@ describe('release_diff — refused payloads, filters as pathspecs, one read pass
     try {
       const call = toolOver(rig);
       // v2 is the latest release: its state is the tree of its own marker.
-      const first = await call({ fromReleaseName: 'v1', toReleaseName: 'v2', include: ['entities'] });
+      const first = await call({ fromReleaseName: 'v1', toReleaseName: 'v2', include: ['entities'], entityView: 'full' });
       expect((entityRow(first.body, 'ep-ok')!.after as Row).name).toBe('OK 2');
 
       rig.writeEntity('endpoint', 'ep-ok', { name: 'OK 3' });
       rig.git('add', '-A');
       rig.git('commit', '-q', '-m', 'after v2');
       diffRefs.mockClear();
-      const second = await call({ fromReleaseName: 'v1', toReleaseName: 'v2', include: ['entities'] });
+      const second = await call({ fromReleaseName: 'v1', toReleaseName: 'v2', include: ['entities'], entityView: 'full' });
       // The same markers, the same key: answered from the cache, the same content.
       expect(diffRefs).not.toHaveBeenCalled();
       expect(second.body).toEqual(first.body);
@@ -1873,7 +1874,7 @@ describe('release_diff — refused payloads, filters as pathspecs, one read pass
     const rig = releaseRejectedRig();
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     const diffRefs = vi.spyOn(rig.gitService, 'diffRefs');
-    const args = { fromReleaseName: 'v1', toReleaseName: 'v2', include: ['entities'] };
+    const args = { fromReleaseName: 'v1', toReleaseName: 'v2', include: ['entities'], entityView: 'full' };
     try {
       const call = toolOver(rig);
       const first = await call(args);
@@ -1972,7 +1973,7 @@ describe('release_diff — refused payloads, filters as pathspecs, one read pass
     const diffRefs = vi.spyOn(rig.gitService, 'diffRefs');
     try {
       const call = toolOver(rig);
-      const args = { fromReleaseName: 'v1', toReleaseName: 'v2', include: ['entities'] };
+      const args = { fromReleaseName: 'v1', toReleaseName: 'v2', include: ['entities'], entityView: 'full' };
       const first = await call(args);
       expect((entityRow(first.body, 'ep-ok')!.after as Row).name).toBe('OK 2');
 
@@ -2076,7 +2077,8 @@ describe('release_diff — refused payloads, filters as pathspecs, one read pass
     const rig = releaseRejectedRig();
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     try {
-      const res = await toolOver(rig)({ fromReleaseName: 'v1', toReleaseName: 'v2', include: ['entities'] });
+      // `entityView: 'full'`: the update row carries before/after; the default `hunks` view is held by entity-hunks.test.ts.
+      const res = await toolOver(rig)({ fromReleaseName: 'v1', toReleaseName: 'v2', include: ['entities'], entityView: 'full' });
       const allowed = new Set(['type', 'slug', 'name', 'op', 'before', 'after', 'truncated', 'rejected']);
       for (const row of res.body.entities as Row[]) {
         for (const key of Object.keys(row)) expect(allowed.has(key), key).toBe(true);
