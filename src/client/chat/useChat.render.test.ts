@@ -81,8 +81,12 @@ let list: ReturnType<typeof useThreadList>;
 // The thread list is a TanStack infinite query: one client per test.
 let queryClient: QueryClient;
 
+// Every `historyStatus` a render handed out, in order (M53 `4333l1ew`).
+let statusLog: string[] = [];
+
 function Harness(props: UseChatOptions) {
   hook = useChat(props);
+  statusLog.push(hook.historyStatus);
   list = useThreadList();
   return null;
 }
@@ -113,6 +117,7 @@ async function emit(s: Sse, event: string, data: unknown) {
 
 beforeEach(() => {
   calls = [];
+  statusLog = [];
   routes = {
     '/api/threads?limit=20&offset=0': () => json({ data: [] }),
   };
@@ -382,6 +387,172 @@ describe('thread load (F5 / switch)', () => {
     expect(calls.some((c) => c.url === '/api/threads/stale-id')).toBe(true);
     expect(onThreadMissing).toHaveBeenCalledTimes(1);
     expect(hook.messages).toEqual([]);
+  });
+
+  // --- M53 `4333l1ew`: the list belongs to the thread being opened ---------------
+
+  function deferred<T>() {
+    let resolve!: (v: T) => void;
+    let reject!: (e: unknown) => void;
+    const promise = new Promise<T>((res, rej) => {
+      resolve = res;
+      reject = rej;
+    });
+    return { promise, resolve, reject };
+  }
+  const userRow = (threadId: string, id: number, text: string) =>
+    ({ id, threadId, role: 'user', content: JSON.stringify({ text }), toolName: null, toolId: null, subagentTaskId: null, planMode: false, status: 'complete', usage: null, contextSize: null, createdAt: '2026-10-27T10:00:00.000Z' }) as never;
+  const texts = () => hook.messages.map(textOf);
+
+  it('[ac:ac-odpowiedz-z-historia-watku-opuszczone] opening a thread is loading until its history arrives, then ready with that history', async () => {
+    const read = deferred<unknown>();
+    routes['/api/threads/t1'] = () => read.promise;
+    await mount(baseOpts({ threadId: 't1' }));
+    expect(hook.historyStatus).toBe('loading');
+    expect(hook.messages).toEqual([]);
+
+    await act(async () => {
+      read.resolve(json({ data: detail({ messages: [userRow('t1', 1, 'from t1')] }) }));
+      await flush();
+    });
+    expect(hook.historyStatus).toBe('ready');
+    expect(texts()).toEqual(['from t1']);
+  });
+
+  it('[section:4333l1ew] a live thread is ready once the history before the turn is restored, not after the join', async () => {
+    const join = sse();
+    routes['/api/threads/t1'] = () =>
+      json({ data: detail({ isLive: true, messages: [userRow('t1', 1, 'earlier'), userRow('t1', 2, 'running turn')] }) });
+    routes[CHAT_ENDPOINTS.streamByThread('t1')] = () => stream(join);
+    await mount(baseOpts({ threadId: 't1' }));
+    // The join is still open (it lasts until the turn ends).
+    expect(hook.isResuming).toBe(true);
+    expect(hook.historyStatus).toBe('ready');
+    expect(texts()).toEqual(['earlier']);
+  });
+
+  it('[section:4333l1ew] a 500 answer of the history read ends loading in the error state, without onThreadMissing', async () => {
+    routes['/api/threads/t1'] = () => json({ error: 'boom' }, 500);
+    const onThreadMissing = vi.fn();
+    await mount(baseOpts({ threadId: 't1', onThreadMissing }));
+    expect(hook.historyStatus).toBe('error');
+    expect(onThreadMissing).not.toHaveBeenCalled();
+  });
+
+  it('[section:4333l1ew] a network error of the history read ends loading in the error state, without onThreadMissing', async () => {
+    routes['/api/threads/t1'] = () => {
+      throw new TypeError('Failed to fetch');
+    };
+    const onThreadMissing = vi.fn();
+    await mount(baseOpts({ threadId: 't1', onThreadMissing }));
+    expect(hook.historyStatus).toBe('error');
+    expect(onThreadMissing).not.toHaveBeenCalled();
+  });
+
+  it('[ac:ac-404-odczytu-detalu-przy-otwarciu-watk] a 404 of the detail read on opening a thread calls onThreadMissing and never shows the history error state', async () => {
+    const onThreadMissing = vi.fn();
+    await mount(baseOpts({ threadId: 'gone', onThreadMissing }));
+    expect(onThreadMissing).toHaveBeenCalledTimes(1);
+    expect(statusLog).not.toContain('error');
+    expect(hook.historyStatus).not.toBe('error');
+  });
+
+  it('[section:4333l1ew] retryHistory goes back to loading and ends ready with the history', async () => {
+    const second = deferred<unknown>();
+    let reads = 0;
+    routes['/api/threads/t1'] = () => {
+      reads += 1;
+      return reads === 1 ? json({ error: 'boom' }, 500) : second.promise;
+    };
+    await mount(baseOpts({ threadId: 't1' }));
+    expect(hook.historyStatus).toBe('error');
+
+    await act(async () => {
+      hook.retryHistory();
+    });
+    expect(hook.historyStatus).toBe('loading');
+    expect(reads).toBe(2);
+
+    await act(async () => {
+      second.resolve(json({ data: detail({ messages: [userRow('t1', 1, 'restored')] }) }));
+      await flush();
+    });
+    expect(hook.historyStatus).toBe('ready');
+    expect(texts()).toEqual(['restored']);
+  });
+
+  it('[section:4333l1ew] a thread marked fresh („New conversation”) opens empty, never in the loading state', async () => {
+    routes['/api/threads/t9'] = () => json({ data: detail({ id: 't9' }) });
+    await mount(baseOpts({ threadId: null }));
+    await act(async () => {
+      hook.markThreadFresh('t9');
+    });
+    statusLog = [];
+    await mount(baseOpts({ threadId: 't9' }));
+    expect(statusLog.length).toBeGreaterThan(0);
+    expect(statusLog).not.toContain('loading');
+    expect(hook.historyStatus).toBe('ready');
+    expect(hook.messages).toEqual([]);
+  });
+
+  it('[section:4333l1ew] a thread the running turn just founded never goes through loading and keeps the sent message', async () => {
+    const turn = sse();
+    routes[CHAT_ENDPOINTS.chat] = () => stream(turn);
+    await mount(baseOpts({ threadId: null }));
+    await act(async () => {
+      void hook.sendMessage('hello');
+      await flush();
+    });
+    await emit(turn, 'connected', { requestId: 'r1', threadId: 't1' });
+    statusLog = [];
+    await mount(baseOpts({ threadId: 't1' }));
+    expect(statusLog).not.toContain('loading');
+    expect(hook.historyStatus).toBe('ready');
+    expect(hook.messages[0]?.role).toBe('user');
+    expect(textOf(hook.messages[0]!)).toBe('hello');
+  });
+
+  it('[ac:ac-odpowiedz-z-historia-watku-opuszczone] the history answer of a thread left by a switch (A→B) does not end the loading state of B', async () => {
+    const readA = deferred<unknown>();
+    const readB = deferred<unknown>();
+    routes['/api/threads/tA'] = () => readA.promise;
+    routes['/api/threads/tB'] = () => readB.promise;
+    await mount(baseOpts({ threadId: 'tA' }));
+    await mount(baseOpts({ threadId: 'tB' }));
+    expect(hook.historyStatus).toBe('loading');
+
+    await act(async () => {
+      readA.resolve(json({ data: detail({ id: 'tA', messages: [userRow('tA', 1, 'from A')] }) }));
+      await flush();
+    });
+    expect(hook.historyStatus).toBe('loading');
+
+    await act(async () => {
+      readB.resolve(json({ data: detail({ id: 'tB', messages: [userRow('tB', 1, 'from B')] }) }));
+      await flush();
+    });
+    expect(hook.historyStatus).toBe('ready');
+  });
+
+  it('[ac:ac-odpowiedz-z-historia-watku-opuszczone-2] the history answer of a thread left by a switch (A→B) brings none of its messages into B\'s list', async () => {
+    const readA = deferred<unknown>();
+    const readB = deferred<unknown>();
+    routes['/api/threads/tA'] = () => readA.promise;
+    routes['/api/threads/tB'] = () => readB.promise;
+    await mount(baseOpts({ threadId: 'tA' }));
+    await mount(baseOpts({ threadId: 'tB' }));
+
+    await act(async () => {
+      readA.resolve(json({ data: detail({ id: 'tA', messages: [userRow('tA', 1, 'from A')] }) }));
+      await flush();
+    });
+    expect(texts()).toEqual([]);
+
+    await act(async () => {
+      readB.resolve(json({ data: detail({ id: 'tB', messages: [userRow('tB', 1, 'from B')] }) }));
+      await flush();
+    });
+    expect(texts()).toEqual(['from B']);
   });
 });
 

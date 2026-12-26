@@ -404,6 +404,13 @@ export function applyBackgroundTaskStarted(
   }));
 }
 
+/**
+ * M53 `4333l1ew`: the open thread's history fetch — `loading` until the history of
+ * THIS thread is in, `error` after a network error or an error answer other than
+ * the detail read's `404`, `ready` otherwise (also a new thread, which has none).
+ */
+export type HistoryStatus = 'loading' | 'error' | 'ready';
+
 export interface UseChatOptions {
   serverUrl?: string;
   threadId: string | null;
@@ -470,6 +477,21 @@ export function useChat({ serverUrl = '', threadId, onThreadCreated, onThreadMis
   // Sygnal dla efektu load-thread, ze zmiana threadId NIE jest switchem watku
   // i nie wolno robic teardownu trwajacej tury.
   const createdByActiveStreamRef = useRef<string | null>(null);
+  /**
+   * M53 `4333l1ew`: a thread just founded by „New conversation” (`markThreadFresh`).
+   * It has no history to fetch, so the thread-load effect opens it straight in a
+   * non-loading state (empty), without the skeleton.
+   */
+  const freshThreadRef = useRef<string | null>(null);
+  /**
+   * M53 `4333l1ew`: the history fetch state, keyed by the thread it describes. A
+   * state recorded for another thread means nothing for the current one — see
+   * `historyStatus` below.
+   */
+  const [historyState, setHistoryState] = useState<{ threadId: string | null; status: HistoryStatus }>({
+    threadId: null,
+    status: 'ready',
+  });
   /**
    * M53 `03dshmgx` „Wysłanie”: settles the promise of the `sendMessage` in
    * flight — `true` once the server accepted the turn (its `connected` frame),
@@ -916,6 +938,9 @@ export function useChat({ serverUrl = '', threadId, onThreadCreated, onThreadMis
       }
       if (tid && tid !== threadId) {
         createdByActiveStreamRef.current = tid;
+        // The thread the running turn just founded: no history to fetch, its
+        // first message is already on screen — never the loading state.
+        setHistoryState({ threadId: tid, status: 'ready' });
         onThreadCreated?.(tid);
       }
     },
@@ -1072,14 +1097,159 @@ export function useChat({ serverUrl = '', threadId, onThreadCreated, onThreadMis
     [serverUrl],
   );
 
+  /**
+   * M53 `4333l1ew` / `oo8qeekf`: fetch one thread's history and restore it. Called
+   * by the thread-load effect and by `retryHistory` (which skips the effect's
+   * teardown and its `loadingThreadRef` guard). Every write is guarded by
+   * `currentThreadIdRef.current === tid`: the answer for a thread left in the
+   * meantime neither ends the current thread's loading state nor brings its
+   * messages into the current thread's list.
+   */
+  const loadThreadHistory = async (tid: string): Promise<void> => {
+    const isCurrent = () => currentThreadIdRef.current === tid;
+    try {
+      const res = await apiFetch(`${serverUrl}/api/threads/${tid}`);
+      // Race-guard: szybki A->B->A albo nowa tura wystartowana w trakcie fetcha.
+      // Jezeli ref nie wskazuje juz na ten threadId — nie nadpisuj stanu.
+      if (!res.ok) {
+        if (isCurrent()) {
+          clear();
+          setCurrentTodoItems(null);
+          setLiveUsage(null);
+          setLiveContextSize(null);
+          if (res.status === 404) {
+            // The detail read's `404` belongs to the chat store's rule (M53
+            // `m7finw6e`), never to the history error state.
+            setHistoryState({ threadId: tid, status: 'ready' });
+            onThreadMissing?.();
+          } else {
+            setHistoryState({ threadId: tid, status: 'error' });
+          }
+        }
+        return;
+      }
+      if (!isCurrent()) return;
+      // 0.2.52: `ChatThreadDetail` — the detail projection's own shape. The four
+      // collections are REQUIRED here (the handler always attaches them, empty
+      // array included) and absent from `GET /api/threads`, which is why they
+      // are not fields on `ChatThread` itself.
+      const payload = (await res.json()) as { data: ChatThreadDetail };
+      // The body may land after a switch, too.
+      if (!isCurrent()) return;
+      const thread = payload.data;
+      setActiveThreadMeta(thread);
+      const subagentTasks = thread.subagentTasks;
+      const bgTasks = thread.backgroundTasks;
+      const queuedMessages = thread.queuedMessages;
+      const fullMessages = rowsToChatMessages(thread.messages, subagentTasks, bgTasks);
+      // Per-user metadata z PELNEJ historii — kolejnosc renderowanych user-messages
+      // (sliced + dolozona przez turn_start) odpowiada pelnej liscie.
+      setCurrentTodoItems(thread.currentTodoItems ?? null);
+      setUserPlanModes(thread.messages.filter((m) => m.role === 'user').map((m) => m.planMode));
+      setUserOrigins(thread.messages.filter((m) => m.role === 'user').map((m) => (m.origin === 'dispatch' ? 'dispatch' : 'human')));
+      setUserAnnotations(
+        thread.messages
+          .filter((m) => m.role === 'user')
+          .map((m) => parseContent(m.content).annotations ?? []),
+      );
+      setLiveUsage(thread.usage ?? null);
+      setLiveContextSize(thread.contextSize ?? null);
+      // 0.1.69 Transagents (F5): rebuild COMPLETED child panels from persisted
+      // runTransagent tool_use+tool_result rows. In-flight children are not
+      // reconstructed here — the live join replays `transagent_started` which
+      // re-adds them via onEvent.
+      setTransagents(reconstructTransagents(thread.messages));
+      // M53 (F5 / cold reload): rebuild the background-task panel from persisted
+      // rows. In-flight ('running') entries dedup against the live replay's
+      // `background_task_started` (onEvent upserts by taskId).
+      // Seed the carrier-dedup set from the rows `rowsToChatMessages` just
+      // placed carriers for. Without this, a live `background_task_progress`
+      // for a task still running across the reload would place a SECOND
+      // carrier and render its panel twice.
+      seenBackgroundTaskIdsRef.current = new Set(bgTasks.map((t) => t.taskId));
+      // 0.2.114: the subagent clock's fallback start — before `joinStream`, so a
+      // `subagent_started` replayed after F5 does not restart it at reload time.
+      setSubagentStartedAt(startMapFromRows(subagentTasks));
+      setBackgroundTasks(bgTasks.map(backgroundTaskEntryFromRow));
+
+      // Zywa tura serwerowa, ktorej ta karta nie streamuje → wznow przez joinStream.
+      // Przywracamy historie SPRZED biezacej tury (przed ostatnim user-message); turn_start
+      // + replay z serwera odbuduja biezaca ture na zywo (bez duplikacji user message).
+      if (thread.isLive && !isStreamingRef.current) {
+        const rows = thread.messages;
+        let lastUserIdx = -1;
+        for (let i = rows.length - 1; i >= 0; i--) {
+          if (rows[i]?.role === 'user') {
+            lastUserIdx = i;
+            break;
+          }
+        }
+        const slicedRows = lastUserIdx >= 0 ? rows.slice(0, lastUserIdx) : rows;
+        const slicedMessages = rowsToChatMessages(slicedRows, subagentTasks, bgTasks);
+        /**
+         * The slice does not always cut ABOVE the running turn's questions.
+         * A message pushed into a live session persists a `user` row mid-turn
+         * (`agent-turn.ts`, the `user_message` case) WITHOUT re-seeding the
+         * replay buffer — unlike the merged-queue dispatch, which resets it.
+         * So when the agent asked a question, the user answered it and then
+         * queued a message, the cut lands at the PUSHED row and the answered
+         * question's rows are restored as history — while the replay buffer
+         * still carries the same question, annotated.
+         *
+         * Claiming those request ids here means the replay branch in `onEvent`
+         * leaves them to the restored history rather than synthesizing a second
+         * identical card beside it.
+         */
+        for (const row of slicedRows) {
+          if (row.role === 'user_input_request' && row.toolId) {
+            synthesizedUserInputsRef.current.add(row.toolId);
+          }
+        }
+        restoreMessagesRef.current(slicedMessages, thread.lastSessionId ?? undefined, 'claude-code', modelLabelRef.current, queuedMessages);
+        // The history from before the turn is in: loading ends here, not after
+        // the join (which lasts until the turn ends).
+        setHistoryState({ threadId: tid, status: 'ready' });
+        setIsResuming(true);
+        // Fire-and-forget: fetch+restore konczy sie szybko (zwalnia loadingThreadRef),
+        // a join trwa do konca tury. Kontynuacja po resolve obsluguje wyscig — tura
+        // skonczyla sie zanim dolaczylismy → joinStream zwraca false (404) → pelna historia.
+        void joinStream(tid).then((joined) => {
+          if (!isCurrent()) return;
+          setIsResuming(false);
+          if (!joined) {
+            restoreMessagesRef.current(fullMessages, thread.lastSessionId ?? undefined, 'claude-code', modelLabelRef.current, queuedMessages);
+          }
+        });
+      } else {
+        restoreMessagesRef.current(fullMessages, thread.lastSessionId ?? undefined, 'claude-code', modelLabelRef.current, queuedMessages);
+        setHistoryState({ threadId: tid, status: 'ready' });
+      }
+    } catch {
+      if (isCurrent()) {
+        clear();
+        setCurrentTodoItems(null);
+        setLiveUsage(null);
+        setLiveContextSize(null);
+        setHistoryState({ threadId: tid, status: 'error' });
+      }
+    } finally {
+      if (loadingThreadRef.current === tid) loadingThreadRef.current = null;
+    }
+  };
+  // The effect and `retryHistory` call it through a ref, so its identity is no dep.
+  const loadThreadHistoryRef = useRef(loadThreadHistory);
+  loadThreadHistoryRef.current = loadThreadHistory;
+
   // Load thread history when threadId changes
   useEffect(() => {
     // Watek dopiero co utworzony przez aktywny stream (threadId: null -> tid).
     // Reducer juz streamuje pierwsza ture — NIE wolno robic clear()/disconnect().
+    // Nie ma historii do pobrania: stan nie-ladujacy, wiadomosc z sendUserMessage zostaje.
     if (createdByActiveStreamRef.current && createdByActiveStreamRef.current === threadId) {
       createdByActiveStreamRef.current = null;
       currentThreadIdRef.current = threadId;
       loadingThreadRef.current = null;
+      setHistoryState({ threadId, status: 'ready' });
       return;
     }
     // Posprzataj po poprzednim watku zanim cokolwiek zaladujemy:
@@ -1116,126 +1286,34 @@ export function useChat({ serverUrl = '', threadId, onThreadCreated, onThreadMis
 
     currentThreadIdRef.current = threadId;
     if (!threadId) return;
+    // M53 `4333l1ew`: a thread founded by „New conversation” has no history —
+    // empty at once, no loading state. Its metadata (header) is still read.
+    if (freshThreadRef.current === threadId) {
+      freshThreadRef.current = null;
+      loadingThreadRef.current = null;
+      setHistoryState({ threadId, status: 'ready' });
+      void (async () => {
+        try {
+          const res = await apiFetch(`${serverUrl}/api/threads/${threadId}`);
+          if (!res.ok || currentThreadIdRef.current !== threadId) return;
+          const payload = (await res.json()) as { data: ChatThreadDetail };
+          if (currentThreadIdRef.current === threadId) setActiveThreadMeta(payload.data);
+        } catch {
+          // Metadata only: the header falls back to the thread list.
+        }
+      })();
+      return () => {
+        disconnectStream();
+        setIsResuming(false);
+      };
+    }
+    // M53 `4333l1ew`: the loading state is set synchronously on every opening,
+    // before the in-flight guard (StrictMode's second run keeps it).
+    setHistoryState({ threadId, status: 'loading' });
     if (loadingThreadRef.current === threadId) return;
     loadingThreadRef.current = threadId;
 
-    (async () => {
-      try {
-        const res = await apiFetch(`${serverUrl}/api/threads/${threadId}`);
-        // Race-guard: szybki A->B->A albo nowa tura wystartowana w trakcie fetcha.
-        // Jezeli ref nie wskazuje juz na ten threadId — nie nadpisuj stanu.
-        const staleResponse = currentThreadIdRef.current !== threadId;
-        if (!res.ok) {
-          if (!staleResponse) {
-            clear();
-            setCurrentTodoItems(null);
-            setLiveUsage(null);
-            setLiveContextSize(null);
-            onThreadMissing?.();
-          }
-          return;
-        }
-        if (staleResponse) return;
-        // 0.2.52: `ChatThreadDetail` — the detail projection's own shape. The four
-        // collections are REQUIRED here (the handler always attaches them, empty
-        // array included) and absent from `GET /api/threads`, which is why they
-        // are not fields on `ChatThread` itself.
-        const payload = (await res.json()) as { data: ChatThreadDetail };
-        const thread = payload.data;
-        setActiveThreadMeta(thread);
-        const subagentTasks = thread.subagentTasks;
-        const bgTasks = thread.backgroundTasks;
-        const queuedMessages = thread.queuedMessages;
-        const fullMessages = rowsToChatMessages(thread.messages, subagentTasks, bgTasks);
-        // Per-user metadata z PELNEJ historii — kolejnosc renderowanych user-messages
-        // (sliced + dolozona przez turn_start) odpowiada pelnej liscie.
-        setCurrentTodoItems(thread.currentTodoItems ?? null);
-        setUserPlanModes(thread.messages.filter((m) => m.role === 'user').map((m) => m.planMode));
-        setUserOrigins(thread.messages.filter((m) => m.role === 'user').map((m) => (m.origin === 'dispatch' ? 'dispatch' : 'human')));
-        setUserAnnotations(
-          thread.messages
-            .filter((m) => m.role === 'user')
-            .map((m) => parseContent(m.content).annotations ?? []),
-        );
-        setLiveUsage(thread.usage ?? null);
-        setLiveContextSize(thread.contextSize ?? null);
-        // 0.1.69 Transagents (F5): rebuild COMPLETED child panels from persisted
-        // runTransagent tool_use+tool_result rows. In-flight children are not
-        // reconstructed here — the live join replays `transagent_started` which
-        // re-adds them via onEvent.
-        setTransagents(reconstructTransagents(thread.messages));
-        // M53 (F5 / cold reload): rebuild the background-task panel from persisted
-        // rows. In-flight ('running') entries dedup against the live replay's
-        // `background_task_started` (onEvent upserts by taskId).
-        // Seed the carrier-dedup set from the rows `rowsToChatMessages` just
-        // placed carriers for. Without this, a live `background_task_progress`
-        // for a task still running across the reload would place a SECOND
-        // carrier and render its panel twice.
-        seenBackgroundTaskIdsRef.current = new Set(bgTasks.map((t) => t.taskId));
-        // 0.2.114: the subagent clock's fallback start — before `joinStream`, so a
-        // `subagent_started` replayed after F5 does not restart it at reload time.
-        setSubagentStartedAt(startMapFromRows(subagentTasks));
-        setBackgroundTasks(bgTasks.map(backgroundTaskEntryFromRow));
-
-        // Zywa tura serwerowa, ktorej ta karta nie streamuje → wznow przez joinStream.
-        // Przywracamy historie SPRZED biezacej tury (przed ostatnim user-message); turn_start
-        // + replay z serwera odbuduja biezaca ture na zywo (bez duplikacji user message).
-        if (thread.isLive && !isStreamingRef.current) {
-          const rows = thread.messages;
-          let lastUserIdx = -1;
-          for (let i = rows.length - 1; i >= 0; i--) {
-            if (rows[i]?.role === 'user') {
-              lastUserIdx = i;
-              break;
-            }
-          }
-          const slicedRows = lastUserIdx >= 0 ? rows.slice(0, lastUserIdx) : rows;
-          const slicedMessages = rowsToChatMessages(slicedRows, subagentTasks, bgTasks);
-          /**
-           * The slice does not always cut ABOVE the running turn's questions.
-           * A message pushed into a live session persists a `user` row mid-turn
-           * (`agent-turn.ts`, the `user_message` case) WITHOUT re-seeding the
-           * replay buffer — unlike the merged-queue dispatch, which resets it.
-           * So when the agent asked a question, the user answered it and then
-           * queued a message, the cut lands at the PUSHED row and the answered
-           * question's rows are restored as history — while the replay buffer
-           * still carries the same question, annotated.
-           *
-           * Claiming those request ids here means the replay branch in `onEvent`
-           * leaves them to the restored history rather than synthesizing a second
-           * identical card beside it.
-           */
-          for (const row of slicedRows) {
-            if (row.role === 'user_input_request' && row.toolId) {
-              synthesizedUserInputsRef.current.add(row.toolId);
-            }
-          }
-          restoreMessagesRef.current(slicedMessages, thread.lastSessionId ?? undefined, 'claude-code', modelLabelRef.current, queuedMessages);
-          setIsResuming(true);
-          // Fire-and-forget: fetch+restore konczy sie szybko (zwalnia loadingThreadRef),
-          // a join trwa do konca tury. Kontynuacja po resolve obsluguje wyscig — tura
-          // skonczyla sie zanim dolaczylismy → joinStream zwraca false (404) → pelna historia.
-          void joinStream(threadId).then((joined) => {
-            if (currentThreadIdRef.current !== threadId) return;
-            setIsResuming(false);
-            if (!joined) {
-              restoreMessagesRef.current(fullMessages, thread.lastSessionId ?? undefined, 'claude-code', modelLabelRef.current, queuedMessages);
-            }
-          });
-        } else {
-          restoreMessagesRef.current(fullMessages, thread.lastSessionId ?? undefined, 'claude-code', modelLabelRef.current, queuedMessages);
-        }
-      } catch {
-        if (currentThreadIdRef.current === threadId) {
-          clear();
-          setCurrentTodoItems(null);
-          setLiveUsage(null);
-          setLiveContextSize(null);
-        }
-      } finally {
-        loadingThreadRef.current = null;
-      }
-    })();
+    void loadThreadHistoryRef.current(threadId);
 
     return () => {
       disconnectStream();
@@ -1243,6 +1321,26 @@ export function useChat({ serverUrl = '', threadId, onThreadCreated, onThreadMis
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [threadId, serverUrl, clear, onThreadMissing, joinStream, disconnectStream]);
+
+  /**
+   * M53 `4333l1ew`: Retry of the history error state — back to loading and read
+   * the current thread again. No teardown of a running stream, no in-flight guard.
+   */
+  const retryHistory = useCallback(() => {
+    const tid = currentThreadIdRef.current;
+    if (!tid) return;
+    setHistoryState({ threadId: tid, status: 'loading' });
+    void loadThreadHistoryRef.current(tid);
+  }, []);
+
+  /**
+   * M53 `4333l1ew`: mark a thread just founded by „New conversation”, before it
+   * becomes the active thread — it opens empty, without the loading state.
+   */
+  const markThreadFresh = useCallback((id: string) => {
+    freshThreadRef.current = id;
+    setHistoryState({ threadId: id, status: 'ready' });
+  }, []);
 
   useEffect(() => {
     setPendingUserInputs([]);
@@ -1280,8 +1378,22 @@ export function useChat({ serverUrl = '', threadId, onThreadCreated, onThreadMis
       m.blocks.some((b) => b.type === 'subagent' && b.status === 'running'),
   );
 
+  // A state recorded for another thread says nothing about this one: an opened
+  // thread without its own state yet is loading; no thread at all has no history.
+  const historyStatus: HistoryStatus = !threadId
+    ? 'ready'
+    : historyState.threadId === threadId
+      ? historyState.status
+      : 'loading';
+
   return {
     messages: state.messages,
+    /** M53 `4333l1ew`: the history fetch state of the current thread. */
+    historyStatus,
+    /** M53 `4333l1ew`: Retry of the history error state — reads the current thread again. */
+    retryHistory,
+    /** M53 `4333l1ew`: a thread founded by „New conversation” opens empty, without loading. */
+    markThreadFresh,
     /** 2.1.87: degraded replay results and their post-turn content, for `ToolResultReplayContext`. */
     toolResultReplay,
     isStreaming: state.isStreaming,
