@@ -2847,9 +2847,17 @@ describe('message list when a thread opens', () => {
   const retryButton = () => host.querySelector<HTMLButtonElement>('[data-chat-history-retry]');
 
   it('[ac:ac-nieudane-pobranie-historii-watku-poka] a failed history read (500 answer or network exception) shows "Couldn\'t load this conversation." with Retry, no messages and no empty state', () => {
-    // The render of the switch: the previous thread's messages are still in the hook.
-    chat.value = chatValue({ messages: [msg('m1', 'assistant', 'answer in t1')], historyStatus: 'error' });
+    threads.value = threadList([thread(), thread({ id: 't2', title: 'Second thread' })]);
+    chat.value = chatValue({ messages: [msg('m1', 'assistant', 'answer in t1')] });
     render();
+    expect(rendered.blocks.some((b) => b.text === 'answer in t1')).toBe(true);
+    rendered.blocks = [];
+    // The switch to t2: the hook reset its transcript for the new thread and its
+    // history read failed.
+    act(() => {
+      chat.value = chatValue({ messages: [], historyStatus: 'error' });
+      useChatStore.setState({ chatThreadId: 't2' });
+    });
     expect(errorState()).not.toBeNull();
     expect(errorState()!.textContent).toContain("Couldn't load this conversation.");
     expect(retryButton()?.textContent).toBe('Retry');
@@ -2917,5 +2925,28 @@ describe('message list when a thread opens', () => {
     type('hello');
     await click(byTitle('Send (↵)'));
     expect(chat.value.sendMessage).toHaveBeenCalledWith('hello', [], null, null);
+  });
+
+  it('[ac:ac-stan-bledu-pobrania-historii-nie-blok] a message sent from the error state shows in the list together with the running turn', () => {
+    chat.value = chatValue({ historyStatus: 'error' });
+    render();
+    expect(errorState()).not.toBeNull();
+    // Sent: the turn runs and the user's message is in the hook's transcript, while
+    // the thread's status is still `error`.
+    chat.value = chatValue({
+      historyStatus: 'error',
+      isStreaming: true,
+      messages: [msg('m1', 'user', 'hello after error')],
+    });
+    rerender();
+    expect(errorState()).toBeNull();
+    expect(skeleton()).toBeNull();
+    expect(emptyState()).toBe(false);
+    expect(rendered.blocks.some((b) => b.text === 'hello after error')).toBe(true);
+    // The turn ended: the message stays, the error state does not come back.
+    chat.value = { ...chat.value, isStreaming: false };
+    rerender();
+    expect(errorState()).toBeNull();
+    expect(rendered.blocks.some((b) => b.text === 'hello after error')).toBe(true);
   });
 });

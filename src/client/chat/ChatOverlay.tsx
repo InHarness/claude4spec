@@ -317,7 +317,12 @@ export function ChatOverlay() {
   // M53 `4333l1ew` „Stan błędu”: the history of this thread could not be read (a
   // network error or an error answer other than the detail's 404, which the hook
   // handles). Retry reads it again and the hook goes back to `loading` meanwhile.
-  const historyError = chatThreadId !== null && historyStatus === 'error';
+  // The error ends only the loading: a send from the (active) composer shows its
+  // message and the turn's stream, so the error state yields once this thread has
+  // its own messages or a turn runs (`ac-stan-bledu-pobrania-historii-nie-blok`).
+  // `staleList` / `listThreadId` are declared below; the condition is computed
+  // after them.
+  const historyFailed = chatThreadId !== null && historyStatus === 'error';
   // The thread the hook's messages belong to: it resets its transcript in an effect
   // on `threadId`, which runs before this one (the hook is called first), so until
   // this effect has run for the new `chatThreadId` the messages, the turn state and
@@ -328,6 +333,7 @@ export function ChatOverlay() {
     setListThreadId(chatThreadId);
   }, [chatThreadId]);
   const staleList = listThreadId !== null && listThreadId !== chatThreadId;
+  const historyError = historyFailed && !isBusy && (staleList || messages.length === 0);
   // M53 `4333l1ew` „Stan pusty”: only the new thread (no thread at all, or one just
   // founded by „New conversation” — marked fresh, so its status is `ready` at once)
   // or a thread whose fetched history is empty; never while a turn runs, so not
