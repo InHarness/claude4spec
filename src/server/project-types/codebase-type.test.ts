@@ -150,7 +150,7 @@ describe('M61 — activation of a Codebase project (2.1.89)', () => {
     fs.rmSync(dir, { recursive: true, force: true });
   });
 
-  it('[ac:ac-aktywacja-projektu-typu-codebase-nie] the activation of a Codebase project writes no starter page — neither at activation nor when its onboarding closes', async () => {
+  it('[ac:ac-aktywacja-projektu-typu-codebase-nie] [entity:codebase] the activation of a Codebase project writes no starter page — neither at activation nor when its onboarding closes', async () => {
     const registry = new WorkspaceRegistry(dir);
     const ws = registry.selectOrCreate({ name: 'default' });
     const result = activateProjectDir(registry, ws, cwd, { inputType: 'codebase' });

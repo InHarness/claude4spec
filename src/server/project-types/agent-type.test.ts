@@ -53,7 +53,7 @@ vi.mock('../routes/agent-turn.js', async (importOriginal) => {
 const PROMPT_DESCRIPTION_AGENT =
   "You are the agent of this Agent project: an orchestrator of the projects its user connected to it. The pages of this project hold your instructions, and it may keep entities and plans of its own. You read the pages and entities of a connected project by passing that project's id as `project`, and you change another project only by dispatching work there: a turn, or a workflow run. That project's own agent does the work, in that project's style, and the change waits there for that project's release. A release follows a person's consent. You never accept or reject a shadow and never change which projects you are connected to; both belong to a person.";
 
-/** code-snippet `szablon-strony-wejscia-agenta` (`pages/index.md`), the record's `code` verbatim (2.2.20). */
+/** The `startTemplate` of the `project-type-entry` record `agent` (`pages/index.md`), verbatim (2.2.36). */
 const SZABLON_AGENTA =
   '---\ntitle: Agent\norder: 0\n---\n\n# Agent\n\nThis page holds the instructions of this Agent. Rewrite it: say which projects it works with and what it should do for them.\n\n## Working with connected projects\n\n- **Read** the pages and entities of a connected project with the reading tools and its id as `project`.\n- **Plans of a connected project** are known here only as addresses from `list_plans`. To read or correct one, dispatch a turn in that project.\n- **Change another project** only by dispatching a turn there with `runTransagent` and `project`:\n  - ask for a plan with `planMode: true`;\n  - have a plan executed with `planPath`;\n  - correct a plan by continuing the same dispatched thread with its `threadId`.\n- **Run a workflow** of a connected project with `run_workflow`: the description comes from a Workflow project (`workflowProject`), and the run happens in the connected project (`project`). Answer each `waiting` it sends back.\n\n## Code\n\n- Ask a code project first, with `ask`.\n- When the answer says `code-fix`, dispatch a turn in the code project without `contextType` and ask for the brief directly — or, after it proposes one, continue that thread with its `threadId` and confirm.\n- When the answer says `spec-fix`, dispatch a turn in the specification project and ask for a plan.\n\n## When something is refused or fails\n\n- `ACCESS_DENIED`: tell the user in one sentence which project and which cell is missing, and at which level; point to where projects are connected, as the hint says. Never try to change the connection yourself.\n- A failed dispatch: when the error carries a `threadId`, continue that thread, or tell the user what is waiting in the other project.\n\n## Releases\n\n- **A release is the person\'s decision.** Never release on your own initiative; at most end a reply by asking. The consent rules are in the description of `release_create`.\n- **Own project:** propose a name and a description of everything unreleased (`release_diff`), and release after the person says yes.\n- **Connected project:** dispatch a turn there with `runTransagent`, `project` and `planMode: true`, asking that project\'s agent to propose a name and a description of everything unreleased. Show the proposal to the person. After yes, dispatch a new turn there without `planMode`, quoting the consent: project, name, description. Do not continue the proposal thread for this: a continued thread keeps its plan mode.\n- **`RELEASE_WORKFLOW_RUNNING`:** tell the person which run blocks it. Release after it ends, or the person releases from the Releases screen. Do not retry in a loop.\n\n## What this Agent does not do\n\n- It does not accept or reject shadows, and it does not change which projects it is connected to; a person does both.\n';
 
@@ -142,7 +142,7 @@ describe('M76 — activation of an Agent project (2.2.18)', () => {
     fs.rmSync(dir, { recursive: true, force: true });
   });
 
-  it('[entity:szablon-strony-wejscia-agenta] the starter content is the template verbatim at pages/index.md, with no placeholders and no entry keys', () => {
+  it('[entity:agent] the starter content is the type record\'s startTemplate verbatim at pages/index.md, with no placeholders and no entry keys (startPageKeys empty)', () => {
     const starter = hostProjectTypeRegistry().get('agent')!.starterContent!;
     expect(starter.template).toBe(SZABLON_AGENTA);
     expect(starter.path).toBe('index.md');
@@ -150,7 +150,7 @@ describe('M76 — activation of an Agent project (2.2.18)', () => {
     expect(starter.template).not.toMatch(/\{[A-Za-z][\w.-]*\}/);
   });
 
-  it('[ac:ac-strona-startowa-projektu-typu-agent-m] [ac:ac-strona-startowa-projektu-typu-agent-m-2] [ac:ac-strona-startowa-projektu-typu-agent-m-3] [entity:szablon-strony-wejscia-agenta] the entry page has `## Releases` between the failure section and the "does not do" section, releases on the person\'s consent, and leaves shadows and connections to a person', () => {
+  it('[ac:ac-strona-startowa-projektu-typu-agent-m] [ac:ac-strona-startowa-projektu-typu-agent-m-2] [ac:ac-strona-startowa-projektu-typu-agent-m-3] [entity:agent] the entry page from the type record\'s startTemplate has `## Releases` between the failure section and the "does not do" section, releases on the person\'s consent, and leaves shadows and connections to a person', () => {
     const template = hostProjectTypeRegistry().get('agent')!.starterContent!.template;
     const failures = template.indexOf('\n## When something is refused or fails\n');
     const releases = template.indexOf('\n## Releases\n');
@@ -170,7 +170,7 @@ describe('M76 — activation of an Agent project (2.2.18)', () => {
     expect(template).not.toContain('It does not release.');
   });
 
-  it('[ac:ac-aktywacja-projektu-typu-agent-zaklada] the activation of an Agent project writes pages/index.md with the template `szablon-strony-wejscia-agenta`', async () => {
+  it('[ac:ac-aktywacja-projektu-typu-agent-zaklada] the activation of an Agent project writes pages/index.md with the startTemplate of the type record `agent`', async () => {
     const registry = new WorkspaceRegistry(dir);
     const ws = registry.selectOrCreate({ name: 'default' });
     const result = activateProjectDir(registry, ws, cwd, { inputType: 'agent' });

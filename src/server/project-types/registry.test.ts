@@ -222,7 +222,7 @@ describe('M57 L20 — the host project-type registry (2.1.77)', () => {
     expect(hostProjectTypeRegistry().get('workflow')!.promptDescription).toBe(PROMPT_DESCRIPTION.workflow);
   });
 
-  it('[ac:ac-aktywacja-projektu-typu-workflow-nie] 2.1.129: the Workflow entry has no starter content and no type onboarding steps', () => {
+  it('[ac:ac-aktywacja-projektu-typu-workflow-nie] [entity:workflow] the Workflow entry has no starter content (the type record\'s startTemplate is null) and no type onboarding steps', () => {
     const wf = hostProjectTypeRegistry().get('workflow')!;
     expect(wf.starterContent).toBeNull();
     expect(wf.onboarding).toBeNull();

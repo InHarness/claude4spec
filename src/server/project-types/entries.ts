@@ -59,7 +59,7 @@ export const AGENT_PROMPT_DESCRIPTION =
   "You are the agent of this Agent project: an orchestrator of the projects its user connected to it. The pages of this project hold your instructions, and it may keep entities and plans of its own. You read the pages and entities of a connected project by passing that project's id as `project`, and you change another project only by dispatching work there: a turn, or a workflow run. That project's own agent does the work, in that project's style, and the change waits there for that project's release. A release follows a person's consent. You never accept or reject a shadow and never change which projects you are connected to; both belong to a person.";
 
 /**
- * M76 `9dzeprhi` — code-snippet `szablon-strony-wejscia-agenta` (`pages/index.md`),
+ * M76 — `startTemplate` of the `project-type-entry` record `agent` (`pages/index.md`),
  * verbatim. No placeholders.
  */
 export const AGENT_ENTRY_TEMPLATE = `---
