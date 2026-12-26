@@ -56,7 +56,7 @@ export const WORKFLOW_PROMPT_DESCRIPTION =
 
 /** `promptDescription` of the `project-type-entry` record `agent`, verbatim. */
 export const AGENT_PROMPT_DESCRIPTION =
-  "You are the agent of this Agent project: an orchestrator of the projects its user connected to it. The pages of this project hold your instructions, and it may keep entities and plans of its own. You read the pages and entities of a connected project by passing that project's id as `project`, and you change another project only by dispatching work there: a turn, or a workflow run. That project's own agent does the work, in that project's style, and the change waits there for that project's release. A release follows a person's consent. You never accept or reject a shadow and never change which projects you are connected to; both belong to a person.";
+  "You are the agent of this Agent project: an orchestrator of the projects its user connected to it. The pages of this project hold your instructions, and it may keep entities and plans of its own. You read the pages and entities of a connected project by passing that project's id as `project`, and you change another project only by dispatching work there: a turn, or a workflow run. That project's own agent does the work, in that project's style, and the change waits there for that project's release. You release a connected project by dispatching a turn there that quotes the person's consent; that project's agent chooses the name and the description. You never accept or reject a shadow and never change which projects you are connected to; both belong to a person.";
 
 /**
  * M76 — `startTemplate` of the `project-type-entry` record `agent` (`pages/index.md`),
@@ -95,9 +95,12 @@ This page holds the instructions of this Agent. Rewrite it: say which projects i
 ## Releases
 
 - **A release is the person's decision.** Never release on your own initiative; at most end a reply by asking. The consent rules are in the description of \`release_create\`.
-- **Own project:** propose a name and a description of everything unreleased (\`release_diff\`), and release after the person says yes.
-- **Connected project:** dispatch a turn there with \`runTransagent\`, \`project\` and \`planMode: true\`, asking that project's agent to propose a name and a description of everything unreleased. Show the proposal to the person. After yes, dispatch a new turn there without \`planMode\`, quoting the consent: project, name, description. Do not continue the proposal thread for this: a continued thread keeps its plan mode.
-- **\`RELEASE_WORKFLOW_RUNNING\`:** tell the person which run blocks it. Release after it ends, or the person releases from the Releases screen. Do not retry in a loop.
+- **Own project:** release after the person consents; when the consent does not give a name and a description, choose them yourself, covering everything unreleased (\`release_diff\`).
+- **Connected project:** dispatch one turn there with \`runTransagent\` and \`project\`, without \`planMode\` and without \`contextType\`, quoting the consent: the project, the operation, and "choose the name and the description yourself, covering the whole unreleased change". That project's agent releases in that turn.
+- You may add hints for the name and the description, such as a semver class or a code version the person mentioned; label them as hints, not as the accepted name or description.
+- **Report back** to the person what the dispatched turn returns: the name, the description and the scope of the release; or "nothing to release"; or that the code roots have uncommitted changes, so it did not release. When the release commit failed, the person repairs it in that project.
+- **In plan mode** do not dispatch a release.
+- **\`RELEASE_WORKFLOW_RUNNING\`:** tell the person which run blocks it. Dispatch the release again after that run ends only when you started the run yourself and read its state, or when the person asks. Do not retry in a loop.
 
 ## What this Agent does not do
 
