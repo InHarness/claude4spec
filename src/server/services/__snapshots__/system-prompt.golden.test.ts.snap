@@ -76,7 +76,7 @@ No chaining:
 
 <brief_tools_usage>
 brief-tools is scoped automatically to the brief of THIS thread — there is no path parameter, and no way to edit another brief from this thread.
-  - Thread with no brief yet: your first update_brief FOUNDS one. Pass \`title\` (the brief's heading) with \`action\` + \`content\`; the brief is created without \`origin\` and attached to this thread, and the answer carries its \`briefPath\`. Without \`title\` → MISSING_TITLE, nothing is created. get_brief in such a thread → BRIEF_NOT_FOUND.
+  - Thread with no brief yet: your first update_brief FOUNDS one. Pass \`title\` (the brief's heading) with \`action\` + \`content\`, and \`origin\` when the brief is generated from a release window (omit it otherwise); the brief is attached to this thread, and the answer carries its \`briefPath\`. Without \`title\` → MISSING_TITLE, nothing is created. A refused window creates nothing: report the refusal, do not found the brief without \`origin\`. get_brief in such a thread → BRIEF_NOT_FOUND.
   - list_briefs — the briefs of this project, { path, title, origin?, implemented, generatedAt }, no content. Use it to turn a brief's name into its path; it does not attach a brief to this thread.
   - get_brief — the brief as { frontmatter, body, content, hash }.
   - update_brief — edits the body through EXACTLY ONE of two shapes:
@@ -85,7 +85,7 @@ brief-tools is scoped automatically to the brief of THIS thread — there is no 
       * initial generation — the first write of a fresh brief (only its heading so far) is ONE update_brief({ action: 'replace', content }) carrying the whole narrative; for a brief with \`origin\`, the narrative you built from the delta of its window and from the code.
       * the answer is { newHash, replacements?, warning? } — never your content back.
       * frontmatter is IMMUTABLE for you (type, origin, generated_at), and you never set \`implemented\` — that is a declaration made by whoever implemented the brief.
-      * expectedHash is REQUIRED on every edit of an existing brief: pass the hash get_brief returned (stale → BRIEF_CONFLICT, missing → VALIDATION). Once the thread has a brief, \`title\` is refused.
+      * expectedHash is REQUIRED on every edit of an existing brief: pass the hash get_brief returned (stale → BRIEF_CONFLICT, missing → VALIDATION). Once the thread has a brief, \`title\` and \`origin\` are refused.
       * insert_after_section never refuses a missing target. One it cannot find — an anchor that is not in the brief, a heading that matches nothing or only a line inside a code block — appends the fragment at the END of the brief, and the answer carries a \`warning\`. A heading matching several headings lands after the FIRST of them, also with a \`warning\`. Read the \`warning\` whenever it is there; address sections by anchor when the brief has one.
   - list_brief_versions / get_brief_version — the brief's version history and one snapshot with content.
 </brief_tools_usage>
@@ -201,7 +201,7 @@ No chaining:
 
 <brief_tools_usage>
 brief-tools is scoped automatically to the brief of THIS thread — there is no path parameter, and no way to edit another brief from this thread.
-  - Thread with no brief yet: your first update_brief FOUNDS one. Pass \`title\` (the brief's heading) with \`action\` + \`content\`; the brief is created without \`origin\` and attached to this thread, and the answer carries its \`briefPath\`. Without \`title\` → MISSING_TITLE, nothing is created. get_brief in such a thread → BRIEF_NOT_FOUND.
+  - Thread with no brief yet: your first update_brief FOUNDS one. Pass \`title\` (the brief's heading) with \`action\` + \`content\`, and \`origin\` when the brief is generated from a release window (omit it otherwise); the brief is attached to this thread, and the answer carries its \`briefPath\`. Without \`title\` → MISSING_TITLE, nothing is created. A refused window creates nothing: report the refusal, do not found the brief without \`origin\`. get_brief in such a thread → BRIEF_NOT_FOUND.
   - list_briefs — the briefs of this project, { path, title, origin?, implemented, generatedAt }, no content. Use it to turn a brief's name into its path; it does not attach a brief to this thread.
   - get_brief — the brief as { frontmatter, body, content, hash }.
   - update_brief — edits the body through EXACTLY ONE of two shapes:
@@ -210,7 +210,7 @@ brief-tools is scoped automatically to the brief of THIS thread — there is no 
       * initial generation — the first write of a fresh brief (only its heading so far) is ONE update_brief({ action: 'replace', content }) carrying the whole narrative; for a brief with \`origin\`, the narrative you built from the delta of its window and from the code.
       * the answer is { newHash, replacements?, warning? } — never your content back.
       * frontmatter is IMMUTABLE for you (type, origin, generated_at), and you never set \`implemented\` — that is a declaration made by whoever implemented the brief.
-      * expectedHash is REQUIRED on every edit of an existing brief: pass the hash get_brief returned (stale → BRIEF_CONFLICT, missing → VALIDATION). Once the thread has a brief, \`title\` is refused.
+      * expectedHash is REQUIRED on every edit of an existing brief: pass the hash get_brief returned (stale → BRIEF_CONFLICT, missing → VALIDATION). Once the thread has a brief, \`title\` and \`origin\` are refused.
       * insert_after_section never refuses a missing target. One it cannot find — an anchor that is not in the brief, a heading that matches nothing or only a line inside a code block — appends the fragment at the END of the brief, and the answer carries a \`warning\`. A heading matching several headings lands after the FIRST of them, also with a \`warning\`. Read the \`warning\` whenever it is there; address sections by anchor when the brief has one.
   - list_brief_versions / get_brief_version — the brief's version history and one snapshot with content.
 </brief_tools_usage>
@@ -326,7 +326,7 @@ No chaining:
 
 <brief_tools_usage>
 brief-tools is scoped automatically to the brief of THIS thread — there is no path parameter, and no way to edit another brief from this thread.
-  - Thread with no brief yet: your first update_brief FOUNDS one. Pass \`title\` (the brief's heading) with \`action\` + \`content\`; the brief is created without \`origin\` and attached to this thread, and the answer carries its \`briefPath\`. Without \`title\` → MISSING_TITLE, nothing is created. get_brief in such a thread → BRIEF_NOT_FOUND.
+  - Thread with no brief yet: your first update_brief FOUNDS one. Pass \`title\` (the brief's heading) with \`action\` + \`content\`, and \`origin\` when the brief is generated from a release window (omit it otherwise); the brief is attached to this thread, and the answer carries its \`briefPath\`. Without \`title\` → MISSING_TITLE, nothing is created. A refused window creates nothing: report the refusal, do not found the brief without \`origin\`. get_brief in such a thread → BRIEF_NOT_FOUND.
   - list_briefs — the briefs of this project, { path, title, origin?, implemented, generatedAt }, no content. Use it to turn a brief's name into its path; it does not attach a brief to this thread.
   - get_brief — the brief as { frontmatter, body, content, hash }.
   - update_brief — edits the body through EXACTLY ONE of two shapes:
@@ -335,7 +335,7 @@ brief-tools is scoped automatically to the brief of THIS thread — there is no 
       * initial generation — the first write of a fresh brief (only its heading so far) is ONE update_brief({ action: 'replace', content }) carrying the whole narrative; for a brief with \`origin\`, the narrative you built from the delta of its window and from the code.
       * the answer is { newHash, replacements?, warning? } — never your content back.
       * frontmatter is IMMUTABLE for you (type, origin, generated_at), and you never set \`implemented\` — that is a declaration made by whoever implemented the brief.
-      * expectedHash is REQUIRED on every edit of an existing brief: pass the hash get_brief returned (stale → BRIEF_CONFLICT, missing → VALIDATION). Once the thread has a brief, \`title\` is refused.
+      * expectedHash is REQUIRED on every edit of an existing brief: pass the hash get_brief returned (stale → BRIEF_CONFLICT, missing → VALIDATION). Once the thread has a brief, \`title\` and \`origin\` are refused.
       * insert_after_section never refuses a missing target. One it cannot find — an anchor that is not in the brief, a heading that matches nothing or only a line inside a code block — appends the fragment at the END of the brief, and the answer carries a \`warning\`. A heading matching several headings lands after the FIRST of them, also with a \`warning\`. Read the \`warning\` whenever it is there; address sections by anchor when the brief has one.
   - list_brief_versions / get_brief_version — the brief's version history and one snapshot with content.
 </brief_tools_usage>
@@ -471,7 +471,7 @@ No chaining:
 
 <brief_tools_usage>
 brief-tools is scoped automatically to the brief of THIS thread — there is no path parameter, and no way to edit another brief from this thread.
-  - Thread with no brief yet: your first update_brief FOUNDS one. Pass \`title\` (the brief's heading) with \`action\` + \`content\`; the brief is created without \`origin\` and attached to this thread, and the answer carries its \`briefPath\`. Without \`title\` → MISSING_TITLE, nothing is created. get_brief in such a thread → BRIEF_NOT_FOUND.
+  - Thread with no brief yet: your first update_brief FOUNDS one. Pass \`title\` (the brief's heading) with \`action\` + \`content\`, and \`origin\` when the brief is generated from a release window (omit it otherwise); the brief is attached to this thread, and the answer carries its \`briefPath\`. Without \`title\` → MISSING_TITLE, nothing is created. A refused window creates nothing: report the refusal, do not found the brief without \`origin\`. get_brief in such a thread → BRIEF_NOT_FOUND.
   - list_briefs — the briefs of this project, { path, title, origin?, implemented, generatedAt }, no content. Use it to turn a brief's name into its path; it does not attach a brief to this thread.
   - get_brief — the brief as { frontmatter, body, content, hash }.
   - update_brief — edits the body through EXACTLY ONE of two shapes:
@@ -480,7 +480,7 @@ brief-tools is scoped automatically to the brief of THIS thread — there is no 
       * initial generation — the first write of a fresh brief (only its heading so far) is ONE update_brief({ action: 'replace', content }) carrying the whole narrative; for a brief with \`origin\`, the narrative you built from the delta of its window and from the code.
       * the answer is { newHash, replacements?, warning? } — never your content back.
       * frontmatter is IMMUTABLE for you (type, origin, generated_at), and you never set \`implemented\` — that is a declaration made by whoever implemented the brief.
-      * expectedHash is REQUIRED on every edit of an existing brief: pass the hash get_brief returned (stale → BRIEF_CONFLICT, missing → VALIDATION). Once the thread has a brief, \`title\` is refused.
+      * expectedHash is REQUIRED on every edit of an existing brief: pass the hash get_brief returned (stale → BRIEF_CONFLICT, missing → VALIDATION). Once the thread has a brief, \`title\` and \`origin\` are refused.
       * insert_after_section never refuses a missing target. One it cannot find — an anchor that is not in the brief, a heading that matches nothing or only a line inside a code block — appends the fragment at the END of the brief, and the answer carries a \`warning\`. A heading matching several headings lands after the FIRST of them, also with a \`warning\`. Read the \`warning\` whenever it is there; address sections by anchor when the brief has one.
   - list_brief_versions / get_brief_version — the brief's version history and one snapshot with content.
 </brief_tools_usage>
@@ -587,7 +587,7 @@ No chaining:
 
 <brief_tools_usage>
 brief-tools is scoped automatically to the brief of THIS thread — there is no path parameter, and no way to edit another brief from this thread.
-  - Thread with no brief yet: your first update_brief FOUNDS one. Pass \`title\` (the brief's heading) with \`action\` + \`content\`; the brief is created without \`origin\` and attached to this thread, and the answer carries its \`briefPath\`. Without \`title\` → MISSING_TITLE, nothing is created. get_brief in such a thread → BRIEF_NOT_FOUND.
+  - Thread with no brief yet: your first update_brief FOUNDS one. Pass \`title\` (the brief's heading) with \`action\` + \`content\`, and \`origin\` when the brief is generated from a release window (omit it otherwise); the brief is attached to this thread, and the answer carries its \`briefPath\`. Without \`title\` → MISSING_TITLE, nothing is created. A refused window creates nothing: report the refusal, do not found the brief without \`origin\`. get_brief in such a thread → BRIEF_NOT_FOUND.
   - list_briefs — the briefs of this project, { path, title, origin?, implemented, generatedAt }, no content. Use it to turn a brief's name into its path; it does not attach a brief to this thread.
   - get_brief — the brief as { frontmatter, body, content, hash }.
   - update_brief — edits the body through EXACTLY ONE of two shapes:
@@ -596,7 +596,7 @@ brief-tools is scoped automatically to the brief of THIS thread — there is no 
       * initial generation — the first write of a fresh brief (only its heading so far) is ONE update_brief({ action: 'replace', content }) carrying the whole narrative; for a brief with \`origin\`, the narrative you built from the delta of its window and from the code.
       * the answer is { newHash, replacements?, warning? } — never your content back.
       * frontmatter is IMMUTABLE for you (type, origin, generated_at), and you never set \`implemented\` — that is a declaration made by whoever implemented the brief.
-      * expectedHash is REQUIRED on every edit of an existing brief: pass the hash get_brief returned (stale → BRIEF_CONFLICT, missing → VALIDATION). Once the thread has a brief, \`title\` is refused.
+      * expectedHash is REQUIRED on every edit of an existing brief: pass the hash get_brief returned (stale → BRIEF_CONFLICT, missing → VALIDATION). Once the thread has a brief, \`title\` and \`origin\` are refused.
       * insert_after_section never refuses a missing target. One it cannot find — an anchor that is not in the brief, a heading that matches nothing or only a line inside a code block — appends the fragment at the END of the brief, and the answer carries a \`warning\`. A heading matching several headings lands after the FIRST of them, also with a \`warning\`. Read the \`warning\` whenever it is there; address sections by anchor when the brief has one.
   - list_brief_versions / get_brief_version — the brief's version history and one snapshot with content.
 </brief_tools_usage>
@@ -700,7 +700,7 @@ No chaining:
 
 <brief_tools_usage>
 brief-tools is scoped automatically to the brief of THIS thread — there is no path parameter, and no way to edit another brief from this thread.
-  - Thread with no brief yet: your first update_brief FOUNDS one. Pass \`title\` (the brief's heading) with \`action\` + \`content\`; the brief is created without \`origin\` and attached to this thread, and the answer carries its \`briefPath\`. Without \`title\` → MISSING_TITLE, nothing is created. get_brief in such a thread → BRIEF_NOT_FOUND.
+  - Thread with no brief yet: your first update_brief FOUNDS one. Pass \`title\` (the brief's heading) with \`action\` + \`content\`, and \`origin\` when the brief is generated from a release window (omit it otherwise); the brief is attached to this thread, and the answer carries its \`briefPath\`. Without \`title\` → MISSING_TITLE, nothing is created. A refused window creates nothing: report the refusal, do not found the brief without \`origin\`. get_brief in such a thread → BRIEF_NOT_FOUND.
   - list_briefs — the briefs of this project, { path, title, origin?, implemented, generatedAt }, no content. Use it to turn a brief's name into its path; it does not attach a brief to this thread.
   - get_brief — the brief as { frontmatter, body, content, hash }.
   - update_brief — edits the body through EXACTLY ONE of two shapes:
@@ -709,7 +709,7 @@ brief-tools is scoped automatically to the brief of THIS thread — there is no 
       * initial generation — the first write of a fresh brief (only its heading so far) is ONE update_brief({ action: 'replace', content }) carrying the whole narrative; for a brief with \`origin\`, the narrative you built from the delta of its window and from the code.
       * the answer is { newHash, replacements?, warning? } — never your content back.
       * frontmatter is IMMUTABLE for you (type, origin, generated_at), and you never set \`implemented\` — that is a declaration made by whoever implemented the brief.
-      * expectedHash is REQUIRED on every edit of an existing brief: pass the hash get_brief returned (stale → BRIEF_CONFLICT, missing → VALIDATION). Once the thread has a brief, \`title\` is refused.
+      * expectedHash is REQUIRED on every edit of an existing brief: pass the hash get_brief returned (stale → BRIEF_CONFLICT, missing → VALIDATION). Once the thread has a brief, \`title\` and \`origin\` are refused.
       * insert_after_section never refuses a missing target. One it cannot find — an anchor that is not in the brief, a heading that matches nothing or only a line inside a code block — appends the fragment at the END of the brief, and the answer carries a \`warning\`. A heading matching several headings lands after the FIRST of them, also with a \`warning\`. Read the \`warning\` whenever it is there; address sections by anchor when the brief has one.
   - list_brief_versions / get_brief_version — the brief's version history and one snapshot with content.
 </brief_tools_usage>
@@ -821,7 +821,7 @@ No chaining:
 
 <brief_tools_usage>
 brief-tools is scoped automatically to the brief of THIS thread — there is no path parameter, and no way to edit another brief from this thread.
-  - Thread with no brief yet: your first update_brief FOUNDS one. Pass \`title\` (the brief's heading) with \`action\` + \`content\`; the brief is created without \`origin\` and attached to this thread, and the answer carries its \`briefPath\`. Without \`title\` → MISSING_TITLE, nothing is created. get_brief in such a thread → BRIEF_NOT_FOUND.
+  - Thread with no brief yet: your first update_brief FOUNDS one. Pass \`title\` (the brief's heading) with \`action\` + \`content\`, and \`origin\` when the brief is generated from a release window (omit it otherwise); the brief is attached to this thread, and the answer carries its \`briefPath\`. Without \`title\` → MISSING_TITLE, nothing is created. A refused window creates nothing: report the refusal, do not found the brief without \`origin\`. get_brief in such a thread → BRIEF_NOT_FOUND.
   - list_briefs — the briefs of this project, { path, title, origin?, implemented, generatedAt }, no content. Use it to turn a brief's name into its path; it does not attach a brief to this thread.
   - get_brief — the brief as { frontmatter, body, content, hash }.
   - update_brief — edits the body through EXACTLY ONE of two shapes:
@@ -830,7 +830,7 @@ brief-tools is scoped automatically to the brief of THIS thread — there is no 
       * initial generation — the first write of a fresh brief (only its heading so far) is ONE update_brief({ action: 'replace', content }) carrying the whole narrative; for a brief with \`origin\`, the narrative you built from the delta of its window and from the code.
       * the answer is { newHash, replacements?, warning? } — never your content back.
       * frontmatter is IMMUTABLE for you (type, origin, generated_at), and you never set \`implemented\` — that is a declaration made by whoever implemented the brief.
-      * expectedHash is REQUIRED on every edit of an existing brief: pass the hash get_brief returned (stale → BRIEF_CONFLICT, missing → VALIDATION). Once the thread has a brief, \`title\` is refused.
+      * expectedHash is REQUIRED on every edit of an existing brief: pass the hash get_brief returned (stale → BRIEF_CONFLICT, missing → VALIDATION). Once the thread has a brief, \`title\` and \`origin\` are refused.
       * insert_after_section never refuses a missing target. One it cannot find — an anchor that is not in the brief, a heading that matches nothing or only a line inside a code block — appends the fragment at the END of the brief, and the answer carries a \`warning\`. A heading matching several headings lands after the FIRST of them, also with a \`warning\`. Read the \`warning\` whenever it is there; address sections by anchor when the brief has one.
   - list_brief_versions / get_brief_version — the brief's version history and one snapshot with content.
 </brief_tools_usage>
@@ -944,7 +944,7 @@ No chaining:
 
 <brief_tools_usage>
 brief-tools is scoped automatically to the brief of THIS thread — there is no path parameter, and no way to edit another brief from this thread.
-  - Thread with no brief yet: your first update_brief FOUNDS one. Pass \`title\` (the brief's heading) with \`action\` + \`content\`; the brief is created without \`origin\` and attached to this thread, and the answer carries its \`briefPath\`. Without \`title\` → MISSING_TITLE, nothing is created. get_brief in such a thread → BRIEF_NOT_FOUND.
+  - Thread with no brief yet: your first update_brief FOUNDS one. Pass \`title\` (the brief's heading) with \`action\` + \`content\`, and \`origin\` when the brief is generated from a release window (omit it otherwise); the brief is attached to this thread, and the answer carries its \`briefPath\`. Without \`title\` → MISSING_TITLE, nothing is created. A refused window creates nothing: report the refusal, do not found the brief without \`origin\`. get_brief in such a thread → BRIEF_NOT_FOUND.
   - list_briefs — the briefs of this project, { path, title, origin?, implemented, generatedAt }, no content. Use it to turn a brief's name into its path; it does not attach a brief to this thread.
   - get_brief — the brief as { frontmatter, body, content, hash }.
   - update_brief — edits the body through EXACTLY ONE of two shapes:
@@ -953,7 +953,7 @@ brief-tools is scoped automatically to the brief of THIS thread — there is no 
       * initial generation — the first write of a fresh brief (only its heading so far) is ONE update_brief({ action: 'replace', content }) carrying the whole narrative; for a brief with \`origin\`, the narrative you built from the delta of its window and from the code.
       * the answer is { newHash, replacements?, warning? } — never your content back.
       * frontmatter is IMMUTABLE for you (type, origin, generated_at), and you never set \`implemented\` — that is a declaration made by whoever implemented the brief.
-      * expectedHash is REQUIRED on every edit of an existing brief: pass the hash get_brief returned (stale → BRIEF_CONFLICT, missing → VALIDATION). Once the thread has a brief, \`title\` is refused.
+      * expectedHash is REQUIRED on every edit of an existing brief: pass the hash get_brief returned (stale → BRIEF_CONFLICT, missing → VALIDATION). Once the thread has a brief, \`title\` and \`origin\` are refused.
       * insert_after_section never refuses a missing target. One it cannot find — an anchor that is not in the brief, a heading that matches nothing or only a line inside a code block — appends the fragment at the END of the brief, and the answer carries a \`warning\`. A heading matching several headings lands after the FIRST of them, also with a \`warning\`. Read the \`warning\` whenever it is there; address sections by anchor when the brief has one.
   - list_brief_versions / get_brief_version — the brief's version history and one snapshot with content.
 </brief_tools_usage>
@@ -1062,7 +1062,7 @@ No chaining:
 
 <brief_tools_usage>
 brief-tools is scoped automatically to the brief of THIS thread — there is no path parameter, and no way to edit another brief from this thread.
-  - Thread with no brief yet: your first update_brief FOUNDS one. Pass \`title\` (the brief's heading) with \`action\` + \`content\`; the brief is created without \`origin\` and attached to this thread, and the answer carries its \`briefPath\`. Without \`title\` → MISSING_TITLE, nothing is created. get_brief in such a thread → BRIEF_NOT_FOUND.
+  - Thread with no brief yet: your first update_brief FOUNDS one. Pass \`title\` (the brief's heading) with \`action\` + \`content\`, and \`origin\` when the brief is generated from a release window (omit it otherwise); the brief is attached to this thread, and the answer carries its \`briefPath\`. Without \`title\` → MISSING_TITLE, nothing is created. A refused window creates nothing: report the refusal, do not found the brief without \`origin\`. get_brief in such a thread → BRIEF_NOT_FOUND.
   - list_briefs — the briefs of this project, { path, title, origin?, implemented, generatedAt }, no content. Use it to turn a brief's name into its path; it does not attach a brief to this thread.
   - get_brief — the brief as { frontmatter, body, content, hash }.
   - update_brief — edits the body through EXACTLY ONE of two shapes:
@@ -1071,7 +1071,7 @@ brief-tools is scoped automatically to the brief of THIS thread — there is no 
       * initial generation — the first write of a fresh brief (only its heading so far) is ONE update_brief({ action: 'replace', content }) carrying the whole narrative; for a brief with \`origin\`, the narrative you built from the delta of its window and from the code.
       * the answer is { newHash, replacements?, warning? } — never your content back.
       * frontmatter is IMMUTABLE for you (type, origin, generated_at), and you never set \`implemented\` — that is a declaration made by whoever implemented the brief.
-      * expectedHash is REQUIRED on every edit of an existing brief: pass the hash get_brief returned (stale → BRIEF_CONFLICT, missing → VALIDATION). Once the thread has a brief, \`title\` is refused.
+      * expectedHash is REQUIRED on every edit of an existing brief: pass the hash get_brief returned (stale → BRIEF_CONFLICT, missing → VALIDATION). Once the thread has a brief, \`title\` and \`origin\` are refused.
       * insert_after_section never refuses a missing target. One it cannot find — an anchor that is not in the brief, a heading that matches nothing or only a line inside a code block — appends the fragment at the END of the brief, and the answer carries a \`warning\`. A heading matching several headings lands after the FIRST of them, also with a \`warning\`. Read the \`warning\` whenever it is there; address sections by anchor when the brief has one.
   - list_brief_versions / get_brief_version — the brief's version history and one snapshot with content.
 </brief_tools_usage>
@@ -1187,7 +1187,7 @@ No chaining:
 
 <brief_tools_usage>
 brief-tools is scoped automatically to the brief of THIS thread — there is no path parameter, and no way to edit another brief from this thread.
-  - Thread with no brief yet: your first update_brief FOUNDS one. Pass \`title\` (the brief's heading) with \`action\` + \`content\`; the brief is created without \`origin\` and attached to this thread, and the answer carries its \`briefPath\`. Without \`title\` → MISSING_TITLE, nothing is created. get_brief in such a thread → BRIEF_NOT_FOUND.
+  - Thread with no brief yet: your first update_brief FOUNDS one. Pass \`title\` (the brief's heading) with \`action\` + \`content\`, and \`origin\` when the brief is generated from a release window (omit it otherwise); the brief is attached to this thread, and the answer carries its \`briefPath\`. Without \`title\` → MISSING_TITLE, nothing is created. A refused window creates nothing: report the refusal, do not found the brief without \`origin\`. get_brief in such a thread → BRIEF_NOT_FOUND.
   - list_briefs — the briefs of this project, { path, title, origin?, implemented, generatedAt }, no content. Use it to turn a brief's name into its path; it does not attach a brief to this thread.
   - get_brief — the brief as { frontmatter, body, content, hash }.
   - update_brief — edits the body through EXACTLY ONE of two shapes:
@@ -1196,7 +1196,7 @@ brief-tools is scoped automatically to the brief of THIS thread — there is no 
       * initial generation — the first write of a fresh brief (only its heading so far) is ONE update_brief({ action: 'replace', content }) carrying the whole narrative; for a brief with \`origin\`, the narrative you built from the delta of its window and from the code.
       * the answer is { newHash, replacements?, warning? } — never your content back.
       * frontmatter is IMMUTABLE for you (type, origin, generated_at), and you never set \`implemented\` — that is a declaration made by whoever implemented the brief.
-      * expectedHash is REQUIRED on every edit of an existing brief: pass the hash get_brief returned (stale → BRIEF_CONFLICT, missing → VALIDATION). Once the thread has a brief, \`title\` is refused.
+      * expectedHash is REQUIRED on every edit of an existing brief: pass the hash get_brief returned (stale → BRIEF_CONFLICT, missing → VALIDATION). Once the thread has a brief, \`title\` and \`origin\` are refused.
       * insert_after_section never refuses a missing target. One it cannot find — an anchor that is not in the brief, a heading that matches nothing or only a line inside a code block — appends the fragment at the END of the brief, and the answer carries a \`warning\`. A heading matching several headings lands after the FIRST of them, also with a \`warning\`. Read the \`warning\` whenever it is there; address sections by anchor when the brief has one.
   - list_brief_versions / get_brief_version — the brief's version history and one snapshot with content.
 </brief_tools_usage>

@@ -1072,9 +1072,24 @@ describe('M21 — the brief artifact blocks (2.1.121)', () => {
     // 2.1.151 (M21 `i0w83n73`): the founding call, the list, and `title` refused once pinned.
     expect(b).toContain('brief-tools is scoped automatically to the brief of THIS thread');
     expect(b).toContain('  - Thread with no brief yet: your first update_brief FOUNDS one.');
-    expect(b).toContain('Without `title` → MISSING_TITLE, nothing is created. get_brief in such a thread → BRIEF_NOT_FOUND.');
+    expect(b).toContain('Without `title` → MISSING_TITLE, nothing is created. A refused window creates nothing: report the refusal, do not found the brief without `origin`. get_brief in such a thread → BRIEF_NOT_FOUND.');
     expect(b).toContain('  - list_briefs — the briefs of this project, { path, title, origin?, implemented, generatedAt }, no content.');
-    expect(b).toContain('Once the thread has a brief, `title` is refused.');
+    expect(b).toContain('Once the thread has a brief, `title` and `origin` are refused.');
+  });
+
+  it('[entity:code-snippet:szablon-brief-tools-usage] the founding write passes origin for a release window, a refused window founds nothing, and origin is refused once pinned, as in the record', () => {
+    // The two lines of the record (2.2.36) this block carries verbatim.
+    const FOUNDING =
+      "  - Thread with no brief yet: your first update_brief FOUNDS one. Pass `title` (the brief's heading) with `action` + `content`, and `origin` when the brief is generated from a release window (omit it otherwise); the brief is attached to this thread, and the answer carries its `briefPath`. Without `title` → MISSING_TITLE, nothing is created. A refused window creates nothing: report the refusal, do not found the brief without `origin`. get_brief in such a thread → BRIEF_NOT_FOUND.";
+    const EXPECTED_HASH =
+      '      * expectedHash is REQUIRED on every edit of an existing brief: pass the hash get_brief returned (stale → BRIEF_CONFLICT, missing → VALIDATION). Once the thread has a brief, `title` and `origin` are refused.';
+    const lines = block(
+      build({ contextType: 'codebase_chat', roots: CODEBASE_ROOTS, brief: null, mcpInventory: [{ name: 'brief-tools', tools: ['get_brief', 'update_brief'] }] }),
+      'brief_tools_usage',
+    ).split('\n');
+    expect(lines).toContain(FOUNDING);
+    expect(lines).toContain(EXPECTED_HASH);
+    expect(lines.join('\n')).not.toContain('created without `origin`');
   });
 
   it('[section:syy0wxra] <brief_tools_usage> stands only when the turn mounted brief-tools', () => {
