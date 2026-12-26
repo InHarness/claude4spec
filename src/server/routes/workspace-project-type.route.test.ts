@@ -286,7 +286,7 @@ describe('[entity:post-api-workspace-projects] [entity:add-project-request] regi
     expect(fs.existsSync(path.join(spec, '.claude4spec', 'entities'))).toBe(true);
   });
 
-  it('[ac:ac-projekt-typu-specyfikacja-po-domkniec] [entity:welcome-template-index] a Specification project, once onboarding has closed, has the welcome page from welcome-template-index in its base space', () => {
+  it('[ac:ac-projekt-typu-specyfikacja-po-domkniec] [entity:spec] a Specification project, once onboarding has closed, has the welcome page from the spec type record\'s startTemplate in its base space', () => {
     const view = registry.openView('solo');
     const cwd = dirOf(tmp, 'onboarded');
     // A file whose onboarding has closed (no field = a project from before onboarding).

@@ -105,7 +105,7 @@ This page holds the instructions of this Agent. Rewrite it: say which projects i
 `;
 
 /**
- * M58 `14wn8bnf` — code-snippet `welcome-template-index` (`pages/index.md`),
+ * M58 — `startTemplate` of the `project-type-entry` record `spec` (`pages/index.md`),
  * verbatim: the Specification's starter page. No placeholders.
  */
 export const SPEC_WELCOME_TEMPLATE = `---

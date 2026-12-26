@@ -225,7 +225,7 @@ describe('onboarding wizard — composition by project type (M16 / L19)', () => 
     expect(button('Continue')).not.toBeNull();
   });
 
-  it('[ac:ac-onboarding-projektu-typu-specyfikacja] onboarding of a Specification project shows the common steps only', async () => {
+  it('[ac:ac-onboarding-projektu-typu-specyfikacja] [entity:spec] onboarding of a Specification project shows the common steps only', async () => {
     await render('spec');
     const titles = await walk();
     expect(titles).toHaveLength(4);

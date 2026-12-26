@@ -36,10 +36,12 @@ const PROMPT_DESCRIPTION = {
     "You are the agent of this Writing Style project: you answer for one writing style that other projects of this workspace can select as binding on everything their agent writes. The pages of this project, as a whole, are that style. The entry page is what an agent reads first when the style is active; every other page is a subfile — a workflow, a template, a checklist — that the entry page routes to. Every page is a rule an agent will follow in someone else's specification.",
 };
 
+/** The `startTemplate` of the `project-type-entry` record `spec`, verbatim (2.2.36). */
+const SPEC_START_TEMPLATE =
+  '---\ntitle: "Welcome"\norder: 0\n---\n\n# Welcome to your specification\n\nStart by creating pages in the sidebar, or use the chat to generate content with AI assistance.\n\n## Quick start\n\n1. Create pages in **Pages** sidebar\n2. Define entities (Endpoints, DTOs) in **Entities** sidebar\n3. Reference entities in pages using slash commands (`/mention`, `/element`)\n4. Use **Chat** to get AI help writing your specification\n';
+
 /** The start-page templates, verbatim. */
 const SNIPPET = {
-  'welcome-template-index':
-    '---\ntitle: "Welcome"\norder: 0\n---\n\n# Welcome to your specification\n\nStart by creating pages in the sidebar, or use the chat to generate content with AI assistance.\n\n## Quick start\n\n1. Create pages in **Pages** sidebar\n2. Define entities (Endpoints, DTOs) in **Entities** sidebar\n3. Reference entities in pages using slash commands (`/mention`, `/element`)\n4. Use **Chat** to get AI help writing your specification\n',
   'szablon-strony-wejscia-skilla':
     '---\ntitle: "{skill.name}"\norder: 0\n---\n\n# {skill.name}\n\n{skill.description}\n\nThis page is the entry of the skill: an agent that loads `{skill.name}` reads it first.\n\n## When to use\n\nDescribe the situations in which an agent should load this skill.\n\n## Procedure\n\n1. Write the steps the agent follows.\n2. Point to subpages for longer parts — every other page of this project is a file of the skill package.\n\n## Files\n\nList the subpages the procedure points to.\n',
   'szablon-strony-wejscia-stylu':
@@ -236,9 +238,11 @@ describe('M57 L20 — the host project-type registry (2.1.77)', () => {
     expect(hostProjectTypeRegistry().get('writing-style')!.promptDescription).toBe(PROMPT_DESCRIPTION['writing-style']);
   });
 
-  it('[snippet:welcome-template-index] the Specification starter content is the welcome template verbatim, at pages/index.md, with no placeholders and no entry keys', () => {
-    const starter = hostProjectTypeRegistry().get('spec')!.starterContent!;
-    expect(starter.template).toBe(SNIPPET['welcome-template-index']);
+  it('[entity:spec] the Specification starter content is the type record\'s startTemplate verbatim, at pages/index.md, with no placeholders and no entry keys; the entry has no type onboarding steps', () => {
+    const spec = hostProjectTypeRegistry().get('spec')!;
+    expect(spec.onboarding).toBeNull();
+    const starter = spec.starterContent!;
+    expect(starter.template).toBe(SPEC_START_TEMPLATE);
     expect(starter.path).toBe('index.md');
     expect(starter.entryKeys).toEqual([]);
     expect(starter.template).not.toMatch(/\{[A-Za-z][\w.-]*\}/);
