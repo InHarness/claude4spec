@@ -130,7 +130,9 @@ export const OPERATION_CELLS: Readonly<Record<string, OperationCell>> = {
   list_briefs: cell('briefs', 'read'),
   list_brief_versions: cell('briefs', 'read'),
   create_brief: cell('briefs', 'write', [target('origin.spec', 'releases', 'read')]),
-  update_brief: cell('briefs', 'write'),
+  // 2.2.36 (spec-operation `update-brief`): the founding call's optional origin
+  // reads the releases of the specification named in `origin.spec`.
+  update_brief: cell('briefs', 'write', [target('origin.spec', 'releases', 'read')]),
   mark_brief_implemented: cell('briefs', 'write'),
 
   // ── patches ─────────────────────────────────────────────────────────────

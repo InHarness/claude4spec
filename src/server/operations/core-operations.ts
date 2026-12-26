@@ -2106,7 +2106,7 @@ export function registerCoreOperations(): void {
   registerRow({
     name: 'create_brief',
     summary:
-      'Mint a brief file — with a ready-made body (`content`, stored verbatim), or empty for a release window. Writes the file only: never runs an agent turn, opens no thread. Answers `{ briefPath, hash, origin }`.',
+      'Mint a brief file — with a ready-made body (`content`, stored verbatim), or empty for a release window. Writes the file only: never runs an agent turn, opens no thread. Answers `{ briefPath, hash, origin }`. The window-and-terminal route: an agent founds a brief through its first brief write (`update_brief` with `title` in a thread with no brief), with or without an origin, with the same window validation.',
     scope: 'project',
     mediation: 'direct',
     inputSchema: {
@@ -2291,7 +2291,7 @@ export function registerCoreOperations(): void {
   registerRow({
     name: 'update_brief',
     summary:
-      'Write a brief body through EXACTLY ONE of two input shapes — `action` + `content` (replace / append / insert_after_section) or `textEdits` (literal substitutions counted over the whole body) — guarded by a REQUIRED `expectedHash`. Answers `{ newHash, replacements?, warning?, briefPath? }` — `warning` when an `insert_after_section` target is missing (appended at the end) or ambiguous (after the first match). In a `codebase_chat` thread with no brief, the first call founds one: `title` + `action` + `content`, no `expectedHash`; the answer carries `briefPath`.',
+      'Write a brief body through EXACTLY ONE of two input shapes — `action` + `content` (replace / append / insert_after_section) or `textEdits` (literal substitutions counted over the whole body) — guarded by a REQUIRED `expectedHash`. Answers `{ newHash, replacements?, warning?, briefPath? }` — `warning` when an `insert_after_section` target is missing (appended at the end) or ambiguous (after the first match). In a `codebase_chat` thread with no brief, the first call founds one: `title` + `action` + `content`, an optional origin `{ spec, from, to, roots? }` validated like `create_brief` before any file or pin, no `expectedHash`; the answer carries `briefPath`.',
     scope: 'project',
     mediation: 'direct',
     inputSchema: {
@@ -2302,6 +2302,18 @@ export function registerCoreOperations(): void {
         .string()
         .optional()
         .describe('Founding only: required on the first call in a thread with no brief; refused once the thread has one.'),
+      // 2.2.36 (M21 `01ytpznn`, spec-operation `update-brief`) — internal only:
+      // the release window of the brief the first call founds. Validated like
+      // `create_brief`'s origin before the file is written and the thread pinned.
+      origin: z
+        .object({
+          spec: z.string().describe('The declared specification project.'),
+          from: z.string().nullable().describe('A released release, or `null` = from the beginning.'),
+          to: z.string().describe('A released release — the end of the window; required.'),
+          roots: z.string().array().optional().describe('Page roots of that specification; omitted or `[]` = all of them.'),
+        })
+        .optional()
+        .describe('Founding only: the release window of the founded brief; omitted = a brief without one. Refused once the thread has a brief.'),
       action: z.enum(['replace', 'append', 'insert_after_section']).optional(),
       content: z.string().optional(),
       anchor: z.string().optional(),
@@ -2341,6 +2353,11 @@ export function registerCoreOperations(): void {
       'FIND_NOT_FOUND',
       'MATCH_COUNT_MISMATCH',
       'BRIEF_INVALID_FRONTMATTER',
+      // 2.2.36 — the founding call's origin, validated like `create_brief`'s.
+      'BRIEF_SAME_RELEASE',
+      'BRIEF_WINDOW_REVERSED',
+      'SPEC_PROJECT_UNAVAILABLE',
+      'RELEASE_NOT_FOUND',
     ],
     sideEffects: ['file', 'db', 'ui-notify'],
     /**

@@ -1522,7 +1522,7 @@ export const SPEC_OPERATION_RECORDS: readonly SpecOperationRecord[] = [
   {
     slug: 'update-brief',
     nazwa: 'update_brief',
-    przedmiot: 'briefs', dzialanie: 'write', cele: [], towarzyszy: null,
+    przedmiot: 'briefs', dzialanie: 'write', cele: [{ dzialanie: 'read', parametr: 'origin.spec', przedmiot: 'releases' }], towarzyszy: null,
     zasieg: 'project',
     mediacja: 'direct',
     internal: 'direct',
@@ -1537,7 +1537,7 @@ export const SPEC_OPERATION_RECORDS: readonly SpecOperationRecord[] = [
     idempotencja: 'warunkowa',
     opisTresci: 'obydwa',
     reguly: [{ id: 'echo-free' }, { id: 'error-code-once' }, { id: 'reachable-error-code' }, { id: 'error-navigation' }, { id: 'explicit-addressing' }, { id: 'destructive-declared' }, { id: 'operation-only-write' }],
-    kodyBledow: ['BRIEF_NOT_FOUND', 'BRIEF_CONFLICT', 'VALIDATION', 'INVALID_ARGUMENT', 'IMMUTABLE_FIELD', 'MISSING_TARGET', 'MISSING_TITLE', 'FIND_NOT_FOUND', 'MATCH_COUNT_MISMATCH', 'BRIEF_INVALID_FRONTMATTER'],
+    kodyBledow: ['BRIEF_NOT_FOUND', 'BRIEF_CONFLICT', 'VALIDATION', 'INVALID_ARGUMENT', 'IMMUTABLE_FIELD', 'MISSING_TARGET', 'MISSING_TITLE', 'FIND_NOT_FOUND', 'MATCH_COUNT_MISMATCH', 'BRIEF_INVALID_FRONTMATTER', 'BRIEF_SAME_RELEASE', 'BRIEF_WINDOW_REVERSED', 'SPEC_PROJECT_UNAVAILABLE', 'RELEASE_NOT_FOUND'],
     narzedzia: { internal: ['brief-tools-update-brief'] },
   },
   {
