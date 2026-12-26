@@ -2172,7 +2172,7 @@ export const SPEC_OPERATION_RECORDS: readonly SpecOperationRecord[] = [
     kodyBledow: ['GIT_REF_NOT_FOUND', 'GIT_UNAVAILABLE', 'INVALID_ARGUMENT'],
     narzedzia: { internal: ['code-tools-get-code-commit'] },
   },
-  // 2.1.89 (M62 `m62l3ops`)
+  // 2.1.89 (M62 `m62l3ops`); 2.2.38 — optional `to` (working tree)
   {
     slug: 'get-code-diff',
     nazwa: 'get_code_diff',
@@ -2188,8 +2188,13 @@ export const SPEC_OPERATION_RECORDS: readonly SpecOperationRecord[] = [
     idempotencja: 'tak',
     opisTresci: 'n/d',
     reguly: [{ id: 'error-code-once' }, { id: 'reachable-error-code' }, { id: 'error-navigation' }, { id: 'echo-free', wykluczenie: 'nie mutuje' }],
-    kodyBledow: ['GIT_REF_NOT_FOUND', 'GIT_UNAVAILABLE', 'CODE_PATH_EXCLUDED', 'INVALID_ARGUMENT'],
+    kodyBledow: ['ROOT_NOT_FOUND', 'GIT_REF_NOT_FOUND', 'GIT_UNAVAILABLE', 'CODE_PATH_EXCLUDED', 'INVALID_ARGUMENT'],
     narzedzia: { internal: ['code-tools-get-code-diff'] },
+    // 2.2.38 (spec-operation `get-code-diff`): `to` optional — omitted means the
+    // working tree of the code roots.
+    podsumowanie: 'Wydaje diff tekstowy między dwoma refami albo między refem a drzewem roboczym korzeni kodu, opcjonalnie dla jednej ścieżki.',
+    zachowanie:
+      'Czyta prymitywem diffu refów z budżetem, bez blokady repozytorium, bez zmiany indeksu i bez przełączania gałęzi. Pominięty `to` oznacza drzewo robocze: diff obejmuje pracę zacommitowaną i niezacommitowaną względem `from`, a plik nieśledzony wchodzi jako dodany (`A`); plik pasujący do wykluczeń korzenia — także do wzorców `.gitignore` w jego katalogu — nie jest wymieniany ani nie wchodzi do diffu, tak jak nie jest stagowany do commita wydania. Drzewo robocze bez zmian daje pustą listę plików. Bez `rootId` obejmuje wszystkie korzenie kodu, z `rootId` — katalog tego korzenia, a z parą `rootId` + ścieżka — tę ścieżkę w korzeniu. `rootId` spoza korzeni rodzaju `sources` odmawia `ROOT_NOT_FOUND`; ścieżka bez `rootId` odmawia jako błędny argument. Ścieżki repozytorium zmienionych plików mapuje na `(rootId, path)` i grupuje po korzeniu w kolejności konfiguracji; w grupie kolejność stabilna — ścieżki rosnąco. Plik spoza katalogów wszystkich korzeni kodu nie jest wymieniany, tylko liczony w `omittedOutsideRoots`, a diff obejmuje wyłącznie pliki z korzeni. Diff ponad budżet jest ucinany z markerem i `truncated`; lista plików jest zawsze pełna. Nieznany ref odmawia; brak repozytorium daje `GIT_UNAVAILABLE` także przy pominiętym `to`, a operacje plików działają dalej.',
   },
   // 2.1.89 (M62 `m62l3ops`)
   {

@@ -3493,7 +3493,7 @@ describe('2.1.89 — M62 code-root operations', () => {
     {
       slug: 'get-code-diff',
       nazwa: 'get_code_diff',
-      podsumowanie: 'Wydaje diff tekstowy między dwoma refami repozytorium projektu, opcjonalnie dla jednej ścieżki.',
+      podsumowanie: 'Wydaje diff tekstowy między dwoma refami albo między refem a drzewem roboczym korzeni kodu, opcjonalnie dla jednej ścieżki.',
       rest: { kind: 'na', reason: UI_FILE_ONLY },
       kodyBledow: ['ROOT_NOT_FOUND', 'GIT_REF_NOT_FOUND', 'GIT_UNAVAILABLE', 'CODE_PATH_EXCLUDED', 'INVALID_ARGUMENT'],
       params: ['from', 'to', 'rootId', 'path'],
@@ -3530,6 +3530,20 @@ describe('2.1.89 — M62 code-root operations', () => {
       expect(Object.keys(op.inputSchema).sort()).toEqual([...r.params].sort());
     });
   }
+
+  it('[entity:get-code-diff] 2.2.38: get_code_diff addresses `from` + an optional `to` (omitted = the working tree of the code roots); the row\'s summary is the record\'s `podsumowanie`, and the record\'s `zachowanie` keeps index and HEAD, untracked files as `A`, root and `.gitignore` exclusions, the empty list and GIT_UNAVAILABLE without `to`', () => {
+    const op = CATALOG.require('get_code_diff');
+    const record = SPEC_OPERATION_RECORDS.find((r) => r.slug === 'get-code-diff')!;
+    const optional = (key: string) => (op.inputSchema[key] as unknown as { isOptional(): boolean }).isOptional();
+    expect(optional('from')).toBe(false);
+    expect(optional('to')).toBe(true);
+    expect(op.summary).toBe(record.podsumowanie);
+    expect(record.zachowanie).toContain('bez zmiany indeksu i bez przełączania gałęzi');
+    expect(record.zachowanie).toContain('plik nieśledzony wchodzi jako dodany (`A`)');
+    expect(record.zachowanie).toContain('także do wzorców `.gitignore` w jego katalogu');
+    expect(record.zachowanie).toContain('Drzewo robocze bez zmian daje pustą listę plików.');
+    expect(record.zachowanie).toContain('`GIT_UNAVAILABLE` także przy pominiętym `to`');
+  });
 });
 
 /**
