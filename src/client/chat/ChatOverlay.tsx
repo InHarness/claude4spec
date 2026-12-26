@@ -56,6 +56,7 @@ import { threadFromLocation } from './projectRoutes.js';
 import { registerChatPanel } from './threadEntry.js';
 import { RunUpdateBar } from './RunUpdateBar.js';
 import { releaseKeyboardAfterSend } from '../lib/touch-keyboard.js';
+import { Skeleton } from '../ui/Skeleton.js';
 
 /**
  * Jak długo prefill „w locie" ma pierwszeństwo nad restore draftu. Obie ścieżki
@@ -264,6 +265,8 @@ export function ChatOverlay() {
 
   const {
     messages,
+    historyStatus,
+    markThreadFresh,
     isStreaming,
     isResuming,
     sendMessage,
@@ -304,6 +307,29 @@ export function ChatOverlay() {
   // `isBusy` = aktywna tura w tym watku (lokalna lub server-side, do ktorej jestesmy podlaczeni
   // przez resume SSE). Steruje widocznoscia „streaming…" badge, Stop buttona i disabled inputu.
   const isBusy = isStreaming || isResuming;
+  // M53 `4333l1ew`: the message list belongs to the thread being opened. The hook
+  // keys its history state by thread and compares that id with `chatThreadId` in
+  // render, so a thread whose own state is not recorded yet (the first render after
+  // a switch, before the hook's effect cleared the previous thread) reads as
+  // loading — no flash of the previous thread's messages nor of the empty state.
+  const historyLoading = chatThreadId !== null && historyStatus === 'loading';
+  // The thread the hook's messages belong to: it resets its transcript in an effect
+  // on `threadId`, which runs before this one (the hook is called first), so until
+  // this effect has run for the new `chatThreadId` the messages, the turn state and
+  // the busy flags are still the previous thread's. A thread founded by the running
+  // turn itself (null → id) keeps its transcript, so that switch is not stale.
+  const [listThreadId, setListThreadId] = useState<string | null>(chatThreadId);
+  useEffect(() => {
+    setListThreadId(chatThreadId);
+  }, [chatThreadId]);
+  const staleList = listThreadId !== null && listThreadId !== chatThreadId;
+  // M53 `4333l1ew` „Stan pusty”: only the new thread (no thread at all, or one just
+  // founded by „New conversation” — marked fresh, so its status is `ready` at once)
+  // or a thread whose fetched history is empty; never while a turn runs, so not
+  // after the first send before the server founded the thread.
+  const showEmptyState =
+    (chatThreadId === null || historyStatus === 'ready') &&
+    (staleList || (messages.length === 0 && !isBusy));
 
   const threadList = useThreadListContext();
   // Prefer the thread from the (paginated) list when it's loaded — it stays reactive to
@@ -817,8 +843,12 @@ export function ChatOverlay() {
 
   const handleCreateThread = useCallback(async () => {
     const t = await threadList.createThread();
-    if (t) setChatThreadId(t.id);
-  }, [threadList, setChatThreadId]);
+    if (!t) return;
+    // M53 `4333l1ew`: a thread founded here has no history to fetch — marked fresh
+    // before it becomes active, it opens on the empty state, without the skeleton.
+    markThreadFresh(t.id);
+    setChatThreadId(t.id);
+  }, [threadList, setChatThreadId, markThreadFresh]);
 
   // M53 (`2xghiewo` „Usunięcie”): deleting a thread from the list leaves the list
   // screen — the active thread's id is dropped without switching to the thread screen.
@@ -997,9 +1027,31 @@ export function ChatOverlay() {
               prompt={chatThreadId ? systemPromptCache[chatThreadId] : undefined}
               loading={systemPromptLoading}
             />
+          ) : historyLoading ? (
+            // M53 `4333l1ew`: the loading state is a skeleton of the message list —
+            // neither the empty state nor the previous thread's list.
+            <div data-chat-history-loading="" aria-busy="true" aria-label="Loading conversation">
+              {[0, 1, 2].map((i) => (
+                <div key={i} className="mb-4">
+                  <div className="flex justify-end mb-2">
+                    <Skeleton width="55%" height={28} radius={8} />
+                  </div>
+                  <Skeleton width="90%" height={11} />
+                  <Skeleton width="75%" height={11} className="mt-1.5" />
+                  <Skeleton width="60%" height={11} className="mt-1.5" />
+                </div>
+              ))}
+            </div>
+          ) : staleList ? (
+            // The previous thread's transcript is not shown under the new one.
+            showEmptyState ? (
+              <div className="text-[13px] py-6" style={{ color: 'var(--c-muted)' }}>
+                Start a conversation.
+              </div>
+            ) : null
           ) : (
             <>
-              {messages.length === 0 && !isBusy && (
+              {showEmptyState && (
                 <div className="text-[13px] py-6" style={{ color: 'var(--c-muted)' }}>
                   Start a conversation.
                 </div>

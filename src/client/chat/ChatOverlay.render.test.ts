@@ -259,6 +259,10 @@ function thread(over: Partial<ChatThreadMeta> = {}): ChatThreadMeta {
 function chatValue(over: Record<string, unknown> = {}): Record<string, unknown> {
   return {
     messages: [],
+    // M53 `4333l1ew`: the history of the current thread is in (the default of most tests).
+    historyStatus: 'ready',
+    retryHistory: vi.fn(),
+    markThreadFresh: vi.fn(),
     isStreaming: false,
     isResuming: false,
     // Resolves with whether the server accepted the message (M53 `03dshmgx`).
@@ -2669,5 +2673,168 @@ describe('delegated thread — header, list row and the ?thread= link', () => {
     } finally {
       window.history.replaceState(null, '', '/');
     }
+  });
+});
+
+/**
+ * M53 `4333l1ew` — the message list at the opening of a thread: the skeleton while
+ * the history of THIS thread is on its way, the empty state only for a new thread
+ * or an empty fetched history. The stub hands out what the hook does: `loading`
+ * for an opened thread without its own history state yet.
+ */
+describe('message list when a thread opens', () => {
+  const skeleton = () => host.querySelector('[data-chat-history-loading]');
+  const emptyState = () => (host.textContent ?? '').includes('Start a conversation.');
+  const msg = (id: string, role: 'user' | 'assistant', text: string) => ({
+    id,
+    role,
+    blocks: [{ type: 'text', text, isStreaming: false }],
+    timestamp: '',
+    isStreaming: false,
+  });
+
+  it('[ac:ac-przy-otwarciu-istniejacego-watku-z-li] opening an existing thread from the thread list shows the skeleton, not "Start a conversation.", until its history is in', async () => {
+    useChatStore.setState({ chatScreen: 'list', chatThreadId: null });
+    chat.value = chatValue({ historyStatus: 'loading' });
+    render();
+    await click(host.querySelector('[data-thread-row="t1"] button'));
+    expect(useChatStore.getState().chatThreadId).toBe('t1');
+    expect(skeleton()).not.toBeNull();
+    expect(emptyState()).toBe(false);
+    // The history arrived: the messages replace the skeleton.
+    chat.value = chatValue({ messages: [msg('m1', 'assistant', 'hello from t1')] });
+    rerender();
+    expect(skeleton()).toBeNull();
+    expect(rendered.blocks.some((b) => b.text === 'hello from t1')).toBe(true);
+    expect(emptyState()).toBe(false);
+  });
+
+  it('[ac:ac-przy-otwarciu-watku-przez-parametr-th] opening a thread through ?thread=<id> shows the skeleton, not "Start a conversation.", until its history is in', () => {
+    useChatStore.setState({ chatOpen: false, chatThreadId: null });
+    chat.value = chatValue({ historyStatus: 'loading' });
+    window.history.replaceState(null, '', '/?thread=t-linked');
+    try {
+      render();
+      expect(useChatStore.getState().chatThreadId).toBe('t-linked');
+      expect(skeleton()).not.toBeNull();
+      expect(emptyState()).toBe(false);
+    } finally {
+      window.history.replaceState(null, '', '/');
+    }
+  });
+
+  it('[ac:ac-po-przeladowaniu-strony-z-otwartym-wa] after a reload with an open thread (cold start on chatThreadId) the list shows the skeleton, not "Start a conversation."', () => {
+    chat.value = chatValue({ historyStatus: 'loading' });
+    render();
+    expect(chat.opts?.threadId).toBe('t1');
+    expect(skeleton()).not.toBeNull();
+    expect(emptyState()).toBe(false);
+    // The composer stays while the history loads.
+    expect(host.querySelector('[data-composer]')).not.toBeNull();
+  });
+
+  it('[ac:ac-przy-przelaczeniu-na-inny-watek-lista] switching from an open thread to another one never shows the previous thread\'s messages', () => {
+    threads.value = threadList([thread(), thread({ id: 't2', title: 'Second thread' })]);
+    const previous = [msg('m1', 'user', 'question in t1'), msg('m2', 'assistant', 'answer in t1')];
+    chat.value = chatValue({ messages: previous });
+    render();
+    expect(rendered.blocks.some((b) => b.text === 'answer in t1')).toBe(true);
+
+    rendered.blocks = [];
+    // The render of the switch: the hook still holds t1's transcript, but no state of t2.
+    act(() => {
+      chat.value = chatValue({ messages: previous, historyStatus: 'loading' });
+      useChatStore.setState({ chatThreadId: 't2' });
+    });
+    expect(rendered.blocks.some((b) => b.text === 'answer in t1' || b.text === 'question in t1')).toBe(false);
+    expect(host.textContent).not.toContain('answer in t1');
+    expect(skeleton()).not.toBeNull();
+    expect(emptyState()).toBe(false);
+  });
+
+  it('[ac:ac-nowy-watek-zalozony-akcja-new-convers] a thread founded by "New conversation" shows "Start a conversation." at once, without the skeleton', async () => {
+    const order: Array<[string, string | null]> = [];
+    chat.value = chatValue({
+      messages: [msg('m1', 'assistant', 'answer in t1')],
+      markThreadFresh: vi.fn((id: string) => {
+        // Marked before it becomes the active thread.
+        order.push([id, useChatStore.getState().chatThreadId]);
+        chat.value = { ...chat.value, messages: [], historyStatus: 'ready' };
+      }),
+    });
+    render();
+    rendered.blocks = [];
+    await click(byTitle('New conversation'));
+    expect(order).toEqual([['t-new', 't1']]);
+    expect(useChatStore.getState().chatThreadId).toBe('t-new');
+    expect(skeleton()).toBeNull();
+    expect(emptyState()).toBe(true);
+    expect(rendered.blocks.some((b) => b.text === 'answer in t1')).toBe(false);
+  });
+
+  it('[ac:ac-podwatek-workflow-otwarty-do-czytania] a workflow sub-thread opened for reading shows the skeleton in its list, without a composer, until its history is in', async () => {
+    useChatStore.setState({ chatThreadId: 'c1' });
+    threads.value = threadList([thread({ id: 't1', title: 'Parent conversation' })]);
+    chat.value = chatValue({
+      historyStatus: 'loading',
+      activeThreadMeta: thread({ id: 'c1', title: 'Builder sub-thread', parentThreadId: 't1' }),
+    });
+    render();
+    expect(host.querySelector('[data-chat-message-list]')).not.toBeNull();
+    expect(skeleton()).not.toBeNull();
+    expect(emptyState()).toBe(false);
+    expect(host.querySelector('[data-composer]')).toBeNull();
+
+    // Its history arrived: the messages replace the skeleton.
+    chat.value = { ...chat.value, historyStatus: 'ready', messages: [msg('m1', 'user', 'build unit u6')] };
+    rerender();
+    expect(skeleton()).toBeNull();
+    expect(rendered.blocks.some((b) => b.text === 'build unit u6')).toBe(true);
+
+    // „Back to parent” opens the parent the same way: the skeleton until its history is in.
+    chat.value = chatValue({ messages: [msg('m1', 'user', 'build unit u6')], historyStatus: 'loading' });
+    rendered.blocks = [];
+    await click(byTitle('Back to parent'));
+    expect(useChatStore.getState().chatThreadId).toBe('t1');
+    expect(skeleton()).not.toBeNull();
+    expect(emptyState()).toBe(false);
+  });
+
+  it('[ac:ac-watek-ktorego-pobrana-historia-jest-p] a thread whose fetched history is empty shows "Start a conversation."', () => {
+    chat.value = chatValue({ historyStatus: 'loading' });
+    render();
+    expect(emptyState()).toBe(false);
+    chat.value = chatValue({ historyStatus: 'ready', messages: [] });
+    rerender();
+    expect(skeleton()).toBeNull();
+    expect(emptyState()).toBe(true);
+  });
+
+  it('[ac:ac-po-wyslaniu-pierwszej-wiadomosci-w-no] after the first message is sent in a new thread the empty state is gone, also before the server founded the thread', () => {
+    // The no-thread state: the empty state, no skeleton.
+    useChatStore.setState({ chatThreadId: null });
+    render();
+    expect(emptyState()).toBe(true);
+    expect(skeleton()).toBeNull();
+    // Sent, before `connected`: the turn runs, the thread is not founded yet.
+    chat.value = chatValue({ isStreaming: true });
+    rerender();
+    expect(emptyState()).toBe(false);
+    chat.value = chatValue({ isStreaming: true, messages: [msg('m1', 'user', 'first message')] });
+    rerender();
+    expect(emptyState()).toBe(false);
+    expect(skeleton()).toBeNull();
+    expect(rendered.blocks.some((b) => b.text === 'first message')).toBe(true);
+  });
+
+  it('[ac:ac-po-wyslaniu-pierwszej-wiadomosci-w-no] a thread founded by "New conversation" loses its empty state on the first send', () => {
+    useChatStore.setState({ chatThreadId: 't-new' });
+    chat.value = chatValue({ historyStatus: 'ready' });
+    render();
+    expect(emptyState()).toBe(true);
+    chat.value = chatValue({ historyStatus: 'ready', isStreaming: true });
+    rerender();
+    expect(emptyState()).toBe(false);
+    expect(skeleton()).toBeNull();
   });
 });

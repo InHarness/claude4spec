@@ -63,7 +63,12 @@ vi.mock('./ChatEditorBridge.js', () => ({
 }));
 
 // The thread detail read: `t-1` exists unless `net.missing` holds it (then 404).
-const net = vi.hoisted(() => ({ missing: new Set<string>(), calls: [] as string[] }));
+// `held` keeps the detail read of a thread pending until the test releases it.
+const net = vi.hoisted(() => ({
+  missing: new Set<string>(),
+  calls: [] as string[],
+  held: new Map<string, Promise<void>>(),
+}));
 vi.mock('../lib/api-core.js', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../lib/api-core.js')>()),
   apiFetch: async (url: string) => {
@@ -71,6 +76,8 @@ vi.mock('../lib/api-core.js', async (importOriginal) => ({
     const m = /\/api\/threads\/([^/?]+)$/.exec(url);
     if (m) {
       const id = decodeURIComponent(m[1]!);
+      const held = net.held.get(id);
+      if (held) await held;
       if (net.missing.has(id)) {
         return { ok: false, status: 404, statusText: 'Not Found', json: async () => ({ error: { code: 'NOT_FOUND', message: 'thread not found' } }) };
       }
@@ -138,6 +145,7 @@ async function render() {
 beforeEach(() => {
   net.missing = new Set();
   net.calls = [];
+  net.held = new Map();
   toasts = [];
   window.addEventListener('c4s:toast', onToast);
   useChatStore.setState({
@@ -210,5 +218,21 @@ describe('?thread=<id> entry on a project route', () => {
       replaceSpy.mockRestore();
       pushSpy.mockRestore();
     }
+  });
+
+  it('[ac:ac-przy-otwarciu-watku-przez-parametr-th] [ac:ac-watek-ktorego-pobrana-historia-jest-p] the message list shows the skeleton, not "Start a conversation.", until the history arrives; an empty history then shows the empty state', async () => {
+    let release!: () => void;
+    net.held.set('t-1', new Promise<void>((r) => (release = r)));
+    window.history.replaceState(null, '', '/p/proj/?thread=t-1');
+    await render();
+    expect(useChatStore.getState().chatThreadId).toBe('t-1');
+    expect(host.querySelector('[data-chat-history-loading]')).not.toBeNull();
+    expect(host.textContent).not.toContain('Start a conversation.');
+    await act(async () => {
+      release();
+      await flush();
+    });
+    expect(host.querySelector('[data-chat-history-loading]')).toBeNull();
+    expect(host.textContent).toContain('Start a conversation.');
   });
 });
