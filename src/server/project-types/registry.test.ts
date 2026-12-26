@@ -1,5 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import { buildCapabilityRegistry, hostCapabilityRegistry, ProjectTypeRegistryError } from './capabilities.js';
+import {
+  buildCapabilityRegistry,
+  hostCapabilityRegistry,
+  HOST_SWITCH_DECLARATIONS,
+  ProjectTypeRegistryError,
+} from './capabilities.js';
 import {
   buildProjectTypeRegistry,
   hostProjectTypeRegistry,
@@ -409,7 +414,9 @@ describe('M57 L20 — entry validation (2.1.77, `91ci7cqx`)', () => {
     expect(
       refusal(() => buildProjectTypeRegistry([entry({ capabilities: caps(['multi-root']) })], deps())).message,
     ).toMatch(/is a switch, not a subject/);
+    // The host subjects require host switches, so the test vocabulary keeps them.
     const vocabulary = buildCapabilityRegistry([
+      ...HOST_SWITCH_DECLARATIONS,
       { name: 'a', owner: 'M1', requires: [] },
       { name: 'b', owner: 'M2', requires: ['a'] },
     ]);
@@ -642,6 +649,23 @@ describe('M57 L20 — the modes towards others (2.2.8, `91ci7cqx`, M77 `9ck78djl
     refusal(() => buildProjectTypeRegistry([withOthers({ 'pages:*': 'open' })], deps()));
     refusal(() => buildProjectTypeRegistry([withOthers({ '*:*': 'open' })], deps()));
     expect(() => buildProjectTypeRegistry([withOthers({ '*:write': 'pick' })], deps())).not.toThrow();
+  });
+
+  it('[ac:ac-wpis-typu-projektu-z-w-trybie-open-i] a type entry with `*:*` open and `*:write` pick passes the start validation — every write cell is effectively pick', () => {
+    expect(() => buildProjectTypeRegistry([withOthers({ '*:*': 'open', '*:write': 'pick' })], deps())).not.toThrow();
+  });
+
+  it('[ac:ac-wpis-typu-projektu-z-wildcardem-w-try] a type entry with an `open` wildcard covering a write cell without a more specific pick/none entry stops the start with PROJECT_TYPE_REGISTRY_INVALID', () => {
+    // `pages:*` is more specific than `*:write`, so `pages:write` is effectively open.
+    const err = refusal(() => buildProjectTypeRegistry([withOthers({ 'pages:*': 'open', '*:write': 'pick' })], deps()));
+    expect(err.declaration).toBe('x-type');
+    expect(err.message).toMatch(/^PROJECT_TYPE_REGISTRY_INVALID: x-type/);
+    expect(err.message).toContain('"pages:*"');
+    expect(err.message).toContain('at most pick');
+    // A lone `*:*` open names the covering wildcard too.
+    expect(refusal(() => buildProjectTypeRegistry([withOthers({ '*:*': 'open' })], deps())).message).toContain('"*:*"');
+    // A more specific `none` on the covered write cell makes the wildcard valid.
+    expect(() => buildProjectTypeRegistry([withOthers({ 'pages:*': 'open', 'pages:write': 'none' })], deps())).not.toThrow();
   });
 
   it('the read of a type from the record copy hands out subjects, switches and modes, without opening the project (M57 `y7od19e7`)', () => {

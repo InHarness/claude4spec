@@ -17,8 +17,13 @@
  *    registry is built over the subject registry, before this one;
  *  - 2.2.8: every cell of `capabilities.others` names a declared subject whose
  *    scope is not `host` (or `*`) and the action `read`, `write` or
- *    `dispatch` (or `*`), its mode is `open`, `pick` or `none`, and a cell
- *    covering `write` has at most `pick`;
+ *    `dispatch` (or `*`), its mode is `open`, `pick` or `none`; an explicit
+ *    `write` cell (`subject:write`, `*:write`) has at most `pick`, and
+ *    (2.2.36) every `write` cell has at most `pick` in its EFFECTIVE mode
+ *    (`cellModeOf`: `subject:action` > `subject:*` > `*:action` > `*:*`): a
+ *    wildcard `open` is valid only when a more specific `pick` / `none` entry
+ *    covers each `write` cell it reaches. A type wildcard never covers a
+ *    subject of scope `host` (an explicit entry naming one is refused);
  *  - every type key is declared in the project settings layer, and the type's
  *    set satisfies its requirement (2.2.26: `satisfies` over the groups of the
  *    requirement grammar — some group in full); the refusal names the entry
@@ -56,6 +61,7 @@ import { buildFieldRegistry } from '../settings/registry.js';
 import {
   CELL_ACTIONS,
   CELL_MODES,
+  cellModeOf,
   type CellMode,
   formatRequirement,
   normalizeRequirement,
@@ -356,10 +362,23 @@ function validateEntry(
     if (!(CELL_MODES as readonly string[]).includes(mode)) {
       fail(`capabilities.others cell "${cell}" has the mode "${String(mode)}" — open, pick or none`);
     }
-    // A cell covering `write` (`write` or the wildcard `*`) has at most `pick`.
-    if ((action === 'write' || action === '*') && mode === 'open') {
+    // An explicit `write` cell (`subject:write`, `*:write`) has at most `pick`.
+    if (action === 'write' && mode === 'open') {
       fail(`capabilities.others cell "${cell}" covers write, which has at most pick`);
     }
+  }
+  // 2.2.36 (M57 `91ci7cqx`, M77 `9ck78djl`): every `write` cell has at most
+  // `pick` in its EFFECTIVE mode — a wildcard `open` (`subject:*`, `*:*`) is
+  // valid only when a more specific `pick` / `none` entry covers each `write`
+  // cell it reaches. A type wildcard never covers a subject of scope `host`,
+  // so those subjects are skipped.
+  for (const decl of deps.capabilities.subjects.list()) {
+    if (decl.scope === 'host') continue;
+    if (cellModeOf(caps.others, decl.id, 'write') !== 'open') continue;
+    const covering = [`${decl.id}:*`, '*:write', '*:*'].find((k) => caps.others[k] !== undefined) ?? `${decl.id}:write`;
+    fail(
+      `capabilities.others cell "${covering}" makes "${decl.id}:write" effectively open — a write cell has at most pick; add a more specific pick or none entry`,
+    );
   }
 
   const typeKeys = new Set(entry.onboarding?.typeKeys ?? []);
