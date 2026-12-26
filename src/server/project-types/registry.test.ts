@@ -558,6 +558,62 @@ describe('M57 L20 — entry validation (2.1.77, `91ci7cqx`)', () => {
     ).not.toThrow();
   });
 
+  // 2.2.36 (M01 `qi8w2tmj`, brief §4c): one strict placeholder grammar shared by
+  // startup validation and activation; a brace with other content is literal.
+  describe('[ac:ac-nawias-klamrowy-w-szablonie-strony-st] a brace whose content is not a key path stays literal', () => {
+    const LITERAL = ['{foo_bar}', '{ x }', '{}', '{a..b}', '{a.}', '{.a}'];
+    const template = [
+      '---',
+      'title: {skill.name}',
+      'note: {foo_bar}',
+      '---',
+      '# {skill.name}',
+      '',
+      `Literal: ${LITERAL.join(' ')}`,
+      '',
+      '```js',
+      'const o = {}; // {skill.name} { x } {a..b}',
+      '```',
+      '',
+    ].join('\n');
+
+    it('fillStarterPlaceholders leaves other braces literal and fills {skill.name} everywhere, frontmatter and fenced code included', () => {
+      const filled = fillStarterPlaceholders(template, { skill: { name: 'my-skill' } });
+      expect(filled).not.toContain('{skill.name}');
+      expect(filled).toContain('title: my-skill');
+      expect(filled).toContain('# my-skill');
+      expect(filled).toContain('const o = {}; // my-skill { x } {a..b}');
+      expect(filled).toContain('note: {foo_bar}');
+      expect(filled).toContain(`Literal: ${LITERAL.join(' ')}`);
+    });
+
+    it('a valid key without a value stays `{key}`', () => {
+      expect(fillStarterPlaceholders('# {skill.name} {foo_bar}', {})).toBe('# {skill.name} {foo_bar}');
+    });
+
+    it('startup validation does not refuse a template containing such literal braces', () => {
+      const starter = (t: string) => ({ path: 'index.md', template: t, entryKeys: [] });
+      expect(() =>
+        buildProjectTypeRegistry([entry({ capabilities: caps(['pages']), starterContent: starter(`# Hi ${LITERAL.join(' ')}`) })], deps()),
+      ).not.toThrow();
+      const fields = new FieldRegistry().register({
+        key: 'skill.name',
+        owner: 't',
+        type: 'string',
+        default: '',
+        effect: 'none',
+        resumeLock: false,
+        apiWritable: true,
+      });
+      expect(() =>
+        buildProjectTypeRegistry(
+          [entry({ capabilities: caps(['pages']), onboarding: { typeKeys: ['skill.name'], steps: [] }, starterContent: starter(template) })],
+          { capabilities: hostCapabilityRegistry(), fields },
+        ),
+      ).not.toThrow();
+    });
+  });
+
   // 2.1.89 (M57 `91ci7cqx`): starter content `— brak` is allowed, but it follows `pages`.
   it('[ac-wpis-typu-bez-mozliwosci-pages-z-szab] a type entry without `pages` but with a starter-content template stops the start with PROJECT_TYPE_REGISTRY_INVALID', () => {
     const err = refusal(() =>

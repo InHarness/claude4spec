@@ -27,7 +27,7 @@ import {
   resolveProjectType,
   type ResolvedProjectType,
 } from '../project-types/resolve.js';
-import type { ProjectTypeEntry } from '../project-types/registry.js';
+import { STARTER_PLACEHOLDER, type ProjectTypeEntry } from '../project-types/registry.js';
 import { legacyDbToMove, migrateLegacyDbIfNeeded } from './db-migration.js';
 import { readRenameJournal, recoverPendingRootRename } from '../root-renames.js';
 import {
@@ -78,10 +78,13 @@ function readRawConfigObject(cwd: string): Record<string, unknown> {
  * 2.1.77 (M01 `qi8w2tmj`, Wstawki): the one shared placeholder mechanism — every
  * `{key}` (a dotted `config.json` key) is replaced by that key's value in the
  * file after onboarding, verbatim, without formatting; a key without a value
- * stays literal so the author sees what to fill in.
+ * stays literal so the author sees what to fill in. 2.2.36 (brief §4c): the
+ * grammar is the shared {@link STARTER_PLACEHOLDER} (the one startup validation
+ * uses); substitution runs over the whole template, frontmatter and code
+ * blocks included, and a brace with any other content stays literal.
  */
 export function fillStarterPlaceholders(template: string, raw: Record<string, unknown>): string {
-  return template.replace(/\{([A-Za-z][\w.-]*)\}/g, (whole, key: string) => {
+  return template.replace(STARTER_PLACEHOLDER, (whole, key: string) => {
     const value = rawKeyValue(raw, key);
     if (value === undefined) return whole;
     return typeof value === 'string' ? value : JSON.stringify(value);

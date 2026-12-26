@@ -37,7 +37,9 @@
  *  - 2.1.89: starter content `— brak` (`null`) is allowed; a set without
  *    `pages` requires `— brak`, a set with `pages` requires a template;
  *  - the starter-content template's placeholders name common onboarding keys or
- *    type keys (checked only for a template).
+ *    type keys (checked only for a template); 2.2.36: a placeholder follows
+ *    {@link STARTER_PLACEHOLDER}, a brace with other content is literal text
+ *    and is not checked.
  *
  * A violation stops the server start with `PROJECT_TYPE_REGISTRY_INVALID`. There
  * is no runtime check (the final onboarding write is common and does not know
@@ -212,7 +214,16 @@ export interface ProjectTypeRegistryDeps {
 }
 
 const KEBAB = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
-const PLACEHOLDER = /\{([A-Za-z][\w.-]*)\}/g;
+/**
+ * 2.2.36 (M01 `qi8w2tmj`, brief §4c): the ONE start-page placeholder grammar,
+ * shared by startup validation (below) and activation
+ * (`fillStarterPlaceholders` in `workspace/bootstrap.ts`). A placeholder is
+ * `{key}`, `key` a dotted `config.json` key path whose segments consist of
+ * letters, digits and `-`. A brace with any other content (`{foo_bar}`,
+ * `{ x }`, `{}`, `{a..b}`) is not a placeholder and stays literal; there is no
+ * escape mechanism. Global flag: use with `matchAll` / `replace` only.
+ */
+export const STARTER_PLACEHOLDER = /\{([A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*)\}/g;
 
 /** The validated project-type registry. Immutable after construction. */
 export class ProjectTypeRegistry {
@@ -466,7 +477,7 @@ function validateEntry(
   // The placeholders are checked only for a template.
   if (entry.starterContent) {
     const commonKeys = new Set(deps.commonSteps.flatMap((s) => s.writes));
-    for (const m of entry.starterContent.template.matchAll(PLACEHOLDER)) {
+    for (const m of entry.starterContent.template.matchAll(STARTER_PLACEHOLDER)) {
       const key = m[1]!;
       if (!commonKeys.has(key) && !typeKeys.has(key)) {
         fail(`starter-content placeholder "{${key}}" names neither a common onboarding key nor a type key`);
