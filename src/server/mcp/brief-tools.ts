@@ -14,8 +14,11 @@
  * `codebase_chat` thread, with a brief or without one (M74 `t6h0l0p3`). In a
  * thread without a brief, `get_brief` and the version reads are
  * `BRIEF_NOT_FOUND`, and the first `update_brief` with `title` FOUNDS a brief
- * without `origin` and pins it to this thread (`BriefService.attachNewBrief`);
- * from then on the server addresses that brief. 2.1.14 — that absence is M21's declared thread
+ * and pins it to this thread (`BriefService.attachNewBrief`): with the release
+ * window given in `origin` (2.2.36, M21 `us8e3fhv` — validated like
+ * `createBrief`, before the file and the pin), or without one when `origin` is
+ * omitted; from then on the server addresses that brief, and `title` and
+ * `origin` are refused. 2.1.14 — that absence is M21's declared thread
  * isolation (`01ytpznn`, `OWNER_THREAD_ISOLATION.brief`): the parameter's shape
  * per channel comes from M43's `explicit-addressing` rule (`addressing.ts`),
  * not from a decision taken here.
@@ -36,6 +39,7 @@ import { bodyPositionResolver } from '../services/section-text.js';
 import type { ArtifactReadArgs } from '../services/artifact-read.js';
 import { addressingParam, artifactAddressingShape } from '../operations/addressing.js';
 import { DEFAULT_LIMITS, paginate } from '../discovery/pagination.js';
+import type { BriefCreateOrigin } from '../../shared/entities.js';
 
 export interface BriefToolsContext {
   threadId: string;
@@ -117,11 +121,11 @@ const LIST_BRIEFS_DESCRIPTION = [
 const THREAD_GET_BRIEF_DESCRIPTION =
   "Read the brief this thread is anchored in. This is the ONLY way to the brief's content: the system prompt carries the brief's path and frontmatter, never its body and never its hash. There is no `path` parameter: the tool is scoped to the brief of this thread and cannot reach another one. Work in this order: call it with no parameters first — a short brief comes back whole. When the response is truncated it also carries `outline` (headings with line ranges and sizes): read only the sections you need by passing their ranges in `range`, several windows in one call. Use `stat: true` for the outline alone, and `regex` (or `query`) to find where something is — every hit carries the `section` range to read next. On truncation, call again with the arguments `truncationHint` gives. The returned `hash` arms `expectedHash` on the next `update_brief`; pass it as `hash` while reading in parts, and on CONTENT_CHANGED start again with `stat`. Call it before editing, and again after a system reminder says the file changed underneath you.";
 
-/** `brief-tools-update-brief`'s description, verbatim (2.1.151 — with the founding call). */
+/** `brief-tools-update-brief`'s description, verbatim (2.2.36 — the founding call with an optional `origin`). */
 const THREAD_UPDATE_BRIEF_DESCRIPTION = [
   'Edit the brief of this thread — no `path` parameter, no way to reach another brief.',
   '',
-  'FOUNDING: in a thread with no brief yet, the first call founds one. It REQUIRES `title` (the brief\'s heading) and `action` + `content`; the brief has no `origin` and is attached to THIS thread. No `title` → MISSING_TITLE, nothing created. No `expectedHash` needed for it. Once the thread has a brief, `title` is refused.',
+  'FOUNDING: in a thread with no brief yet, the first call founds one. It REQUIRES `title` (the brief\'s heading) and `action` + `content`; pass `origin` to found a brief from a release window, omit it for a brief without one. A window that does not validate (undeclared or not-ready spec, unknown release, reversed or equal ends) is refused and nothing is created — do NOT retry without `origin`. The brief is attached to THIS thread. No `title` → MISSING_TITLE, nothing created. No `expectedHash` needed for it. Once the thread has a brief, `title` and `origin` are refused.',
   '',
   'TWO INPUT SHAPES, EXACTLY ONE PER CALL:',
   '- `action` + `content`: `replace` swaps the brief body, `append` adds at the end, `insert_after_section` places content after a section addressed by `anchor` or `heading`.',
@@ -334,6 +338,24 @@ export function buildBriefToolsServer(
         .describe(
           'FOUNDING ONLY: the heading of the brief this call founds, in a thread that has no brief yet. Required then; refused once the thread has a brief.',
         ),
+      /*
+       * 2.2.36 (mcp-tool `brief-tools-update-brief`, M21 `us8e3fhv`) — the
+       * founding call's release window, in the frontmatter's shape. The bounds
+       * (empty names, equal or reversed ends, unknown releases, an unready
+       * spec) are NOT in the schema: `createBrief` refuses them with their own
+       * codes, before any file or pin.
+       */
+      origin: z
+        .object({
+          spec: z.string(),
+          from: z.string().nullable(),
+          to: z.string(),
+          roots: z.array(z.string()).optional(),
+        })
+        .optional()
+        .describe(
+          'FOUNDING ONLY: `{ spec, from, to, roots? }` — the release window of a declared specification this brief is generated from; `to` required, `from: null` = from the beginning. Refused once the thread has a brief.',
+        ),
       action: AGENT_ACTIONS.optional().describe(
         'ACTION SHAPE: what to do with `content` — swap the addressed range, add at the end, or insert after an addressed section. Required together with `content`; forbidden with `textEdits`.',
       ),
@@ -373,12 +395,21 @@ export function buildBriefToolsServer(
         /*
          * 2.1.151 — `title` founds a brief and only in a thread without one; with
          * a pinned brief it is `VALIDATION`, and the pinned brief is not touched.
+         * 2.2.36 (M21 `us8e3fhv`) — so is `origin`: the window is set when the
+         * brief is founded and is immutable afterwards.
          */
         if (args.title !== undefined) {
           throw new DomainError(
             'VALIDATION',
             '`title` founds a brief, and this thread already has one',
             'drop `title` to edit the brief of this thread',
+          );
+        }
+        if (args.origin !== undefined) {
+          throw new DomainError(
+            'VALIDATION',
+            '`origin` is given when a brief is founded, and this thread already has one — its origin is immutable',
+            'drop `origin` to edit the brief of this thread',
           );
         }
         const briefPath = resolveBrief(args);
@@ -515,6 +546,11 @@ export function buildBriefToolsServer(
    * (`MISSING_TITLE`), then the shape: only `action` + `content` founds —
    * `textEdits` has nothing to substitute in (`VALIDATION`). Every refusal falls
    * before the file is written, so it leaves neither a file nor a pin.
+   *
+   * 2.2.36 (M21 `us8e3fhv`, `teov6qxc`) — an `origin` is mapped to the
+   * service's create shape (`spec→specProjectId`, `from→fromReleaseName`,
+   * `to→toReleaseName`, `roots`) and validated by `createBrief` like on the
+   * other founding routes; its refusal also leaves neither a file nor a pin.
    */
   async function foundBrief(args: Record<string, unknown>) {
     if (typeof args.title !== 'string' || args.title.trim() === '') {
@@ -538,6 +574,7 @@ export function buildBriefToolsServer(
         'pass `title` with `action` + `content`',
       );
     }
+    const origin = toCreateOrigin(args.origin);
     const founded = await briefService.attachNewBrief({
       threadId,
       title: args.title,
@@ -545,6 +582,7 @@ export function buildBriefToolsServer(
       content: args.content,
       anchor: typeof args.anchor === 'string' ? args.anchor : undefined,
       heading: typeof args.heading === 'string' ? args.heading : undefined,
+      ...(origin !== undefined ? { origin } : {}),
     });
     threadBriefPath = founded.briefPath;
     return ok(
@@ -613,6 +651,22 @@ export function buildBriefToolsServer(
     name: 'brief-tools',
     tools: [listBriefs, getBrief, updateBrief, listBriefVersions, getBriefVersion],
   });
+}
+
+/**
+ * 2.2.36 (M21 `us8e3fhv`) — the tool's `origin` `{ spec, from, to, roots? }`
+ * as the service's `BriefCreateOrigin`. The schema has already shaped it;
+ * `createBrief` normalizes `roots` (omitted or `[]` = all roots, not written).
+ */
+function toCreateOrigin(raw: unknown): BriefCreateOrigin | undefined {
+  if (raw === undefined || raw === null) return undefined;
+  const o = raw as { spec: string; from: string | null; to: string; roots?: string[] };
+  return {
+    specProjectId: o.spec,
+    fromReleaseName: o.from,
+    toReleaseName: o.to,
+    ...(o.roots !== undefined ? { roots: o.roots } : {}),
+  };
 }
 
 /**
