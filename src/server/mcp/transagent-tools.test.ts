@@ -226,7 +226,7 @@ describe('runTransagent — documented codebase_chat payload (2.2.36)', () => {
 
   it('[entity:mcp-tool:transagent-tools-runtransagent] [ac:ac-zlecenie-runtransagent-z-contexttype] the description names three artifacts and the codebase_chat briefPath key', () => {
     const text = tool().description ?? '';
-    expect(text).toContain('a plan, a patch or a brief');
+    expect(text).toContain('a plan, a patch or a brief — or a release of its project.');
     expect(text).not.toContain('a plan or a patch');
     expect(text).toContain("contextType='codebase_chat': optional payload.briefPath");
     expect(text).toMatch(/c4s agent --brief/);
@@ -235,6 +235,40 @@ describe('runTransagent — documented codebase_chat payload (2.2.36)', () => {
   it('[entity:mcp-tool:transagent-tools-runtransagent] [ac:ac-zlecenie-runtransagent-z-payload-brie] the payload parameter carries the brief §2 text verbatim', () => {
     const shape = tool().inputSchema as Record<string, { description?: string }>;
     expect(shape.payload?.description).toBe(PAYLOAD_TEXT);
+  });
+});
+
+/**
+ * 2.2.38 (M46 `h6cinyxk`, brief §2): the delegated thread may release its own
+ * project on the human's consent quoted in `message`, and a workflow node's
+ * instruction is never that consent. The description joins its lines, so the
+ * assertions run on the composed text with whitespace collapsed.
+ */
+describe('runTransagent — release by delegation (2.2.38)', () => {
+  const composed = () => {
+    const dispatcher = { run: async () => ({ threadId: 'c', summary: '' }) } as unknown as TransagentDispatcher;
+    const server = buildTransagentToolsServer({ parentThreadId: 'parent_1', dispatcher });
+    const t = server.tools.find((x) => x.name === 'runTransagent');
+    if (!t) throw new Error('runTransagent not registered');
+    return (t.description ?? '').replace(/\s+/g, ' ');
+  };
+
+  it('[entity:mcp-tool:transagent-tools-runtransagent] [ac:ac-opis-runtransagent-mowi-ze-watek-zlec] says the delegated thread may release its own project on the consent quoted in `message`', () => {
+    const text = composed();
+    expect(text).toContain('a plan, a patch or a brief — or a release of its project.');
+    expect(text).toContain(
+      "The delegated thread may release its own project on the human's consent quoted in `message`; that consent may leave the release name and description to the delegated thread.",
+    );
+  });
+
+  it('[entity:mcp-tool:transagent-tools-runtransagent] [ac:ac-opis-runtransagent-mowi-ze-instrukcja] says a workflow node instruction is not a human consent', () => {
+    const text = composed();
+    expect(text).toContain("A workflow node's instruction is not a human's consent and is never quoted as one.");
+  });
+
+  it('keeps the artifact return shape plan|patch|brief or null', () => {
+    const text = composed();
+    expect(text).toContain('{ kind: plan|patch|brief, path } or null');
   });
 });
 
