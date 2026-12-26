@@ -827,12 +827,59 @@ const toolOf = (name: string) =>
 describe('release_create — the consent rule in the description (M43 rp99fpc1)', () => {
   const description = () => toolOf('release_create')!.description ?? '';
 
-  it('[ac:ac-opis-narzedzia-release-create-mowi-ze] the description says to call it only after the person\'s explicit consent to this project, name and description, given in this thread after the last change', () => {
+  it('[ac:ac-opis-narzedzia-release-create-mowi-ze] the description says to call it only after the person\'s explicit consent to releasing this project, given in this thread after the last change', () => {
     expect(description()).toContain(
-      "Call it only after the person's explicit consent to this project, this name and this description — given in this thread after your last change",
+      "Call it only after the person's explicit consent to releasing this project — given in this thread after your last change",
     );
+    expect(description()).not.toContain('this name and this description');
     expect(description()).toContain(
-      'The description covers everything unreleased in the project (`release_diff`), not only this conversation.',
+      'The description covers everything unreleased in the project (`release_diff` from the latest release to `current`), not only this conversation;',
+    );
+  });
+
+  it('[ac:ac-opis-release-create-mowi-ze-zgoda-wsk] consent naming only the operation and the project leaves the name and the description to the agent', () => {
+    expect(description()).toContain(
+      'When the consent names a name and a description, use them; when it does not, you set both yourself.',
+    );
+    // The parameter sentences ("When the consent does not name it, …") are held verbatim by the
+    // release-tools-release-create record (tests/helpers/release-tool-records.ts).
+  });
+
+  it('[ac:ac-opis-release-create-mowi-ze-bez-wczes] without an earlier release the description covers the whole current content', () => {
+    expect(description()).toContain('when the project has no release yet, it covers the whole current content');
+  });
+
+  it('[ac:ac-opis-release-create-mowi-ze-nazwe-i-o] after a validation refusal the agent may change values it set itself without new consent', () => {
+    expect(description()).toContain(
+      'After a refusal of the name or the description (e.g. RELEASE_NAME_CONFLICT, RELEASE_SLUG_CONFLICT, RELEASE_NAME_RESERVED, RELEASE_DESCRIPTION_TOO_LONG), you may change values you set yourself without new consent; a name or description named in the consent needs a new question.',
+    );
+  });
+
+  it('[ac:ac-opis-release-create-mowi-ze-przy-pust] with an empty unreleased change the agent does not release and answers "nothing to release"', () => {
+    expect(description()).toContain(
+      'When the unreleased change is empty, do not call this tool and answer "nothing to release".',
+    );
+  });
+
+  it('[ac:ac-opis-release-create-mowi-ze-w-watku-z] in a dispatched thread the answer gives the name, the description and countBreakdown', () => {
+    expect(description()).toContain(
+      'In a dispatched thread, answer with the release name, the description, `countBreakdown`',
+    );
+  });
+
+  it('[ac:ac-opis-release-create-mowi-ze-w-watku-z-2] in a dispatched thread the answer reports gitSync whose status is not committed', () => {
+    expect(description()).toContain('`gitSync` when its status is not `committed`');
+  });
+
+  it('[ac:ac-opis-release-create-mowi-ze-w-watku-z-3] in a dispatched thread in a project with pages the answer gives the number of check_consistency errors', () => {
+    expect(description()).toContain(
+      'and in a project with pages the number of `check_consistency` issues of level `error`.',
+    );
+  });
+
+  it('[ac:ac-opis-release-create-mowi-ze-wskazowki] hints in the dispatching instruction are input, not consent', () => {
+    expect(description()).toContain(
+      'Hints for the name and the description in the dispatching instruction (e.g. a semver class or a code version) are input you take into account, not consent to a specific name or description, so they do not bind you like values the person accepted.',
     );
   });
 
@@ -840,26 +887,32 @@ describe('release_create — the consent rule in the description (M43 rp99fpc1)'
     expect(description()).toContain('or quoted in the instruction that dispatched this thread.');
   });
 
-  it('[ac:ac-opis-narzedzia-release-create-mowi-ze-3] the description says to read release_diff again just before the call and ask again — or report back in a dispatched thread — when it shows more than was accepted', () => {
-    expect(description()).toContain(
-      'Just before the call read `release_diff` again; if it shows more than the person accepted, ask again — in a dispatched thread, report back instead of releasing.',
-    );
+  it('[ac:ac-opis-narzedzia-release-create-mowi-ze-3] (deprecated in 2.2.38) the description no longer asks to read release_diff again just before the call', () => {
+    expect(description()).not.toContain('Just before the call read `release_diff` again');
+    expect(description()).not.toContain('report back instead of releasing');
     // The RELEASE_WORKFLOW_RUNNING sentence stays: consent in a thread does not lift that refusal.
     expect(description()).toContain('On RELEASE_WORKFLOW_RUNNING do not retry');
   });
 });
 
 describe('release_update — the consent rule in the description (M43 rp99fpc1)', () => {
-  it('[ac:ac-opis-narzedzia-release-update-mowi-ze] the description says to call it only after the person\'s explicit consent to the new name and description, given in this thread or quoted in the dispatching instruction', () => {
+  it('[ac:ac-opis-narzedzia-release-update-mowi-ze] the description says to call it only after the person\'s explicit consent to changing this release, given in this thread or quoted in the dispatching instruction', () => {
     const description = toolOf('release_update')!.description ?? '';
     expect(description).toContain(
-      "Call it only after the person's explicit consent to the new name and description, given in this thread or quoted in the instruction that dispatched it.",
+      "Call it only after the person's explicit consent, given in this thread or quoted in the instruction that dispatched it — either to the new name and description,",
     );
     // The sentence sits between the in-place mutation and the error codes, which stay.
     expect(description).toContain(
       "Mutates name/description in-place. Call it only after the person's explicit consent",
     );
-    expect(description).toContain('dispatched it. 409 RELEASE_FROZEN');
+    expect(description).toContain('the change of the release being corrected. 409 RELEASE_FROZEN');
+  });
+
+  it('[ac:ac-opis-release-update-mowi-ze-zgoda-moz] the description says the consent may leave the name and the description to the agent', () => {
+    const description = toolOf('release_update')!.description ?? '';
+    expect(description).toContain(
+      'or to a correction that leaves them to you; then you set them yourself, and the description covers the change of the release being corrected.',
+    );
   });
 });
 

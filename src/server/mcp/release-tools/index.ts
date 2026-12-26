@@ -114,17 +114,17 @@ export function createReleaseToolsServer(deps: ReleaseToolsDeps): CapturedMcpSer
 
   const releaseCreate = mcpTool(
     'release_create',
-    'Create a named release (snapshot of current spec state). Assigns release_id to all unreleased entity_version + file_version rows in one transaction. Always manual — there are no auto-triggers. Call it only after the person\'s explicit consent to this project, this name and this description — given in this thread after your last change, or quoted in the instruction that dispatched this thread. The description covers everything unreleased in the project (`release_diff`), not only this conversation. Just before the call read `release_diff` again; if it shows more than the person accepted, ask again — in a dispatched thread, report back instead of releasing. Both name (UNIQUE) and description (non-empty) are required. On RELEASE_WORKFLOW_RUNNING do not retry: a release over a running workflow run can only be created by a human from the release dialog in the UI, so tell the user that instead.',
+    'Create a named release (snapshot of current spec state). Assigns release_id to all unreleased entity_version + file_version rows in one transaction. Always manual — there are no auto-triggers. Call it only after the person\'s explicit consent to releasing this project — given in this thread after your last change, or quoted in the instruction that dispatched this thread. When the consent names a name and a description, use them; when it does not, you set both yourself. The description covers everything unreleased in the project (`release_diff` from the latest release to `current`), not only this conversation; when the project has no release yet, it covers the whole current content. When the unreleased change is empty, do not call this tool and answer "nothing to release". After a refusal of the name or the description (e.g. RELEASE_NAME_CONFLICT, RELEASE_SLUG_CONFLICT, RELEASE_NAME_RESERVED, RELEASE_DESCRIPTION_TOO_LONG), you may change values you set yourself without new consent; a name or description named in the consent needs a new question. Hints for the name and the description in the dispatching instruction (e.g. a semver class or a code version) are input you take into account, not consent to a specific name or description, so they do not bind you like values the person accepted. In a dispatched thread, answer with the release name, the description, `countBreakdown` and `gitSync` when its status is not `committed`, and in a project with pages the number of `check_consistency` issues of level `error`. Both name (UNIQUE) and description (non-empty) are required. On RELEASE_WORKFLOW_RUNNING do not retry: a release over a running workflow run can only be created by a human from the release dialog in the UI, so tell the user that instead.',
     {
       name: z
         .string()
         .describe(
-          'Release name, must be unique. e.g. "v1.0.0", "pre-launch". The release is addressed by this name everywhere. `current`, `initial` and `null` are reserved (they name states, not releases) → 400 RELEASE_NAME_RESERVED.',
+          'Release name, must be unique. e.g. "v1.0.0", "pre-launch". The release is addressed by this name everywhere. `current`, `initial` and `null` are reserved (they name states, not releases) → 400 RELEASE_NAME_RESERVED. When the consent does not name it, you set it yourself.',
         ),
       description: z
         .string()
         .describe(
-          `Non-empty statement of the intent of this release, at most ${MAX_RELEASE_DESCRIPTION_LENGTH} characters. It is the raw material a later change brief is written from, so make it say what the release is about.`,
+          `Non-empty statement of the intent of this release, at most ${MAX_RELEASE_DESCRIPTION_LENGTH} characters. It is the raw material a later change brief is written from, so make it say what the release is about. When the consent does not name it, you write it yourself, covering everything unreleased (the whole current content when there is no release yet).`,
         ),
     },
     async (args) => {
@@ -370,7 +370,7 @@ export function createReleaseToolsServer(deps: ReleaseToolsDeps): CapturedMcpSer
 
   const releaseUpdate = mcpTool(
     'release_update',
-    `Update the LATEST release only — older releases are frozen. Mutates name/description in-place. Call it only after the person's explicit consent to the new name and description, given in this thread or quoted in the instruction that dispatched it. 409 RELEASE_FROZEN if the release is not the latest on the release axis (latest created_at, tie by id). 409 RELEASE_NAME_CONFLICT on rename collision. 400 RELEASE_DESCRIPTION_TOO_LONG / RELEASE_DESCRIPTION_REQUIRED when a given description is over ${MAX_RELEASE_DESCRIPTION_LENGTH} characters or empty.`,
+    `Update the LATEST release only — older releases are frozen. Mutates name/description in-place. Call it only after the person's explicit consent, given in this thread or quoted in the instruction that dispatched it — either to the new name and description, or to a correction that leaves them to you; then you set them yourself, and the description covers the change of the release being corrected. 409 RELEASE_FROZEN if the release is not the latest on the release axis (latest created_at, tie by id). 409 RELEASE_NAME_CONFLICT on rename collision. 400 RELEASE_DESCRIPTION_TOO_LONG / RELEASE_DESCRIPTION_REQUIRED when a given description is over ${MAX_RELEASE_DESCRIPTION_LENGTH} characters or empty.`,
     // A LOOSE object, not a bare shape: the SDK strips unknown keys from a bare
     // shape, so an `assignUnreleased` the agent sends would vanish before the
     // handler could refuse it with VALIDATION (2.1.125, M17 `6uqvirjb`). The
