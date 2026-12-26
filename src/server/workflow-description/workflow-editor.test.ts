@@ -367,10 +367,16 @@ describe('M70 — update_workflow_description (2.1.129)', () => {
   const root = { dir: '.claude4spec/workflow' };
   const file = () => path.join(cwd, root.dir, 'workflow.json');
 
-  /** A description the engine's rules refuse: a node of an unknown context type. */
+  /**
+   * A description the engine's static rules refuse: it conforms to the schema (a description
+   * sentence, exactly one input artifact), so the rules are reached, and its only node leaves
+   * changes on a path that ends the run without a commit. (The context type is checked against
+   * the project's registry when the node runs, not by the static validation.)
+   */
   const BROKEN = JSON.stringify({
     $schema: 'c4s-workflow/1',
-    inputs: {},
+    description: 'Reviews a brief.',
+    inputs: { brief: { type: 'artifact', kind: 'briefs' } },
     commitRepository: 'spec',
     entry: 'review',
     nodes: { review: { type: 'context-agent', contextType: 'reviewer', prompt: 'p', result: {} } },
@@ -456,7 +462,7 @@ describe('M70 — update_workflow_description (2.1.129)', () => {
     const res = await updateWorkflowDescription(cwd, root, { content: BROKEN });
     expect(fs.readFileSync(file(), 'utf8')).toBe(BROKEN);
     expect(res.hash).toBe(workflowDescriptionHash(BROKEN));
-    expect(res.errors).toContainEqual({ path: 'nodes.review.contextType', message: 'unknown context type "reviewer"' });
+    expect(res.errors).toContainEqual({ path: 'nodes.review', message: 'node review leaves changes on a path that ends the run without a commit' });
     // The same errors the read counts.
     expect((await readWorkflowDescription(cwd, root)).errors).toEqual(res.errors);
   });
