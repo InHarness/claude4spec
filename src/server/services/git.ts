@@ -4473,16 +4473,28 @@ export class GitService {
       const { stdout: patch } = await this.history(['diff', '-M', ...sides, ...scope], root);
       const files = parseHistoryNameStatus(names);
       let text = patch;
+      let skipped = false;
       if (to === null) {
+        const max = Math.max(0, Math.floor(budget));
         const { stdout: others } = await this.history(['ls-files', '-z', '--others', '--exclude-standard', ...scope], root);
         for (const file of others.split('\0').filter((f) => f.length > 0)) {
+          // An entry ending in `/` is an untracked nested repository (a
+          // directory, not a file): left out on purpose, never given to
+          // `--no-index`.
+          if (file.endsWith('/')) continue;
+          // The list stays complete; the patches stop once the budget is
+          // spent — everything past it would be cut anyway.
           files.push({ path: file, status: 'A' });
+          if (text.length >= max) {
+            skipped = true;
+            continue;
+          }
           if (text.length > 0 && !text.endsWith('\n')) text += '\n';
           text += await this.untrackedPatch(root, file);
         }
       }
       const cut = cutToBudget(text, budget);
-      return { status: 'ok', files, diff: cut.text, truncated: cut.truncated };
+      return { status: 'ok', files, diff: cut.text, truncated: cut.truncated || skipped };
     } catch (err) {
       console.warn('[git] diffText failed:', errMessage(err));
       return null;
@@ -4491,7 +4503,9 @@ export class GitService {
 
   /**
    * The `new file` patch of an untracked file — `git diff --no-index` against
-   * `/dev/null`, whose exit code 1 means "differs", not a failure.
+   * `/dev/null`, whose exit code 1 means "differs", not a failure. A file
+   * whose patch cannot be built (too large, unreadable, …) gets a one-line
+   * marker instead, so one stray file never hides the rest of the diff.
    */
   private async untrackedPatch(root: string, relPath: string): Promise<string> {
     try {
@@ -4500,7 +4514,8 @@ export class GitService {
     } catch (err) {
       const e = err as { code?: unknown; stdout?: unknown };
       if (e.code === 1 && typeof e.stdout === 'string') return e.stdout;
-      throw err;
+      console.warn('[git] untracked patch failed:', relPath, errMessage(err));
+      return `# new file ${relPath}: patch unavailable\n`;
     }
   }
 

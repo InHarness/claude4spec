@@ -281,6 +281,11 @@ describe('diffText with to null — from against the working tree, untracked fil
     // Cut to the budget together.
     const cut = await svc.diffText('HEAD', null, null, 10);
     expect(cut?.status === 'ok' && [cut.diff.length, cut.truncated]).toEqual([10, true]);
+    // The list of files stays complete under a small budget.
+    expect(cut?.status === 'ok' && cut.files).toEqual([
+      { path: 'a.txt', status: 'M' },
+      { path: 'new.txt', status: 'A' },
+    ]);
 
     // Nothing written to the index or HEAD; new.txt is still untracked.
     expect(await indexAndHead()).toBe(before);
@@ -301,6 +306,29 @@ describe('diffText with to null — from against the working tree, untracked fil
       { path: 'a.txt', status: 'M' },
       { path: 'b.txt', status: 'A' },
     ]);
+    expect(await indexAndHead()).toBe(before);
+  });
+
+  it('[ac:ac-get-code-diff-bez-to-nie-zmienia-inde] an untracked nested repository next to a changed tracked file does not hide the diff', async () => {
+    fs.writeFileSync(path.join(repo, 'a.txt'), 'one\nTWO\n');
+    const nested = path.join(repo, 'sub');
+    await initRepo(nested);
+    fs.writeFileSync(path.join(nested, 'inner.txt'), 'inner\n');
+    await git(['add', '-A'], nested);
+    await git(['commit', '-m', 'inner'], nested);
+    fs.writeFileSync(path.join(repo, 'new.txt'), 'brand\n');
+    const svc = new GitService(repo, [repo]);
+    const before = await indexAndHead();
+
+    const diff = await svc.diffText('HEAD', null, null, 100_000);
+    expect(diff?.status).toBe('ok');
+    if (diff?.status === 'ok') {
+      expect(diff.files).toContainEqual({ path: 'a.txt', status: 'M' });
+      expect(diff.files).toContainEqual({ path: 'new.txt', status: 'A' });
+      expect(diff.files.some((f) => f.path.startsWith('sub'))).toBe(false);
+      expect(diff.diff).toContain('+TWO');
+      expect(diff.diff).toContain('+brand');
+    }
     expect(await indexAndHead()).toBe(before);
   });
 
