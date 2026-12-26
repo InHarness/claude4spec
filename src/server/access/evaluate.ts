@@ -291,13 +291,15 @@ function actsInTarget(rec: OperationCell, element: OperationTarget): boolean {
  * row's `others` decides (`ask` in `codebase_chat`, whose `others` alone has
  * `consultations:dispatch`; `spec_project_*` in `code_reader`, whose `others`
  * alone has `releases:read`). A target parameter whose cell differs (an
- * input read elsewhere) never brings the tool in.
+ * input read elsewhere) never brings the tool in — with or without a home
+ * address: `update_brief` in a project without `briefs` is absent even where
+ * its `origin.spec` (`releases:read` toward others) would pass.
  */
 function operationPresent(operation: string, rec: OperationCell, ctx: AccessTurnContext): boolean {
   if (rec.cele.length === 0) return ownCellPresent(operation, rec, ctx);
-  if (!actsAtHome(rec, ctx)) return rec.cele.some((t) => targetParamDeclared(operation, t, ctx));
-  if (ownCellPresent(operation, rec, ctx)) return true;
-  return rec.cele.some((t) => actsInTarget(rec, t) && targetParamDeclared(operation, t, ctx));
+  const throughTarget = () => rec.cele.some((t) => actsInTarget(rec, t) && targetParamDeclared(operation, t, ctx));
+  if (!actsAtHome(rec, ctx)) return throughTarget();
+  return ownCellPresent(operation, rec, ctx) || throughTarget();
 }
 
 function ownCellPresent(operation: string, rec: OperationCell, ctx: AccessTurnContext): boolean {
@@ -383,9 +385,10 @@ function paramValue(args: Readonly<Record<string, unknown>>, path: string): unkn
  * source has its subject, or the subject is a workspace/host one) its own cell
  * is evaluated first; then every target parameter whose value names another
  * project is evaluated over levels 1–5 on its own. The first failure is
- * reported. The own cell is skipped only for an operation without a home
- * address that names a target; a call of such an operation without any
- * target value is judged on its own cell (and refused at level 1).
+ * reported. The own cell is skipped only when a named target carries the
+ * operation's own cell (the operation acts there); a call of an operation
+ * without a home address naming no such target is judged on its own cell
+ * (and refused at level 1).
  *
  * Fails closed: an operation without a record in the operation cells throws —
  * every catalog operation must have one (catalog audit). A caller that needs
@@ -405,8 +408,9 @@ export function evaluateOperationCall(
     targets.push({ element, projectId: value });
   }
   // A named target carrying the own cell: the operation acts there, not at home.
-  const atHome = actsAtHome(rec, ctx) && !targets.some(({ element }) => actsInTarget(rec, element));
-  if (atHome || targets.length === 0) {
+  // An input read elsewhere (a target with another cell) never replaces the own cell.
+  const actsElsewhere = targets.some(({ element }) => actsInTarget(rec, element));
+  if (!actsElsewhere) {
     const own = evaluateAccess({
       source: ctx.source,
       toward: TOWARD_SELF,

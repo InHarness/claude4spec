@@ -254,6 +254,21 @@ describe('presence and call over operation records (M77 n9aokqj2)', () => {
     ).toBe(5);
   });
 
+  it('[section:n9aokqj2] without a home address, only a target carrying the own cell brings the tool in — an input read elsewhere does not', () => {
+    // A project without `briefs`: update_brief / create_brief have no home address.
+    const caps = new Set(CODE.capabilities);
+    caps.delete('briefs');
+    const source: AccessSource = { ...CODE, capabilities: caps, access: { 'spec-a': { allow: ['releases:read'] } } };
+    // origin.spec (releases:read toward others) passes, yet it is an input, not the operation's cell.
+    expect(targetParamDeclared('update_brief', OPERATION_CELLS.update_brief!.cele[0]!, ctx({ source }))).toBe(true);
+    expect(toolPresent('update_brief', ctx({ source }))).toBe(false);
+    expect(toolPresent('create_brief', ctx({ source }))).toBe(false);
+    // A call naming origin.spec is judged on its own cell: refused at level 1.
+    expect(denied(evaluateOperationCall('create_brief', { origin: { spec: 'spec-a' } }, ctx({ source }))).level).toBe(1);
+    // create_patch acts IN its target: still present without `patches`.
+    expect(toolPresent('create_patch', ctx({ source }))).toBe(true);
+  });
+
   it('an operation without a cell record fails closed', () => {
     expect(toolPresent('no_such_operation', ctx())).toBe(false);
     expect(() => evaluateOperationCall('no_such_operation', {}, ctx())).toThrow(/no cell record/);
@@ -309,9 +324,16 @@ describe('turnCellsToward — the turn\'s cells toward one project (M31 `2y6f9py
   it('[section:v11xnvt3] levels 4 and 5 narrow: a cell outside the row\'s others and a dispatch a modifier cuts are left out', () => {
     const row: RowCells = { ...ROW, others: ['pages:read'] };
     expect(turnCellsToward('spec-a', turn({ row }))).toEqual(['pages:read']);
-    expect(turnCellsToward('spec-a', turn({ modifiers: filter({ delegatedThread: true }) }))).not.toContain(
-      'consultations:dispatch',
-    );
+    // The delegated-thread modifier subtracts the dispatch cells (threads / workflow / workflow-runs /
+    // remote-runs:dispatch, M44 `sf7rtxwi`); a consultation is not one of them and stays.
+    const dispatching = turn({
+      source: { ...CODE, others: { ...CODE.others, 'threads:dispatch': 'open' } },
+      row: { ...ROW, others: [...ROW.others, 'threads:dispatch'] },
+    });
+    expect(turnCellsToward('spec-a', dispatching)).toContain('threads:dispatch');
+    const delegated = turnCellsToward('spec-a', { ...dispatching, modifiers: filter({ delegatedThread: true }) });
+    expect(delegated).not.toContain('threads:dispatch');
+    expect(delegated).toContain('consultations:dispatch');
   });
 
   it('the project itself: its own cells at home (levels 1, 4, 5), no workspace or host subject', () => {
