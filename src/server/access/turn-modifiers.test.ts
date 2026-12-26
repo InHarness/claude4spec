@@ -137,6 +137,18 @@ describe('turn modifiers (M44 sf7rtxwi)', () => {
     expect(turnModifiersAdmitCell(f, c('pages:write'))).toBe(false);
   });
 
+  it('[section:sf7rtxwi] [section:ihs99qec] 2.2.38: the delegated thread lets releases:write through (release_create stays); plan mode cuts it', () => {
+    expect(OPERATION_CELLS.release_create).toMatchObject({ przedmiot: 'releases', dzialanie: 'write' });
+    const delegated = { ...NONE, delegatedThread: true };
+    expect(turnModifiersAdmitCell(delegated, c('releases:write'))).toBe(true);
+    expect(turnModifierCuttingOperation(delegated, op('release_create'), lookup)).toBeNull();
+    // Plan mode keeps only *:read, plans:write, consultations:dispatch, threads:dispatch.
+    const planned = { ...delegated, effectivePlanMode: true };
+    expect(turnModifiersAdmitCell(planned, c('releases:write'))).toBe(false);
+    expect(turnModifierCuttingOperation(planned, op('release_create'), lookup)).toBe('plan-mode');
+    expect(turnModifierCuttingOperation(planned, op('release_list'), lookup)).toBeNull();
+  });
+
   it('[section:sf7rtxwi] companion rule: in plan mode run_remote goes and get_run stays', () => {
     const f = { ...NONE, effectivePlanMode: true };
     expect(turnModifierCuttingOperation(f, op('run_remote'), lookup)).toBe('plan-mode');

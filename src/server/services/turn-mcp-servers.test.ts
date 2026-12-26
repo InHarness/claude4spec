@@ -8,6 +8,7 @@ import {
   CONTEXT_TYPE_ROWS,
   ContextTypeRegistryError,
   defaultContextType,
+  dispatchRowsOf,
   effectivePlanMode,
   projectContextTypeRows,
   rowKeptGroups,
@@ -906,23 +907,61 @@ describe('step 3 — the turn modifiers (M44 sf7rtxwi)', () => {
  */
 describe('release_create in a delegated turn — the matrix (2.2.38)', () => {
   const DELEGATED = 'ws/p0/t1';
-  /** One row per pair project type / context type: the type's capabilities and the row. */
-  const MATRIX: ReadonlyArray<{ ac: string; label: string; capabilities: ReturnType<typeof projectCapabilitySet>; row: ContextTypeRow }> = [
-    { ac: 'ac-w-turze-zleconej-bez-trybu-planu-w-ty-6', label: 'Codebase / codebase_chat', capabilities: CODE_CAPS, row: codebaseChat },
+  type Pair = {
+    ac: string;
+    label: string;
+    capabilities: ReturnType<typeof projectCapabilitySet>;
+    others: Readonly<Record<string, CellMode>>;
+    row: ContextTypeRow;
+  };
+  /**
+   * One pair project type / context type, read from the host project-type registry:
+   * the type's capabilities and modes toward others, and the row. Without `value` the
+   * row is the type's default delegation value — the row with `Wejście: domyślny` of
+   * its project registry (a delegated thread opened without a type, M05 `ihs99qec`,
+   * M44 `zvy49ysg`), never a value written here.
+   */
+  const pair = (ac: string, slug: string, value?: string): Pair => {
+    const entry = HOST_PROJECT_TYPE_ENTRIES.find((e) => e.slug === slug);
+    if (!entry) throw new Error(`no host project type ${slug}`);
+    const capabilities = projectCapabilitySet(entry.capabilities.subjects);
+    const rows = projectContextTypeRows(capabilities);
+    const row = value === undefined ? rows.find((r) => r.value === defaultContextType(capabilities)) : rows.find((r) => r.value === value);
+    if (!row) throw new Error(`no value ${value ?? '(default)'} in the registry of ${slug}`);
+    return { ac, label: `${entry.name} / ${row.value}`, capabilities, others: entry.capabilities.others, row };
+  };
+  /** One row per pair project type / context type (M05 `ihs99qec`, M44 `sf7rtxwi`). */
+  const MATRIX: readonly Pair[] = [
+    pair('ac-w-turze-zleconej-bez-trybu-planu-w-ty', 'spec', 'chat'),
+    pair('ac-w-turze-zleconej-bez-trybu-planu-w-ty-2', 'skill'),
+    pair('ac-w-turze-zleconej-bez-trybu-planu-w-ty-3', 'writing-style'),
+    pair('ac-w-turze-zleconej-bez-trybu-planu-w-ty-4', 'agent'),
+    pair('ac-w-turze-zleconej-bez-trybu-planu-w-ty-5', 'workflow', 'workflow_editor'),
+    pair('ac-w-turze-zleconej-bez-trybu-planu-w-ty-6', 'codebase', 'codebase_chat'),
   ];
 
-  for (const { ac, label, capabilities, row } of MATRIX) {
+  it('the matrix covers every host project type once, each with a value its registry can delegate to', () => {
+    expect(MATRIX.map((p) => p.label.split(' / ')[0]).sort()).toEqual(HOST_PROJECT_TYPE_ENTRIES.map((e) => e.name).sort());
+    for (const p of MATRIX) {
+      expect(dispatchRowsOf(projectContextTypeRows(p.capabilities)).map((r) => r.value), p.label).toContain(p.row.value);
+    }
+  });
+
+  for (const { ac, label, capabilities, others, row } of MATRIX) {
     it(`[ac:${ac}] ${label}: a delegated thread outside plan mode has release_create in its turn tool set`, () => {
-      const turn = { parentThreadId: null, capabilities, delegatedBy: DELEGATED, planMode: false } as const;
+      const turn = { parentThreadId: null, capabilities, others, delegatedBy: DELEGATED, planMode: false } as const;
       const out = assemble(row, turn).out;
       expect(tools(out, 'release-tools')).toEqual(expect.arrayContaining(['release_create']));
       expect(turnOperationPresent(row, turn, 'release_create')).toBe(true);
       // The delegated-thread modifier still takes the dispatch away.
       expect(allTools(out)).not.toContain('runTransagent');
+      for (const op of ['spawn_child_turn', 'run_remote']) {
+        expect(turnOperationPresent(row, turn, op), op).toBe(false);
+      }
     });
 
     it(`[section:sf7rtxwi] ${label}: the same delegated turn in plan mode has no release_create`, () => {
-      const turn = { parentThreadId: null, capabilities, delegatedBy: DELEGATED, planMode: true } as const;
+      const turn = { parentThreadId: null, capabilities, others, delegatedBy: DELEGATED, planMode: true } as const;
       const out = assemble(row, turn).out;
       expect(allTools(out)).not.toContain('release_create');
       expect(turnOperationPresent(row, turn, 'release_create')).toBe(false);
