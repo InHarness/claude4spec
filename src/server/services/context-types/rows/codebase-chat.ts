@@ -22,11 +22,15 @@
  * - `Grupy wbudowane: delegation` — only to spawn `diff-explore`.
  * - `Subagenci pluginów: nie przyjmuje` — the turn's only delegation is spawning
  *   `diff-explore` (2.2.18, M74 `t6h0l0p3`).
- * - `Zadania w tle: dozwolone` — the `diff-explore` fan-out of a brief with
- *   `origin`; a workflow sub-thread has them off beyond the row (M44 `3f5ej79s`).
+ * - `Zadania w tle: dozwolone` — the `diff-explore` fan-out in window generation
+ *   mode (2.2.36, M74 `z88ybqlk`); a workflow sub-thread has them off beyond the
+ *   row (M44 `3f5ej79s`).
  * - `Wiążący skill: —` — a code project has no writing style; `brief-authoring` is
  *   an entry of the turn's skill catalog, loaded by a rule of the mode.
- * - `Wątek: chat_thread.brief_path` — OPTIONAL.
+ * - `Wątek: chat_thread.brief_path` — OPTIONAL. The row's commission key is
+ *   `briefPath` (2.2.36, M46 `exchr4q9`): the dispatcher derives it from
+ *   `threadArtifact: 'brief_path'`, and a commissioned thread starts with that
+ *   existing brief pinned; a commission without the key gives a thread with no brief.
  */
 import { CODEBASE_CHAT_COMPOSITION } from '../../system-prompt/compositions/codebase-chat.js';
 import { INTERACTION_RULES } from '../../interaction-rules.js';

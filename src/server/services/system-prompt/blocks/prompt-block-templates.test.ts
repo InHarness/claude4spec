@@ -820,9 +820,12 @@ function escapeRe(s: string): string {
  * 2.2.26 (M74 `z88ybqlk`, `zg0v451r`): the opening paragraph says what the thread is
  * ("In this thread…"), roots are in `<project_roots>`, and the `ask` point ends
  * "…not from a release: present it as such."
+ *
+ * 2.2.36 (M74 `z88ybqlk`, `qqzolgue`): the commissioning agent in the opening
+ * sentence, an explicit instruction as consent, and window generation mode.
  */
 const CODEBASE_CHAT_RECORD = [
-  "In this thread a person talks to you about how the code works or reports a defect. Code roots are listed in <project_roots>. Besides the answer, a turn leaves at most ONE proposal artifact, and only with explicit consent: a brief in this project when the code deviates from the specification. When the specification must change, the answer says what to change in it and in which project, and leaves no artifact.",
+  "In this thread a person — or an agent of another thread that commissioned this one — talks to you about how the code works or reports a defect. Code roots are listed in <project_roots>. Besides the answer, a turn leaves at most ONE proposal artifact, and only with explicit consent: a brief in this project when the code deviates from the specification. When the specification must change, the answer says what to change in it and in which project, and leaves no artifact.",
   "",
   "Scope:",
   "  - Read the code with the code operations listed in <tooling>: the tree, files, search, refs, commits, blame and diffs. Excluded paths (.git, node_modules, .claude4spec, what .gitignore hides) are not part of the project. The project's skills root is not a code path: you reach it only through load_skill_file and update_skill_file.",
@@ -847,6 +850,7 @@ const CODEBASE_CHAT_RECORD = [
   "",
   "Defect triage:",
   "  - Triage only a REPORTED DEFECT. A question ends with an answer: no triage, no artifact, and you do not load brief-authoring.",
+  "  - An instruction to write a brief is consent, but it does not waive the bucket decision (spec-fix: no brief).",
   "  - In a workflow sub-thread there is no triage: the node prompt says what to do.",
   "  - A report that points at no concrete behaviour or place ends with a request to narrow it down, not with a survey of the whole code.",
   "  - With several code roots, a report that names a behaviour but no root is narrowed with search_code without rootId, which searches every root; do not ask which root.",
@@ -865,10 +869,13 @@ const CODEBASE_CHAT_RECORD = [
   "  - in-sync: answer only.",
   "",
   "Brief:",
-  "  - A brief never appears on your own initiative. In a conversation with a person: name the bucket, propose the brief (title and scope in one or two sentences), and write it with the first update_brief only after the person agrees. A request to change the attached brief is consent.",
+  "  - A brief never appears on your own initiative. When a change in the code is requested: name the bucket, propose the brief (title and scope in one or two sentences), and write it with the first update_brief only after consent. A request to change the attached brief is consent.",
+  "  - An explicit instruction to write a brief — from a person, or in the message that commissioned this turn — is consent: write it without a proposal round; the bucket decision still applies.",
   "  - In a workflow sub-thread the node prompt is the consent: you ask no one about it, and you write a brief with the first update_brief only when the node prompt tells you to.",
   "  - BEFORE the first brief write in this thread — refining an attached brief and a workflow sub-thread included — load the brief-authoring skill with load_skill_file. It carries the brief methodology and the self-containment invariant.",
-  "  - A thread attached to a brief with origin is the generation or refinement of that brief: no triage; read the origin window's delta and hand its slices to diff-explore.",
+  "  - Window generation mode: it is switched on by an attached brief with origin (from the window, the terminal, or a commission with briefPath), and by an instruction to write a brief from a window — from a person or in the commissioning message — that names the specification and the window ends. Read the origin window's delta and hand its slices to diff-explore. In a thread without a brief, the first update_brief carries that window as origin.",
+  "  - Window generation mode and refining the attached brief, with or without origin, go without triage.",
+  "  - When the first write of a brief with origin is refused over its window, report the refusal and its code. Do not retry the write without origin: a window brief never silently becomes a brief without a window, and the thread stays without a brief.",
   "",
   "Turn invariant:",
   "  - The output of this turn is an ANSWER, plus at most one brief by bucket, or a skill package the person asked for. You change no code: no source file, no branch, no commit.",
@@ -910,12 +917,71 @@ describe('M74 — <interaction_context type="codebase_chat"> body (2.1.151)', ()
     expect(rules).not.toContain('The brief file is consumed by TWO audiences');
   });
 
-  it('[ac:ac-watek-brief-nie-ma-serwera-release-to] the rules no longer route the thread through release-tools or a writing style workflow', () => {
+  // 2.2.36 (brief §6): `ac-watek-brief-nie-ma-serwera-release-to` is deprecated, so its
+  // tag and its release-tools assertions are gone. What stays guards a live rule
+  // (M21 `m21bauth`): the brief rules hold regardless of the writing style, and the
+  // methodology comes from brief-authoring, not from a writing style workflow.
+  it('the rules do not route the brief through a writing style workflow', () => {
     const rules = INTERACTION_RULES.codebase_chat;
-    expect(rules).not.toContain('release-tools');
-    expect(rules).not.toContain('release_diff(');
     expect(rules).not.toContain('workflows/brief.md');
     expect(rules).not.toContain('PLAN genre');
+  });
+});
+
+describe('M74 — codebase_chat rules: commissioned threads, explicit orders, window generation mode (2.2.36)', () => {
+  const rules = (): string => INTERACTION_RULES.codebase_chat;
+  const WINDOW_MODE =
+    '  - Window generation mode: it is switched on by an attached brief with origin (from the window, the terminal, or a commission with briefPath), and by an instruction to write a brief from a window — from a person or in the commissioning message — that names the specification and the window ends. Read the origin window\'s delta and hand its slices to diff-explore. In a thread without a brief, the first update_brief carries that window as origin.';
+  const EXPLICIT_ORDER =
+    '  - An explicit instruction to write a brief — from a person, or in the message that commissioned this turn — is consent: write it without a proposal round; the bucket decision still applies.';
+
+  it('[entity:code-snippet:szablon-interaction-context-codebase-chat] the opening sentence names the commissioning agent, as in the record', () => {
+    expect(rules()).toBe(CODEBASE_CHAT_RECORD);
+    expect(rules().split('\n')[0]).toMatch(/^In this thread a person — or an agent of another thread that commissioned this one — talks to you about how the code works or reports a defect\./);
+  });
+
+  it('[ac:ac-pierwsza-tura-watku-zleconego-z-przyp] a brief with origin pinned by a commission with briefPath switches on window generation mode, which reads the origin window delta', () => {
+    const lines = rules().split('\n');
+    expect(lines).toContain(WINDOW_MODE);
+    expect(WINDOW_MODE).toContain('switched on by an attached brief with origin (from the window, the terminal, or a commission with briefPath)');
+    expect(WINDOW_MODE).toContain("Read the origin window's delta and hand its slices to diff-explore.");
+    expect(lines).toContain('  - Window generation mode and refining the attached brief, with or without origin, go without triage.');
+    expect(rules()).not.toContain('A thread attached to a brief with origin is the generation or refinement of that brief');
+  });
+
+  it('[ac:ac-pierwsza-tura-watku-zleconego-z-przyp-2] an explicit instruction in the commissioning message is consent: the brief is written without a proposal round', () => {
+    const lines = rules().split('\n');
+    expect(lines).toContain(EXPLICIT_ORDER);
+    expect(lines).toContain('  - Window generation mode and refining the attached brief, with or without origin, go without triage.');
+    // The explicit-order bullet follows the consent bullet, inside "Brief:".
+    const brief = lines.indexOf('Brief:');
+    const order = lines.indexOf(EXPLICIT_ORDER);
+    expect(brief).toBeGreaterThan(-1);
+    expect(order).toBeGreaterThan(brief);
+    expect(lines[order - 1]).toMatch(/^  - A brief never appears on your own initiative\. When a change in the code is requested:/);
+  });
+
+  it('[ac:ac-tura-codebase-chat-ktorej-wiadomosc-p] an order naming the specification and the window ends switches on window generation mode; the first update_brief carries that window as origin', () => {
+    expect(WINDOW_MODE).toContain('and by an instruction to write a brief from a window — from a person or in the commissioning message — that names the specification and the window ends.');
+    expect(WINDOW_MODE).toContain('In a thread without a brief, the first update_brief carries that window as origin.');
+    expect(rules().split('\n')).toContain(WINDOW_MODE);
+    expect(rules().split('\n')).toContain(EXPLICIT_ORDER);
+  });
+
+  it('[ac:ac-tura-codebase-chat-ktorej-pierwszy-za] a refused window write is reported with its code and never retried without origin; the thread stays without a brief', () => {
+    expect(rules().split('\n')).toContain(
+      '  - When the first write of a brief with origin is refused over its window, report the refusal and its code. Do not retry the write without origin: a window brief never silently becomes a brief without a window, and the thread stays without a brief.',
+    );
+  });
+
+  it('[ac:ac-w-rozmowie-codebase-chat-w-ui-brief-n] a brief is written only after consent to a proposal or on an explicit order', () => {
+    const lines = rules().split('\n');
+    expect(lines).toContain(
+      '  - A brief never appears on your own initiative. When a change in the code is requested: name the bucket, propose the brief (title and scope in one or two sentences), and write it with the first update_brief only after consent. A request to change the attached brief is consent.',
+    );
+    expect(lines).toContain(EXPLICIT_ORDER);
+    expect(lines).toContain('  - An instruction to write a brief is consent, but it does not waive the bucket decision (spec-fix: no brief).');
+    expect(rules()).toContain('No brief, even when asked for one: explain why.');
   });
 });
 

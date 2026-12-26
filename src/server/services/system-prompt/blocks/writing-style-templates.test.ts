@@ -101,7 +101,8 @@ describe('<binding_skill> — template (M37 `hobladq2`, M15 scope sentence, 2.1.
   });
 
   it('[ac:ac-blok-project-writing-skill-zawiera-zd] the block carries the sentence excluding from the binding convention the packages in THIS project\'s skills root, pointing at skill-author and, for a writing-style package, at writing-style-author — in every value whose row names the writing style', () => {
-    for (const contextType of ['chat', 'patch', 'ask'] as const) {
+    // The consultation value is `pages_reader` (the retired `ask` has no row any more).
+    for (const contextType of ['chat', 'patch', 'pages_reader'] as const) {
       const out = build({ contextType, bindingSkill: STYLE });
       const b = block(out, 'binding_skill');
       // 2.1.77: the exclusion names the packages of this project's `skills` root, not "skill packages" at large.
@@ -145,7 +146,7 @@ describe('config.writingStyle === null in a codebase_chat thread (M15 edge cases
     // The mode's opening (2.2.26: the role is <project>'s), posture and the rule naming
     // the brief methodology (2.1.151: the self-containment invariant travels in
     // brief-authoring, not in the prompt).
-    expect(rules).toContain('In this thread a person talks to you about how the code works or reports a defect.');
+    expect(rules).toContain('In this thread a person — or an agent of another thread that commissioned this one — talks to you about how the code works or reports a defect.');
     expect(rules).toContain('You have NO plan tools and NO entity tools.');
     expect(rules).toContain('load the brief-authoring skill with load_skill_file');
     // No methodology: no style to open, so no order to read one.
