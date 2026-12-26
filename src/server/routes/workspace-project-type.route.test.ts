@@ -18,6 +18,7 @@ import { workspaceRouter } from '../workspace/routes.js';
 import { errorHandler } from './errors.js';
 import { configPath, readConfig } from '../config.js';
 import { SPEC_WELCOME_TEMPLATE } from '../project-types/entries.js';
+import { hostCapabilityRegistry } from '../project-types/capabilities.js';
 import type { ProjectContextCache } from '../workspace/context-cache.js';
 import type { WorkspaceRecord } from '../workspace/types.js';
 
@@ -48,7 +49,7 @@ describe('[entity:post-api-workspace-projects] [entity:add-project-request] regi
   };
   const writeConfigFile = (cwd: string, body: Record<string, unknown>) => {
     fs.mkdirSync(path.join(cwd, '.claude4spec'), { recursive: true });
-    fs.writeFileSync(configPath(cwd), JSON.stringify({ $schemaVersion: 5, name: path.basename(cwd), ...body }, null, 2) + '\n');
+    fs.writeFileSync(configPath(cwd), JSON.stringify({ $schemaVersion: 6, name: path.basename(cwd), ...body }, null, 2) + '\n');
   };
   const snapshot = () => ({
     registry: fs.readFileSync(registryFile(), 'utf8'),
@@ -110,7 +111,8 @@ describe('[entity:post-api-workspace-projects] [entity:add-project-request] regi
     const cwd = dirOf(home, 'skills', 'review');
     const res = await request(app).post('/api/workspace/projects').send({ cwd, projectType: 'skill' });
     expect(res.status).toBe(201);
-    expect(Object.keys(res.body)).toEqual(['projectId']);
+    // The answer is `{ projectId }` plus the additive git fields of the workspace composition.
+    expect(Object.keys(res.body).sort()).toEqual(['gitPush', 'gitSync', 'projectId']);
     const file = JSON.parse(fs.readFileSync(configPath(cwd), 'utf8')) as Record<string, unknown>;
     expect(file.projectType).toBe('skill');
     expect(file.onboardingCompleted).toBe(false);
@@ -258,7 +260,9 @@ describe('[entity:post-api-workspace-projects] [entity:add-project-request] regi
     const { type, config } = bootstrapProject(registry, view, cwd);
     expect(type.entry.slug).toBe('spec');
     // 2.1.121: `briefs` moved to Codebase; 2.1.176 (M10 `sr593wes`): + `plans`.
-    expect([...type.capabilities].sort()).toEqual(['entities', 'multi-root', 'pages', 'plans']);
+    // 2.2.8 (M57 `rdztxzb8`): + `patches` and every subject in every type.
+    const everyType = hostCapabilityRegistry().subjects.inEveryType();
+    expect([...type.capabilities].sort()).toEqual(['entities', 'multi-root', 'pages', 'patches', 'plans', ...everyType].sort());
     expect(readConfig(cwd).projectType).toBe('spec');
     expect(config.projectType).toBe('spec');
     // The file is not filled in.
