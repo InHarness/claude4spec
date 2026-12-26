@@ -752,3 +752,305 @@ describe('M57 L20 — the modes towards others (2.2.8, `91ci7cqx`, M77 `9ck78djl
     expect(cellModeOf({ 'pages:*': 'pick', 'pages:read': 'none' }, 'pages', 'read')).toBe('none');
   });
 });
+
+/*
+ * 2.2.36 (brief §4a, For implementers 12–13): each type is described by a
+ * `project-type-entry` record of app-spec. The values below are the record
+ * fields, verbatim; the host entry (`HOST_PROJECT_TYPE_ENTRIES`) must carry
+ * them (mapping: typeSlug→slug, userDescription→description,
+ * capabilities_*→capabilities.*, filterKeys→pluginActivationFilter.keys,
+ * onboardingKeys/Steps→onboarding, startTemplate/startPageKeys→starterContent).
+ * Prompt descriptions are checked by their own tests.
+ */
+type RecordCell = { subject: string; action: string; mode: CellMode };
+type RecordStep = {
+  title: string;
+  placement: 'before' | 'after';
+  commonStep: string;
+  writesKeys: string[];
+  replacesCommonStep: string | null;
+};
+interface TypeRecord {
+  typeSlug: string;
+  name: string;
+  userDescription: string;
+  position: number;
+  icon: string;
+  railLabel: string;
+  capabilities_subjects: string[];
+  capabilities_switches: string[];
+  capabilities_others: RecordCell[];
+  filterKeys: string[];
+  onboardingKeys: string[];
+  onboardingSteps: RecordStep[];
+  startTemplate: string | null;
+  startPageKeys: string[];
+}
+
+const RECORD_BASE_CELLS: RecordCell[] = [
+  { subject: 'consultations', action: 'dispatch', mode: 'open' },
+  { subject: 'workflow', action: 'dispatch', mode: 'open' },
+  { subject: 'workflow-run-states', action: 'read', mode: 'open' },
+  { subject: 'skills', action: 'read', mode: 'pick' },
+];
+
+const RECORD_SKILL_TEMPLATE =
+  '---\ntitle: "{skill.name}"\norder: 0\n---\n\n# {skill.name}\n\n{skill.description}\n\nThis page is the entry of the skill: an agent that loads `{skill.name}` reads it first.\n\n## When to use\n\nDescribe the situations in which an agent should load this skill.\n\n## Procedure\n\n1. Write the steps the agent follows.\n2. Point to subpages for longer parts — every other page of this project is a file of the skill package.\n\n## Files\n\nList the subpages the procedure points to.\n';
+
+const RECORD_WRITING_STYLE_TEMPLATE =
+  '---\ntitle: "{skill.name}"\norder: 0\n---\n\n# {skill.name}\n\n{skill.description}\n\nThis page is the entry of the writing style: a project that selects `{skill.name}` binds its agent to it, and the agent reads this page before its first write.\n\n## Conventions\n\nState the rules every page written in this style follows.\n\n## Route\n\n| The task | Workflow |\n| --- | --- |\n| describe the kind of task | point to the subpage that carries its rules |\n\n## Files\n\nList the workflows, templates and checklists the route points to.\n';
+
+const RECORD_SPEC_TEMPLATE =
+  '---\ntitle: "Welcome"\norder: 0\n---\n\n# Welcome to your specification\n\nStart by creating pages in the sidebar, or use the chat to generate content with AI assistance.\n\n## Quick start\n\n1. Create pages in **Pages** sidebar\n2. Define entities (Endpoints, DTOs) in **Entities** sidebar\n3. Reference entities in pages using slash commands (`/mention`, `/element`)\n4. Use **Chat** to get AI help writing your specification\n';
+
+const RECORD_AGENT_TEMPLATE = `---
+title: Agent
+order: 0
+---
+
+# Agent
+
+This page holds the instructions of this Agent. Rewrite it: say which projects it works with and what it should do for them.
+
+## Working with connected projects
+
+- **Read** the pages and entities of a connected project with the reading tools and its id as \`project\`.
+- **Plans of a connected project** are known here only as addresses from \`list_plans\`. To read or correct one, dispatch a turn in that project.
+- **Change another project** only by dispatching a turn there with \`runTransagent\` and \`project\`:
+  - ask for a plan with \`planMode: true\`;
+  - have a plan executed with \`planPath\`;
+  - correct a plan by continuing the same dispatched thread with its \`threadId\`.
+- **Run a workflow** of a connected project with \`run_workflow\`: the description comes from a Workflow project (\`workflowProject\`), and the run happens in the connected project (\`project\`). Answer each \`waiting\` it sends back.
+
+## Code
+
+- Ask a code project first, with \`ask\`.
+- When the answer says \`code-fix\`, dispatch a turn in the code project without \`contextType\` and ask for the brief directly — or, after it proposes one, continue that thread with its \`threadId\` and confirm.
+- When the answer says \`spec-fix\`, dispatch a turn in the specification project and ask for a plan.
+
+## When something is refused or fails
+
+- \`ACCESS_DENIED\`: tell the user in one sentence which project and which cell is missing, and at which level; point to where projects are connected, as the hint says. Never try to change the connection yourself.
+- A failed dispatch: when the error carries a \`threadId\`, continue that thread, or tell the user what is waiting in the other project.
+
+## Releases
+
+- **A release is the person's decision.** Never release on your own initiative; at most end a reply by asking. The consent rules are in the description of \`release_create\`.
+- **Own project:** propose a name and a description of everything unreleased (\`release_diff\`), and release after the person says yes.
+- **Connected project:** dispatch a turn there with \`runTransagent\`, \`project\` and \`planMode: true\`, asking that project's agent to propose a name and a description of everything unreleased. Show the proposal to the person. After yes, dispatch a new turn there without \`planMode\`, quoting the consent: project, name, description. Do not continue the proposal thread for this: a continued thread keeps its plan mode.
+- **\`RELEASE_WORKFLOW_RUNNING\`:** tell the person which run blocks it. Release after it ends, or the person releases from the Releases screen. Do not retry in a loop.
+
+## What this Agent does not do
+
+- It does not accept or reject shadows, and it does not change which projects it is connected to; a person does both.
+`;
+
+const SKILL_DETAILS_KEYS = ['skill.name', 'skill.description'];
+
+/** The six `project-type-entry` records of app-spec 2.2.36, in `position` order. */
+const TYPE_RECORDS: TypeRecord[] = [
+  {
+    typeSlug: 'spec',
+    name: 'Specification',
+    userDescription:
+      'Describe a system in pages and structured entities and release changes for codebase projects to implement.',
+    position: 10,
+    icon: 'BookOpen',
+    railLabel: 'Specs',
+    capabilities_subjects: ['pages', 'entities', 'plans', 'patches'],
+    capabilities_switches: ['multi-root'],
+    capabilities_others: RECORD_BASE_CELLS,
+    filterKeys: ['writingStyle'],
+    onboardingKeys: [],
+    onboardingSteps: [],
+    startTemplate: RECORD_SPEC_TEMPLATE,
+    startPageKeys: [],
+  },
+  {
+    typeSlug: 'codebase',
+    name: 'Codebase',
+    userDescription:
+      'Browse one or more code directories, let agents of other projects ask about it, write briefs from released specification changes or from a conversation, and implement them.',
+    position: 20,
+    icon: 'Code',
+    railLabel: 'Code',
+    capabilities_subjects: ['sources', 'briefs', 'commands'],
+    capabilities_switches: ['multi-root'],
+    capabilities_others: [
+      ...RECORD_BASE_CELLS,
+      { subject: 'releases', action: 'read', mode: 'pick' },
+      { subject: 'patches', action: 'write', mode: 'pick' },
+    ],
+    filterKeys: [],
+    onboardingKeys: [],
+    onboardingSteps: [],
+    startTemplate: null,
+    startPageKeys: [],
+  },
+  {
+    typeSlug: 'skill',
+    name: 'Skill',
+    userDescription: 'Write one package of instructions for agents and expose it to the other projects of this workspace.',
+    position: 30,
+    icon: 'Sparkles',
+    railLabel: 'Skills',
+    capabilities_subjects: ['pages', 'plans', 'patches'],
+    capabilities_switches: ['skill-exposure'],
+    capabilities_others: RECORD_BASE_CELLS,
+    filterKeys: [],
+    onboardingKeys: SKILL_DETAILS_KEYS,
+    onboardingSteps: [
+      {
+        title: 'Skill details',
+        placement: 'after',
+        commonStep: 'Project name',
+        writesKeys: SKILL_DETAILS_KEYS,
+        replacesCommonStep: null,
+      },
+    ],
+    startTemplate: RECORD_SKILL_TEMPLATE,
+    startPageKeys: ['skill.entry'],
+  },
+  {
+    typeSlug: 'writing-style',
+    name: 'Writing Style',
+    userDescription: 'Write a writing style that other projects of this workspace can select for their agent.',
+    position: 40,
+    icon: 'PenLine',
+    railLabel: 'Styles',
+    capabilities_subjects: ['pages', 'plans', 'patches'],
+    capabilities_switches: ['skill-exposure'],
+    capabilities_others: RECORD_BASE_CELLS,
+    filterKeys: [],
+    onboardingKeys: SKILL_DETAILS_KEYS,
+    onboardingSteps: [
+      {
+        title: 'Style details',
+        placement: 'after',
+        commonStep: 'Project name',
+        writesKeys: SKILL_DETAILS_KEYS,
+        replacesCommonStep: null,
+      },
+    ],
+    startTemplate: RECORD_WRITING_STYLE_TEMPLATE,
+    startPageKeys: ['skill.entry'],
+  },
+  {
+    typeSlug: 'workflow',
+    name: 'Workflow',
+    userDescription: 'Author one workflow: a graph of agent steps that other projects in the workspace can run.',
+    position: 50,
+    icon: 'Workflow',
+    railLabel: 'Workflows',
+    capabilities_subjects: ['workflow'],
+    capabilities_switches: [],
+    capabilities_others: RECORD_BASE_CELLS,
+    filterKeys: [],
+    onboardingKeys: [],
+    onboardingSteps: [],
+    startTemplate: null,
+    startPageKeys: [],
+  },
+  {
+    typeSlug: 'agent',
+    name: 'Agent',
+    userDescription:
+      'Orchestrate the projects you connect to it: its agent reads them and dispatches turns and workflow runs to them.',
+    position: 60,
+    icon: 'Bot',
+    railLabel: 'Agents',
+    capabilities_subjects: ['pages', 'entities', 'plans'],
+    capabilities_switches: [],
+    capabilities_others: [
+      { subject: 'pages', action: 'read', mode: 'pick' },
+      { subject: 'entities', action: 'read', mode: 'pick' },
+      { subject: 'threads', action: 'dispatch', mode: 'pick' },
+      { subject: 'workflow-runs', action: 'dispatch', mode: 'pick' },
+      ...RECORD_BASE_CELLS,
+    ],
+    filterKeys: [],
+    onboardingKeys: [],
+    onboardingSteps: [],
+    startTemplate: RECORD_AGENT_TEMPLATE,
+    startPageKeys: [],
+  },
+];
+
+describe('L20 / M57 — host type entries equal their `project-type-entry` records (app-spec 2.2.36)', () => {
+  it('the registry lists exactly the six recorded types, ascending by the recorded position', () => {
+    const reg = hostProjectTypeRegistry();
+    expect(reg.list().map((e) => [e.slug, e.position])).toEqual(TYPE_RECORDS.map((r) => [r.typeSlug, r.position]));
+    expect(reg.cards().map((c) => c.slug)).toEqual(['spec', 'codebase', 'skill', 'writing-style', 'workflow', 'agent']);
+    expect(HOST_PROJECT_TYPE_ENTRIES.map((e) => e.slug).sort()).toEqual(TYPE_RECORDS.map((r) => r.typeSlug).sort());
+  });
+
+  for (const record of TYPE_RECORDS) {
+    it(`[entity:${record.typeSlug}] the \`${record.typeSlug}\` entry carries the record's identity, position, cells, switches, filter, onboarding and start content`, () => {
+      const e = hostProjectTypeRegistry().get(record.typeSlug)!;
+      expect(e).toBeDefined();
+      // Identity.
+      expect({
+        slug: e.slug,
+        name: e.name,
+        description: e.description,
+        position: e.position,
+        icon: e.icon,
+        railLabel: e.railLabel,
+      }).toEqual({
+        slug: record.typeSlug,
+        name: record.name,
+        description: record.userDescription,
+        position: record.position,
+        icon: record.icon,
+        railLabel: record.railLabel,
+      });
+      // Capabilities: subjects, switches and the modes towards others (a listed cell keyed `subject:action`).
+      expect(e.capabilities.subjects).toEqual(record.capabilities_subjects);
+      expect(e.capabilities.switches).toEqual(record.capabilities_switches);
+      expect(e.capabilities.others).toEqual(
+        Object.fromEntries(record.capabilities_others.map((c) => [`${c.subject}:${c.action}`, c.mode])),
+      );
+      for (const base of RECORD_BASE_CELLS) {
+        expect(e.capabilities.others[`${base.subject}:${base.action}`], `${record.typeSlug} base cell`).toBe(base.mode);
+      }
+      // Plugin activation filter: keys only on `spec`; empty keys = no filter.
+      if (record.filterKeys.length === 0) {
+        expect(e.pluginActivationFilter ?? null).toBeNull();
+      } else {
+        const filter = e.pluginActivationFilter!;
+        expect(filter.keys).toEqual(record.filterKeys);
+        const styles = (...slugs: string[]) =>
+          ({ contributes: { writingStyles: slugs.map((slug) => ({ slug })) } }) as never;
+        expect(filter.predicate(styles('a', 'b'), { writingStyle: 'c' } as never)).toEqual({
+          pass: false,
+          reason: 'Writing style not selected',
+        });
+        expect(filter.predicate(styles('a', 'b'), { writingStyle: 'b' } as never)).toEqual({ pass: true });
+        expect(filter.predicate({ contributes: {} } as never, { writingStyle: 'c' } as never)).toEqual({ pass: true });
+      }
+      // Onboarding: type keys and steps; no steps = common steps only (`null`).
+      if (record.onboardingSteps.length === 0) {
+        expect(e.onboarding).toBeNull();
+      } else {
+        expect(e.onboarding!.typeKeys).toEqual(record.onboardingKeys);
+        expect(
+          e.onboarding!.steps.map((s) => ({
+            title: s.title,
+            placement: s.position.relation,
+            commonStep: s.position.commonStep,
+            writesKeys: s.writes,
+            replacesCommonStep: s.replaces,
+          })),
+        ).toEqual(record.onboardingSteps);
+      }
+      // Start content: `startTemplate: null` = no starter content; otherwise byte-equal template and entry keys.
+      if (record.startTemplate === null) {
+        expect(e.starterContent).toBeNull();
+        expect(record.startPageKeys).toEqual([]);
+      } else {
+        expect(e.starterContent!.template).toBe(record.startTemplate);
+        expect(e.starterContent!.entryKeys).toEqual(record.startPageKeys);
+      }
+    });
+  }
+});
