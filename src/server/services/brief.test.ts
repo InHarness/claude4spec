@@ -320,6 +320,97 @@ describe('BriefService.createBrief — the origin of a brief', () => {
 });
 
 /**
+ * 2.2.36 (M21 `us8e3fhv`, `teov6qxc`) — the founding write in a `codebase_chat`
+ * thread takes an optional `origin`. With it the brief carries that window; the
+ * window is validated by `createBrief` before the file and before the pin, so a
+ * refusal leaves neither a file nor a `brief_path`.
+ */
+describe('BriefService.attachNewBrief — founding with an optional origin', () => {
+  let cwd: string;
+  let pins: Array<{ threadId: string; briefPath: string }>;
+
+  function makeService(originValidator?: BriefServiceDeps['originValidator']): BriefService {
+    return new BriefService({
+      briefsPages: new MarkdownFileStore({ cwd, dir: 'briefs', rootId: 'briefs', kind: 'briefs' }),
+      briefsWatcher: {
+        markOrigin: () => {},
+        flush: async () => {},
+        suppress: () => {},
+        unsuppress: () => {},
+      } as SelfWriteMarker,
+      briefsSerializer: {} as BriefServiceDeps['briefsSerializer'],
+      pageVersions: { recordVersion: async () => {} } as unknown as BriefServiceDeps['pageVersions'],
+      chatService: {
+        canAttachBrief: () => true,
+        attachBriefToThread: (threadId: string, briefPath: string) => {
+          pins.push({ threadId, briefPath });
+        },
+      } as unknown as BriefServiceDeps['chatService'],
+      ...(originValidator ? { originValidator } : {}),
+      frontmatterIndexer: { indexPage: async () => {} } as unknown as BriefServiceDeps['frontmatterIndexer'],
+      ws: { broadcast: () => {} } as unknown as BriefServiceDeps['ws'],
+    });
+  }
+
+  const ORIGIN = { specProjectId: 'shop-spec', fromReleaseName: 'r1', toReleaseName: 'r2' };
+  const FOUND = { threadId: 't1', title: 'Checkout', action: 'replace' as const, content: 'Body of the brief.\n' };
+
+  const readFrontmatter = async (briefPath: string): Promise<Record<string, unknown>> => {
+    const raw = await fs.readFile(path.join(cwd, 'briefs', briefPath), 'utf-8');
+    return matter(raw).data as Record<string, unknown>;
+  };
+
+  beforeEach(async () => {
+    cwd = await fs.mkdtemp(path.join(os.tmpdir(), 'c4s-brief-found-'));
+    pins = [];
+  });
+  afterEach(async () => {
+    await fs.rm(cwd, { recursive: true, force: true });
+  });
+
+  it('[ac:ac-brief-zalozony-pierwszym-zapisem-w-ro] founding without origin writes no `origin` field and pins the thread', async () => {
+    const { briefPath } = await makeService().attachNewBrief(FOUND);
+    expect(briefPath).toMatch(/^brief-\d{4}-\d{2}-\d{2}\.md$/);
+    const fm = await readFrontmatter(briefPath);
+    expect(fm).not.toHaveProperty('origin');
+    expect(pins).toEqual([{ threadId: 't1', briefPath }]);
+  });
+
+  it('founding with a valid origin writes that window into the frontmatter, validated first', async () => {
+    const seen: unknown[] = [];
+    const { briefPath } = await makeService((origin) => {
+      seen.push(origin);
+    }).attachNewBrief({ ...FOUND, origin: ORIGIN });
+    expect(briefPath).toBe('r1-to-r2.md');
+    expect(seen).toEqual([{ spec: 'shop-spec', from: 'r1', to: 'r2' }]);
+    const fm = await readFrontmatter(briefPath);
+    expect(fm.origin).toEqual({ spec: 'shop-spec', from: 'r1', to: 'r2' });
+    const raw = await fs.readFile(path.join(cwd, 'briefs', briefPath), 'utf-8');
+    expect(matter(raw).content).toContain('# Checkout');
+    expect(pins).toEqual([{ threadId: 't1', briefPath }]);
+  });
+
+  it('[ac:ac-pierwszy-update-brief-z-origin-w-ktor] an origin with from == to is BRIEF_SAME_RELEASE — no file, no pin', async () => {
+    await expect(
+      makeService().attachNewBrief({ ...FOUND, origin: { ...ORIGIN, fromReleaseName: 'r2' } }),
+    ).rejects.toMatchObject({ code: 'BRIEF_SAME_RELEASE' });
+    await expect(fs.readdir(path.join(cwd, 'briefs'))).rejects.toMatchObject({ code: 'ENOENT' });
+    expect(pins).toEqual([]);
+  });
+
+  it('[ac:ac-pierwszy-update-brief-z-origin-wskazu] an origin naming an unreleased release is RELEASE_NOT_FOUND — no brief file, no pin', async () => {
+    const refusing = makeService(() => {
+      throw new DomainError('RELEASE_NOT_FOUND', "release 'ghost' is not a released release of 'shop-spec'");
+    });
+    await expect(
+      refusing.attachNewBrief({ ...FOUND, origin: { ...ORIGIN, toReleaseName: 'ghost' } }),
+    ).rejects.toMatchObject({ code: 'RELEASE_NOT_FOUND' });
+    await expect(fs.readdir(path.join(cwd, 'briefs'))).rejects.toMatchObject({ code: 'ENOENT' });
+    expect(pins).toEqual([]);
+  });
+});
+
+/**
  * Item 15 of brief 0-2-63-to-0-2-64: files written before this release carry
  * `source` and `generator_version`. The reader must ignore them, and the
  * immutability check must no longer guard them.
@@ -541,7 +632,11 @@ describe('BriefService.getBrief — `full` is the writer’s read', () => {
       pageVersions: { recordVersion: async () => {} } as unknown as BriefServiceDeps['pageVersions'],
       chatService: {} as BriefServiceDeps['chatService'],
       releaseService: {} as BriefServiceDeps['releaseService'],
-      frontmatterIndexer: { indexPage: async () => {} } as unknown as BriefServiceDeps['frontmatterIndexer'],
+      // `findByFrontmatterType` feeds the BRIEF_NOT_FOUND repair hint.
+      frontmatterIndexer: {
+        indexPage: async () => {},
+        findByFrontmatterType: () => [],
+      } as unknown as BriefServiceDeps['frontmatterIndexer'],
       ws: { broadcast: () => {} } as unknown as BriefServiceDeps['ws'],
     });
   }

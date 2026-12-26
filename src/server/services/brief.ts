@@ -666,14 +666,21 @@ export class BriefService {
   /**
    * 2.1.151 (M21 `m21srvct`, `01ytpznn`, `47opytlw`) — the founding variant of a
    * brief write in a conversation: the first `update_brief` in a `codebase_chat`
-   * thread with no brief. `createBrief` WITHOUT `origin`, whose body is a heading
-   * from `title` plus the write's content, then `brief_path` of the CURRENT thread
-   * is set — no new thread is created.
+   * thread with no brief. `createBrief` with `origin` when one is given, else
+   * without it, whose body is a heading from `title` plus the write's content,
+   * then `brief_path` of the CURRENT thread is set — no new thread is created.
    *
-   * Every refusal falls before the file is written, so a refused call leaves
-   * neither a file nor a pin: a blank `title` is `MISSING_TITLE`, blank content
-   * `VALIDATION`, a thread that is not a `codebase_chat` thread without a brief
-   * `VALIDATION`.
+   * 2.2.36 (M21 `us8e3fhv`, `teov6qxc`) — the optional `origin` is the release
+   * window of the brief; it is validated by `createBrief` exactly as on the
+   * other founding routes (`BRIEF_SAME_RELEASE`, then `deps.originValidator`:
+   * `BRIEF_WINDOW_REVERSED`, `RELEASE_NOT_FOUND`, the spec's readiness code).
+   * Without `origin` the brief has no window and no `origin` in its frontmatter.
+   *
+   * Every refusal falls before the file is written and before the pin, so a
+   * refused call leaves neither a file nor a pin: a blank `title` is
+   * `MISSING_TITLE`, blank content `VALIDATION`, a thread that is not a
+   * `codebase_chat` thread without a brief `VALIDATION`, a refused window its
+   * window code.
    */
   async attachNewBrief(opts: {
     threadId: string;
@@ -682,6 +689,7 @@ export class BriefService {
     content: string;
     anchor?: string;
     heading?: string;
+    origin?: BriefCreateOrigin;
   }): Promise<{ briefPath: string; hash: string; warning?: string }> {
     const title = typeof opts.title === 'string' ? opts.title.trim() : '';
     if (title === '') {
@@ -705,7 +713,11 @@ export class BriefService {
       opts.action === 'insert_after_section'
         ? composeBriefBody(headed, opts.action, opts.content, opts.anchor, opts.heading)
         : { body: appendAtEnd(headed, opts.content) };
-    const created = await this.createBrief({ content: composed.body, changedBy: 'agent' });
+    const created = await this.createBrief({
+      content: composed.body,
+      changedBy: 'agent',
+      ...(opts.origin !== undefined ? { origin: opts.origin } : {}),
+    });
     // ACCEPTED RACE WINDOW (drift patch "attachNewBrief: race window between
     // canAttachBrief and attachBriefToThread"): `canAttachBrief` above is read
     // before the write, so every ordinary refusal leaves neither a file nor a pin.
