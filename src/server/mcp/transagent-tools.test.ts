@@ -208,6 +208,37 @@ describe('runTransagent — documented chat payload', () => {
 });
 
 /**
+ * 2.2.36 (M46 `exchr4q9`, M74 `t6h0l0p3`, brief §2): `codebase_chat` takes
+ * `payload.briefPath` — an existing brief pinned to the new delegated thread.
+ * The tool text is where a caller agent learns it.
+ */
+describe('runTransagent — documented codebase_chat payload (2.2.36)', () => {
+  const tool = () => {
+    const dispatcher = { run: async () => ({ threadId: 'c', summary: '' }) } as unknown as TransagentDispatcher;
+    const server = buildTransagentToolsServer({ parentThreadId: 'parent_1', dispatcher });
+    const t = server.tools.find((x) => x.name === 'runTransagent');
+    if (!t) throw new Error('runTransagent not registered');
+    return t;
+  };
+
+  const PAYLOAD_TEXT =
+    "Binding-specific fields: keys of the chosen value's artifact column, relative to the project the thread lives in. For `chat`: optional `planPath`, the path of an existing plan file; without it the delegated thread creates a new plan file. For `patch`: **required** `patchPath` when creating the thread — a call without it is refused before anything is created. For `codebase_chat`: optional `briefPath`, the path of an existing brief relative to the code project; the new thread starts with that brief attached, as `c4s agent --brief` does. A brief that does not exist is refused with `NOT_FOUND` before anything is created. Without it the delegated thread has no brief and may found one with its first `update_brief`. The parameter itself stays `required: false`, because the requirement depends on `contextType`. Ignored on continuation, where the binding comes from the delegated thread.";
+
+  it('[entity:mcp-tool:transagent-tools-runtransagent] [ac:ac-zlecenie-runtransagent-z-contexttype] the description names three artifacts and the codebase_chat briefPath key', () => {
+    const text = tool().description ?? '';
+    expect(text).toContain('a plan, a patch or a brief');
+    expect(text).not.toContain('a plan or a patch');
+    expect(text).toContain("contextType='codebase_chat': optional payload.briefPath");
+    expect(text).toMatch(/c4s agent --brief/);
+  });
+
+  it('[entity:mcp-tool:transagent-tools-runtransagent] [ac:ac-zlecenie-runtransagent-z-payload-brie] the payload parameter carries the brief §2 text verbatim', () => {
+    const shape = tool().inputSchema as Record<string, { description?: string }>;
+    expect(shape.payload?.description).toBe(PAYLOAD_TEXT);
+  });
+});
+
+/**
  * 2.1.193 (M46 `tr4nchld`): the contract a caller agent reads — a continuation
  * runs the next turn in the same delegated thread and returns the same id.
  */
@@ -335,7 +366,9 @@ describe('transagent-tools · runTransagent — contract (2.1.18)', () => {
       'threadId',
     ]);
     // 2.1.108: `effort` is the one set of levels, `off` and `max` included.
-    expect([...(shape.effort!.options ?? [])].sort()).toEqual(['high', 'low', 'max', 'medium', 'off']);
+    const effortEnum = shape.effort as unknown as { options?: string[]; unwrap?: () => { options?: string[] } };
+    const effortOptions = effortEnum.options?.length ? effortEnum.options : (effortEnum.unwrap?.().options ?? []);
+    expect([...effortOptions].sort()).toEqual(['high', 'low', 'max', 'medium', 'off']);
     const required = Object.keys(shape).filter((k) => !shape[k]!.isOptional()).sort();
     // 2.1.193 (M46 `qq84x14h`): `contextType` is optional — omitted means the default value.
     expect(required).toEqual(['message']);
@@ -489,6 +522,7 @@ describe('runTransagent — one banka in flight at a time, a series in one turn 
       planService,
       patchService,
       activeAdapters: new Map(),
+      pendingInputs: new Map(),
       workspaceName: 'ws',
       projectId: 'proj',
     } as unknown as AgentTurnDeps;

@@ -125,7 +125,7 @@ export function buildTransagentToolsServer(ctx: TransagentToolsContext): Capture
       'Delegate work to a delegated thread running in a chosen `contextType` — in this project, or, when',
       'the `project` parameter is offered, in another workspace project. The delegated thread is a',
       'regular, visible chat thread of the project it lives in, with its own skill, MCP set and UI binding,',
-      'and it produces side-effecting artifacts — a plan or a patch. The call blocks until the delegated',
+      'and it produces side-effecting artifacts — a plan, a patch or a brief. The call blocks until the delegated',
       'turn completes and returns its summary; the turn streams live into a panel in this conversation,',
       'and questions the delegated agent asks reach the user there. Only the summary and the path of the',
       "turn's artifact re-enter this conversation — the full transcript stays in the delegated thread.",
@@ -138,6 +138,10 @@ export function buildTransagentToolsServer(ctx: TransagentToolsContext): Capture
       '    a call without it is refused before anything is created.',
       "  - contextType='chat': optional payload.planPath — an EXISTING plan the thread starts attached to;",
       '    without it the delegated thread creates a new plan file.',
+      "  - contextType='codebase_chat': optional payload.briefPath — an EXISTING brief, relative to the code",
+      '    project, the new thread starts attached to, as `c4s agent --brief` does; it does not create a brief.',
+      '    A brief that does not exist is refused with NOT_FOUND before anything is created. Without it the',
+      '    delegated thread has no brief and may found one with its first `update_brief`.',
       '  - contextType omitted: the default value of the project the thread lives in.',
       '  - payload keys other than the chosen value\'s artifact key are refused.',
       'Resumable: pass `threadId` to run the next turn in the same delegated thread; the same id comes',
@@ -205,7 +209,8 @@ export function buildTransagentToolsServer(ctx: TransagentToolsContext): Capture
         .record(z.string(), z.unknown())
         .optional()
         .describe(
-          "Keys of the chosen value's artifact column, relative to the project the thread lives in: `planPath` for chat (optional), `patchPath` for patch (required when creating the thread). Ignored on continuation.",
+          // 2.2.36 (M46 `exchr4q9`, M74 `t6h0l0p3`, brief §2) — the parameter text, verbatim.
+          "Binding-specific fields: keys of the chosen value's artifact column, relative to the project the thread lives in. For `chat`: optional `planPath`, the path of an existing plan file; without it the delegated thread creates a new plan file. For `patch`: **required** `patchPath` when creating the thread — a call without it is refused before anything is created. For `codebase_chat`: optional `briefPath`, the path of an existing brief relative to the code project; the new thread starts with that brief attached, as `c4s agent --brief` does. A brief that does not exist is refused with `NOT_FOUND` before anything is created. Without it the delegated thread has no brief and may found one with its first `update_brief`. The parameter itself stays `required: false`, because the requirement depends on `contextType`. Ignored on continuation, where the binding comes from the delegated thread.",
         ),
       planMode: z
         .boolean()

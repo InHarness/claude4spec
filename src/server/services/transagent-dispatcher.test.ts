@@ -53,6 +53,8 @@ describe('TransagentDispatcher — one delegation path (2.1.193)', () => {
   let releases: string[];
   const plans = new Set<string>();
   const patches = new Set<string>();
+  /** 2.2.36 (M74 `t6h0l0p3`): briefs that exist; `null` = every brief exists. */
+  let briefs: Set<string> | null = null;
 
   const makeStore = (projectId: string, capabilities?: Set<string>): Store => {
     const db = new Database(':memory:');
@@ -78,7 +80,12 @@ describe('TransagentDispatcher — one delegation path (2.1.193)', () => {
           return {};
         },
       },
-      briefService: { getBrief: async () => ({}) },
+      briefService: {
+        getBrief: async (p: string) => {
+          if (briefs && !briefs.has(p)) throw new DomainError('BRIEF_NOT_FOUND', `brief '${p}' not found`);
+          return {};
+        },
+      },
     } as unknown as AgentTurnDeps;
     return { db, chat, deps };
   };
@@ -138,6 +145,7 @@ describe('TransagentDispatcher — one delegation path (2.1.193)', () => {
   beforeEach(() => {
     plans.clear();
     patches.clear();
+    briefs = null;
     caller = makeStore(CALLER_PROJECT, new Set(['pages', 'plans']));
     target = makeStore(TARGET_PROJECT);
     dispatchDenied = false;
@@ -352,6 +360,50 @@ describe('TransagentDispatcher — one delegation path (2.1.193)', () => {
         body: { code: 'NOT_FOUND' },
       });
       expect(rowCount(caller.db)).toBe(rows);
+    });
+
+    /**
+     * 2.2.36 (M46 `exchr4q9`, M74 `t6h0l0p3`): `briefPath` is the commission key
+     * of `codebase_chat` (column `brief_path`). The target is a code project: its
+     * registry has `codebase_chat` as the default value.
+     */
+    it('[ac:ac-zlecenie-runtransagent-z-contexttype] [entity:mcp-tool:transagent-tools-runtransagent] codebase_chat with the briefPath of an existing brief founds a thread with that brief pinned in brief_path', async () => {
+      const callerId = callerThread();
+      (target.deps as { contextTypes?: readonly string[] }).contextTypes = ['codebase_chat', 'code_reader'];
+      briefs = new Set(['briefs/b.md']);
+      const res = await callTool(callerId, {
+        project: TARGET_PROJECT,
+        contextType: 'codebase_chat',
+        payload: { briefPath: 'briefs/b.md' },
+      });
+      expect(res.isError).toBe(false);
+      const threadId = res.body.threadId as string;
+      expect(target.chat.getThreadMeta(threadId)).toMatchObject({
+        contextType: 'codebase_chat',
+        briefPath: 'briefs/b.md',
+        parentThreadId: null,
+      });
+      expect(turnInputs[0]!.thread.briefPath).toBe('briefs/b.md');
+      // Without the key the thread has no brief.
+      const bare = await run({ callerThreadId: callerId, project: TARGET_PROJECT, contextType: 'codebase_chat' });
+      expect(target.chat.getThreadMeta(bare.threadId)!.briefPath ?? null).toBeNull();
+    });
+
+    it('[ac:ac-zlecenie-runtransagent-z-payload-brie] [entity:mcp-tool:transagent-tools-runtransagent] a briefPath naming no brief is NOT_FOUND and founds no thread', async () => {
+      const callerId = callerThread();
+      (target.deps as { contextTypes?: readonly string[] }).contextTypes = ['codebase_chat', 'code_reader'];
+      briefs = new Set();
+      const callerRows = rowCount(caller.db);
+      const res = await callTool(callerId, {
+        project: TARGET_PROJECT,
+        contextType: 'codebase_chat',
+        payload: { briefPath: 'briefs/ghost.md' },
+      });
+      expect(res).toMatchObject({ isError: true, body: { code: 'NOT_FOUND' } });
+      expect(res.body.threadId).toBeUndefined();
+      expect(rowCount(target.db)).toBe(0);
+      expect(rowCount(caller.db)).toBe(callerRows);
+      expect(turnInputs).toHaveLength(0);
     });
 
     it('[ac:ac-runtransagent-z-project-i-payload-pla] with `project` and payload.planPath the target\'s plan is pinned in plan_path of the target thread', async () => {
