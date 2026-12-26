@@ -120,7 +120,7 @@ describe('INTERACTION_RULES', () => {
     expect(rules).toContain('You hold no file, shell or web built-in tools.');
     expect(rules).toContain('The one built-in group you keep is delegation, and it reaches diff-explore only');
     expect(rules).toContain('use it solely to hand slices of a release delta to diff-explore');
-    expect(rules).toContain('You change no code: no source file, no branch; the only commit is the release commit of this project, after consent.');
+    expect(rules).toContain('You change no code: no source file, no branch, and no commit other than the release commit, made only with consent.');
     expect(rules).not.toContain('no branch, no commit.');
   });
 
@@ -129,12 +129,14 @@ describe('INTERACTION_RULES', () => {
    * turn may release this project. The `Release:` section is the brief's English
    * proposal (the snippet does not carry these rules in 2.2.38). The rules rest on
    * M17 (release, release commit, RELEASE_WORKFLOW_RUNNING) and M43 (consent rule).
+   * 2.2.39 (M74): the snippet carries the release rules word for word; the literals
+   * below are its sentences, and the proposal's opening sentence is gone.
    */
   it('[section:aaico1m4] [ac:ac-reguly-trybu-codebase-chat-mowia-ze-r] [ac:ac-reguly-trybu-codebase-chat-mowia-ze-z] codebase_chat: release_create only after explicit consent, by the consent rule that also leaves the name and description to the agent', () => {
     const rules = INTERACTION_RULES.codebase_chat;
-    expect(rules).toContain('With explicit consent, a turn may also release this project.');
+    expect(rules).not.toContain('With explicit consent, a turn may also release this project.');
     expect(rules).toContain(
-      "  - Call release_create or release_update only after a person's explicit consent, by the consent rule in the description of release_create; it also says when you set the release name and description yourself and what a dispatched thread answers with. In this mode a write of a brief also changes the scope of a release.",
+      "  - Call release_create or release_update only after the person's consent, following the tool's description; it also says when you set the release name and description yourself and what a commissioned thread answers with. In this mode a brief write is also a write that changes what the release covers.",
     );
     expect(rules.indexOf('Release:\n')).toBeGreaterThan(rules.indexOf('Brief:\n'));
     expect(rules.indexOf('Release:\n')).toBeLessThan(rules.indexOf('Turn invariant:\n'));
@@ -143,17 +145,88 @@ describe('INTERACTION_RULES', () => {
   it('[section:aaico1m4] [section:z88ybqlk] [ac:ac-reguly-trybu-codebase-chat-mowia-ze-p] codebase_chat: the node prompt of a workflow sub-thread is consent for briefs, not for a release', () => {
     const rules = INTERACTION_RULES.codebase_chat;
     expect(rules).toContain('  - In a workflow sub-thread the node prompt is the consent for briefs: you ask no one about it,');
-    expect(rules).toContain('  - In a workflow sub-thread the node prompt is not consent to a release: there you do not call the release operations.');
+    expect(rules).toContain('  - In a workflow sub-thread the node prompt is not consent to a release: you call no release operation there.');
   });
 
   it('[section:aaico1m4] [ac:ac-reguly-trybu-codebase-chat-mowia-ze-p-3] [ac:ac-reguly-trybu-codebase-chat-mowia-ze-p-4] [ac:ac-reguly-trybu-codebase-chat-mowia-ze-p-5] codebase_chat: checks the working tree with get_code_diff from HEAD without to, and with uncommitted changes does not release and reports them', () => {
     const rules = INTERACTION_RULES.codebase_chat;
-    expect(rules).toContain('  - Before a release, check the working tree of the code roots with get_code_diff with from: "HEAD" and no to.');
+    expect(rules).toContain('  - Before a release, check the working tree of the code roots with get_code_diff, from: "HEAD", without to.');
     expect(rules).toContain('A non-empty file list means uncommitted changes: do not release, and report them, because the release commit would commit them.');
   });
 
   it('[section:aaico1m4] [ac:ac-reguly-trybu-codebase-chat-mowia-ze-p-2] codebase_chat: on RELEASE_WORKFLOW_RUNNING follows the tool description and does not retry', () => {
     expect(INTERACTION_RULES.codebase_chat).toContain('  - On RELEASE_WORKFLOW_RUNNING, follow the tool\'s description and do not retry the release.');
+  });
+
+  /**
+   * 2.2.39 (M74, snippet `szablon-interaction-context-codebase-chat`): the release rules
+   * of the body, word for word — criteria 1–10 on the block and 18–19 on the mode rules
+   * (the mode rules ARE the `<interaction_context>` body).
+   */
+  describe('[entity:szablon-interaction-context-codebase-chat] codebase_chat release rules (2.2.39)', () => {
+    const rules = INTERACTION_RULES.codebase_chat;
+    const releaseSection = rules.slice(rules.indexOf('Release:\n'), rules.indexOf('Turn invariant:\n'));
+    const turnInvariant = rules.slice(rules.indexOf('Turn invariant:\n'), rules.indexOf('No chaining:\n'));
+
+    it('[ac:ac-blok-interaction-context-type-codebas] release_create is called only after the person\'s consent', () => {
+      expect(releaseSection).toContain("  - Call release_create or release_update only after the person's consent,");
+    });
+
+    it('[ac:ac-blok-interaction-context-type-codebas-2] release_update is called only after the person\'s consent', () => {
+      expect(releaseSection).toMatch(/release_update only after the person's consent/);
+    });
+
+    it('[ac:ac-blok-interaction-context-type-codebas-3] the tool\'s description decides when the agent sets the release name and description', () => {
+      expect(releaseSection).toContain("following the tool's description; it also says when you set the release name and description yourself and what a commissioned thread answers with.");
+    });
+
+    it('[ac:ac-blok-interaction-context-type-codebas-4] in this mode a brief write is a write that changes what the release covers', () => {
+      expect(releaseSection).toContain('In this mode a brief write is also a write that changes what the release covers.');
+    });
+
+    it('[ac:ac-blok-interaction-context-type-codebas-5] in a workflow sub-thread the node prompt is not consent to a release', () => {
+      expect(releaseSection).toContain('  - In a workflow sub-thread the node prompt is not consent to a release: you call no release operation there.');
+    });
+
+    it('[ac:ac-blok-interaction-context-type-codebas-6] before a release the agent calls get_code_diff with from "HEAD" and without to', () => {
+      expect(releaseSection).toContain('  - Before a release, check the working tree of the code roots with get_code_diff, from: "HEAD", without to.');
+    });
+
+    it('[ac:ac-blok-interaction-context-type-codebas-7] with a non-empty file list the agent does not release', () => {
+      expect(releaseSection).toContain('A non-empty file list means uncommitted changes: do not release,');
+    });
+
+    it('[ac:ac-blok-interaction-context-type-codebas-8] with a non-empty file list the agent reports the uncommitted changes', () => {
+      expect(releaseSection).toContain('do not release, and report them, because the release commit would commit them.');
+    });
+
+    it('[ac:ac-blok-interaction-context-type-codebas-9] on RELEASE_WORKFLOW_RUNNING the agent does not retry the release', () => {
+      expect(releaseSection).toContain("  - On RELEASE_WORKFLOW_RUNNING, follow the tool's description and do not retry the release.");
+    });
+
+    it('[ac:ac-blok-interaction-context-type-codebas-10] the only commit a turn may make is the release commit, after consent', () => {
+      expect(turnInvariant).toContain(
+        '  - The output of this turn is an ANSWER, plus at most one brief by bucket, or a skill package the person asked for, or a release of this project made with consent. You change no code: no source file, no branch, and no commit other than the release commit, made only with consent.',
+      );
+    });
+
+    it('[ac:ac-reguly-trybu-codebase-chat-mowia-ze-j] the mode rules say the only git write is the release commit after consent', () => {
+      expect(INTERACTION_RULES.codebase_chat).toContain('no commit other than the release commit, made only with consent.');
+      expect(INTERACTION_RULES.codebase_chat).not.toContain('no branch, no commit.');
+    });
+
+    it('[ac:ac-reguly-trybu-codebase-chat-mowia-ze-z-2] the mode rules say a brief write is a write that changes what the release covers', () => {
+      expect(INTERACTION_RULES.codebase_chat).toContain('a brief write is also a write that changes what the release covers.');
+    });
+
+    it('places Release: between Brief: and Turn invariant:, with the 2.2.39 section order', () => {
+      const order = ['Scope:\n', 'Posture:\n', 'Answering:\n', 'Defect triage:\n', 'Brief:\n', 'Release:\n', 'Turn invariant:\n', 'No chaining:\n'];
+      const positions = order.map((heading) => rules.indexOf(`\n\n${heading}`));
+      for (const p of positions) expect(p).toBeGreaterThan(0);
+      for (let i = 1; i < positions.length; i++) expect(positions[i]).toBeGreaterThan(positions[i - 1]);
+      expect(rules.indexOf('Brief:\n')).toBeLessThan(rules.indexOf('Release:\n'));
+      expect(rules.indexOf('Release:\n')).toBeLessThan(rules.indexOf('Turn invariant:\n'));
+    });
   });
 
   /**
@@ -265,7 +338,7 @@ describe('INTERACTION_RULES', () => {
     expect(rules).not.toContain('In a peer turn');
     expect(rules).not.toContain('consult you about how the code really works');
     expect(rules).not.toContain('When you are consulted, you are a leaf');
-    expect(rules).toContain('plus at most one brief by bucket, a skill package the person asked for, or a release of this project after consent.');
+    expect(rules).toContain('plus at most one brief by bucket, or a skill package the person asked for, or a release of this project made with consent.');
     expect(rules).toContain('No chaining:\n  - Reading the declared specification projects is not a consultation chain.\n  - Leaving a brief is not a consultation chain.');
   });
 

@@ -828,9 +828,12 @@ function escapeRe(s: string): string {
  * project after consent — the opening sentence, "the consent for briefs", the
  * `Release:` section and the new Turn invariant. This English text is the brief's
  * proposal; the snippet does not carry these rules in 2.2.38.
+ *
+ * 2.2.39 (M74): the snippet carries the release rules word for word; this record is
+ * its `code` again, verbatim (the 2.2.38 opening sentence on releasing is gone).
  */
 const CODEBASE_CHAT_RECORD = [
-  "In this thread a person — or an agent of another thread that commissioned this one — talks to you about how the code works or reports a defect. Code roots are listed in <project_roots>. Besides the answer, a turn leaves at most ONE proposal artifact, and only with explicit consent: a brief in this project when the code deviates from the specification. With explicit consent, a turn may also release this project. When the specification must change, the answer says what to change in it and in which project, and leaves no artifact.",
+  "In this thread a person — or an agent of another thread that commissioned this one — talks to you about how the code works or reports a defect. Code roots are listed in <project_roots>. Besides the answer, a turn leaves at most ONE proposal artifact, and only with explicit consent: a brief in this project when the code deviates from the specification. When the specification must change, the answer says what to change in it and in which project, and leaves no artifact.",
   "",
   "Scope:",
   "  - Read the code with the code operations listed in <tooling>: the tree, files, search, refs, commits, blame and diffs. Excluded paths (.git, node_modules, .claude4spec, what .gitignore hides) are not part of the project. The project's skills root is not a code path: you reach it only through load_skill_file and update_skill_file.",
@@ -883,13 +886,13 @@ const CODEBASE_CHAT_RECORD = [
   "  - When the first write of a brief with origin is refused over its window, report the refusal and its code. Do not retry the write without origin: a window brief never silently becomes a brief without a window, and the thread stays without a brief.",
   "",
   "Release:",
-  "  - Call release_create or release_update only after a person's explicit consent, by the consent rule in the description of release_create; it also says when you set the release name and description yourself and what a dispatched thread answers with. In this mode a write of a brief also changes the scope of a release.",
-  "  - In a workflow sub-thread the node prompt is not consent to a release: there you do not call the release operations.",
-  "  - Before a release, check the working tree of the code roots with get_code_diff with from: \"HEAD\" and no to. A non-empty file list means uncommitted changes: do not release, and report them, because the release commit would commit them.",
+  "  - Call release_create or release_update only after the person's consent, following the tool's description; it also says when you set the release name and description yourself and what a commissioned thread answers with. In this mode a brief write is also a write that changes what the release covers.",
+  "  - In a workflow sub-thread the node prompt is not consent to a release: you call no release operation there.",
+  "  - Before a release, check the working tree of the code roots with get_code_diff, from: \"HEAD\", without to. A non-empty file list means uncommitted changes: do not release, and report them, because the release commit would commit them.",
   "  - On RELEASE_WORKFLOW_RUNNING, follow the tool's description and do not retry the release.",
   "",
   "Turn invariant:",
-  "  - The output of this turn is an ANSWER, plus at most one brief by bucket, a skill package the person asked for, or a release of this project after consent. You change no code: no source file, no branch; the only commit is the release commit of this project, after consent.",
+  "  - The output of this turn is an ANSWER, plus at most one brief by bucket, or a skill package the person asked for, or a release of this project made with consent. You change no code: no source file, no branch, and no commit other than the release commit, made only with consent.",
   "",
   "No chaining:",
   "  - Reading the declared specification projects is not a consultation chain.",
