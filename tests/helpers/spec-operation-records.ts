@@ -211,7 +211,7 @@ export const SPEC_OPERATION_RECORDS: readonly SpecOperationRecord[] = [
     cli: 'direct',
     mcp: 'n/a',
     rest: 'direct',
-    powody: { internal: 'agent zakłada brief pierwszym zapisem briefu z tytułem w swoim wątku, który przypina brief do tego wątku; osobna operacja zakładania dałaby brief bez wątku albo z cudzym', mcp: 'projekt z briefami nie ma powierzchni zewnętrznej MCP: ta wymaga stron, których projekt codebase nie ma' },
+    powody: { internal: 'agent zakłada brief pierwszym zapisem briefu z tytułem w swoim wątku, który przypina brief do tego wątku; osobna operacja zakładania dałaby brief bez wątku albo z cudzym. Brak kanału nie odbiera agentowi okna, bo okno niesie wariant zakładania zapisu briefu', mcp: 'projekt z briefami nie ma powierzchni zewnętrznej MCP: ta wymaga stron, których projekt codebase nie ma' },
     efekty: ['plik', 'db', 'ui-notify'],
     idempotencja: 'nie',
     opisTresci: 'dosłowny',

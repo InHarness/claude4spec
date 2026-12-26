@@ -2171,7 +2171,7 @@ export function registerCoreOperations(): void {
     channels: {
       // 2.1.151 — the `create-brief` record's `powody.internal`, verbatim.
       internal: na(
-        'agent zakłada brief pierwszym zapisem briefu z tytułem w swoim wątku, który przypina brief do tego wątku; osobna operacja zakładania dałaby brief bez wątku albo z cudzym',
+        'agent zakłada brief pierwszym zapisem briefu z tytułem w swoim wątku, który przypina brief do tego wątku; osobna operacja zakładania dałaby brief bez wątku albo z cudzym. Brak kanału nie odbiera agentowi okna, bo okno niesie wariant zakładania zapisu briefu',
       ),
       cli: direct(),
       mcp: na(MCP_NA_BRIEF),
