@@ -18,8 +18,13 @@ import { GitService } from './git.js';
 
 const pexec = promisify(execFile);
 
+/** The environment without an inherited git identity, so the repository's own `user.*` config decides the author. */
+const gitEnv = Object.fromEntries(
+  Object.entries(process.env).filter(([key]) => !/^GIT_(AUTHOR|COMMITTER)_/.test(key)),
+);
+
 async function git(args: string[], cwd: string): Promise<string> {
-  const { stdout } = await pexec('git', args, { cwd });
+  const { stdout } = await pexec('git', args, { cwd, env: gitEnv });
   return stdout;
 }
 
@@ -214,12 +219,98 @@ describe('history reads — gated on a detected repository only (M28 dj6r1sam, 4
       expect(typeof svc[member], member).toBe('function');
     }
     // Arity of the contract's signatures.
-    expect(svc.log.length).toBe(3);
+    expect(svc.log.length).toBe(4); // range, path, limit, repoRoot? (2.1.158)
     expect(svc.showCommit.length).toBe(2);
     expect(svc.blame.length).toBe(3);
     expect(svc.diffText.length).toBe(4);
     expect(svc.readFileAtRef.length).toBe(3);
     expect(svc.listRefs.length).toBe(0);
+  });
+});
+
+describe('diffText with to null — from against the working tree, untracked files included (M28 43k2laa1, 2.2.38)', () => {
+  let repo: string;
+  let first: string;
+
+  beforeEach(async () => {
+    repo = path.join(base, 'repo');
+    await initRepo(repo);
+    writeConfigJson(repo, { enabled: false });
+    fs.writeFileSync(path.join(repo, 'a.txt'), 'one\ntwo\n');
+    fs.writeFileSync(path.join(repo, '.gitignore'), 'ignored.log\n');
+    await git(['add', '-A'], repo);
+    await git(['commit', '-m', 'first'], repo);
+    first = (await git(['rev-parse', 'HEAD'], repo)).trim();
+  });
+
+  /** Index tree, HEAD and status — what a read with to null must leave as it was. */
+  async function indexAndHead(): Promise<string> {
+    const tree = await git(['write-tree'], repo);
+    const head = await git(['rev-parse', 'HEAD'], repo);
+    const status = await git(['status', '--porcelain'], repo);
+    return [tree, head, status].join('\n--\n');
+  }
+
+  it('[ac:ac-get-code-diff-bez-to-nie-zmienia-inde] a changed tracked file is M, an untracked file is A with its content, a .gitignore match is left out; index and HEAD stay unchanged', async () => {
+    fs.writeFileSync(path.join(repo, 'a.txt'), 'one\nTWO\n');
+    fs.writeFileSync(path.join(repo, 'new.txt'), 'brand\nnew\n');
+    fs.writeFileSync(path.join(repo, 'ignored.log'), 'noise\n');
+    const svc = new GitService(repo, [repo]);
+    const before = await indexAndHead();
+
+    const diff = await svc.diffText('HEAD', null, null, 100_000);
+    expect(diff?.status).toBe('ok');
+    if (diff?.status === 'ok') {
+      expect(diff.files).toEqual([
+        { path: 'a.txt', status: 'M' },
+        { path: 'new.txt', status: 'A' },
+      ]);
+      expect(diff.diff).toContain('-two');
+      expect(diff.diff).toContain('+TWO');
+      expect(diff.diff).toContain('new file');
+      expect(diff.diff).toContain('+brand');
+      expect(diff.diff).toContain('+new');
+      expect(diff.diff).not.toContain('ignored.log');
+      expect(diff.truncated).toBe(false);
+    }
+
+    // Scoped to one path: only that file, tracked or untracked.
+    const scoped = await svc.diffText(first, null, 'new.txt', 100_000);
+    expect(scoped?.status === 'ok' && scoped.files).toEqual([{ path: 'new.txt', status: 'A' }]);
+
+    // Cut to the budget together.
+    const cut = await svc.diffText('HEAD', null, null, 10);
+    expect(cut?.status === 'ok' && [cut.diff.length, cut.truncated]).toEqual([10, true]);
+
+    // Nothing written to the index or HEAD; new.txt is still untracked.
+    expect(await indexAndHead()).toBe(before);
+    expect(await git(['ls-files', '--others', '--exclude-standard'], repo)).toBe('new.txt\n');
+  });
+
+  it('[ac:ac-get-code-diff-bez-to-nie-zmienia-inde] a committed and an uncommitted change both count against from; a clean tree with from HEAD is an empty list', async () => {
+    const svc = new GitService(repo, [repo]);
+    expect(await svc.diffText('HEAD', null, null, 100_000)).toEqual({ status: 'ok', files: [], diff: '', truncated: false });
+
+    fs.writeFileSync(path.join(repo, 'b.txt'), 'b\n');
+    await git(['add', 'b.txt'], repo);
+    await git(['commit', '-m', 'second'], repo);
+    fs.writeFileSync(path.join(repo, 'a.txt'), 'one\n');
+    const before = await indexAndHead();
+    const diff = await svc.diffText(first, null, null, 100_000);
+    expect(diff?.status === 'ok' && diff.files).toEqual([
+      { path: 'a.txt', status: 'M' },
+      { path: 'b.txt', status: 'A' },
+    ]);
+    expect(await indexAndHead()).toBe(before);
+  });
+
+  it('[entity:git-service-contract] with to null an unknown from is ref-not-found; no repository → null', async () => {
+    const svc = new GitService(repo, [repo]);
+    expect(await svc.diffText('nope', null, null, 100)).toEqual({ status: 'ref-not-found', ref: 'nope' });
+    const plain = path.join(base, 'plain-worktree');
+    fs.mkdirSync(plain);
+    writeConfigJson(plain, { enabled: false });
+    expect(await new GitService(plain, [plain]).diffText('HEAD', null, null, 100)).toBeNull();
   });
 });
 

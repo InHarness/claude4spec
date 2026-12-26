@@ -4451,21 +4451,56 @@ export class GitService {
     }
   }
 
-  /** Text diff of two refs, optionally limited to `path`, cut to `budget` characters. */
-  async diffText(from: string, to: string, relPath: string | null, budget: number): Promise<GitDiffTextResult | null> {
+  /**
+   * Text diff of two refs, optionally limited to `path`, cut to `budget` characters.
+   * 2.2.38 (M28 `43k2laa1`, code-snippet `git-service-contract`): `to` `null`
+   * = the working tree — the tracked files from `git diff <from>` (no
+   * `--cached`: committed and uncommitted work against `from`), plus the
+   * untracked files git does not ignore (`ls-files --others
+   * --exclude-standard`) as `A`, each with its whole content as a `new file`
+   * patch; the two parts are cut to the budget together. No `add -N`, no
+   * write to the index or HEAD: every command goes through `history()`.
+   */
+  async diffText(from: string, to: string | null, relPath: string | null, budget: number): Promise<GitDiffTextResult | null> {
     const root = await this.probeRoot();
     if (!root) return null;
     try {
-      const missing = await this.missingRef(root, [from, to]);
+      const missing = await this.missingRef(root, to === null ? [from] : [from, to]);
       if (missing) return missing;
       const scope = ['--', ...(relPath !== null ? [relPath] : [])];
-      const { stdout: names } = await this.history(['diff', '-M', '--name-status', from, to, ...scope], root);
-      const { stdout: patch } = await this.history(['diff', '-M', from, to, ...scope], root);
-      const cut = cutToBudget(patch, budget);
-      return { status: 'ok', files: parseHistoryNameStatus(names), diff: cut.text, truncated: cut.truncated };
+      const sides = to === null ? [from] : [from, to];
+      const { stdout: names } = await this.history(['diff', '-M', '--name-status', ...sides, ...scope], root);
+      const { stdout: patch } = await this.history(['diff', '-M', ...sides, ...scope], root);
+      const files = parseHistoryNameStatus(names);
+      let text = patch;
+      if (to === null) {
+        const { stdout: others } = await this.history(['ls-files', '-z', '--others', '--exclude-standard', ...scope], root);
+        for (const file of others.split('\0').filter((f) => f.length > 0)) {
+          files.push({ path: file, status: 'A' });
+          if (text.length > 0 && !text.endsWith('\n')) text += '\n';
+          text += await this.untrackedPatch(root, file);
+        }
+      }
+      const cut = cutToBudget(text, budget);
+      return { status: 'ok', files, diff: cut.text, truncated: cut.truncated };
     } catch (err) {
       console.warn('[git] diffText failed:', errMessage(err));
       return null;
+    }
+  }
+
+  /**
+   * The `new file` patch of an untracked file — `git diff --no-index` against
+   * `/dev/null`, whose exit code 1 means "differs", not a failure.
+   */
+  private async untrackedPatch(root: string, relPath: string): Promise<string> {
+    try {
+      const { stdout } = await this.history(['diff', '--no-index', '--', '/dev/null', relPath], root);
+      return stdout;
+    } catch (err) {
+      const e = err as { code?: unknown; stdout?: unknown };
+      if (e.code === 1 && typeof e.stdout === 'string') return e.stdout;
+      throw err;
     }
   }
 
