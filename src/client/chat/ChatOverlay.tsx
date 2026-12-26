@@ -266,6 +266,7 @@ export function ChatOverlay() {
   const {
     messages,
     historyStatus,
+    retryHistory,
     markThreadFresh,
     isStreaming,
     isResuming,
@@ -313,6 +314,10 @@ export function ChatOverlay() {
   // a switch, before the hook's effect cleared the previous thread) reads as
   // loading — no flash of the previous thread's messages nor of the empty state.
   const historyLoading = chatThreadId !== null && historyStatus === 'loading';
+  // M53 `4333l1ew` „Stan błędu”: the history of this thread could not be read (a
+  // network error or an error answer other than the detail's 404, which the hook
+  // handles). Retry reads it again and the hook goes back to `loading` meanwhile.
+  const historyError = chatThreadId !== null && historyStatus === 'error';
   // The thread the hook's messages belong to: it resets its transcript in an effect
   // on `threadId`, which runs before this one (the hook is called first), so until
   // this effect has run for the new `chatThreadId` the messages, the turn state and
@@ -1041,6 +1046,26 @@ export function ChatOverlay() {
                   <Skeleton width="60%" height={11} className="mt-1.5" />
                 </div>
               ))}
+            </div>
+          ) : historyError ? (
+            // M53 `4333l1ew`: the error state — neither messages nor the empty state;
+            // the composer stays as it is.
+            <div
+              data-chat-history-error=""
+              role="alert"
+              className="text-[13px] py-6 flex flex-col items-start gap-2"
+              style={{ color: 'var(--c-muted)' }}
+            >
+              <span>Couldn't load this conversation.</span>
+              <button
+                type="button"
+                onClick={() => retryHistory()}
+                data-chat-history-retry=""
+                className="px-2 py-0.5 rounded text-[12px]"
+                style={{ color: 'var(--c-ink)', border: '1px solid var(--c-hair-strong)' }}
+              >
+                Retry
+              </button>
             </div>
           ) : staleList ? (
             // The previous thread's transcript is not shown under the new one.

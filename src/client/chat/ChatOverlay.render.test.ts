@@ -2837,4 +2837,85 @@ describe('message list when a thread opens', () => {
     expect(emptyState()).toBe(false);
     expect(skeleton()).toBeNull();
   });
+
+  /**
+   * M53 `4333l1ew` „Stan błędu”: the hook ends the load with `error` on a 500 answer
+   * or a network exception (its own tests cover which answers); a 404 of the
+   * detail is not an error state. The stub hands out that status.
+   */
+  const errorState = () => host.querySelector('[data-chat-history-error]');
+  const retryButton = () => host.querySelector<HTMLButtonElement>('[data-chat-history-retry]');
+
+  it('[ac:ac-nieudane-pobranie-historii-watku-poka] a failed history read (500 answer or network exception) shows "Couldn\'t load this conversation." with Retry, no messages and no empty state', () => {
+    // The render of the switch: the previous thread's messages are still in the hook.
+    chat.value = chatValue({ messages: [msg('m1', 'assistant', 'answer in t1')], historyStatus: 'error' });
+    render();
+    expect(errorState()).not.toBeNull();
+    expect(errorState()!.textContent).toContain("Couldn't load this conversation.");
+    expect(retryButton()?.textContent).toBe('Retry');
+    expect(skeleton()).toBeNull();
+    expect(emptyState()).toBe(false);
+    expect(host.textContent).not.toContain('answer in t1');
+  });
+
+  it('[ac:ac-nieudane-pobranie-historii-watku-poka] the error state shows in a workflow sub-thread opened for reading, without a composer', () => {
+    useChatStore.setState({ chatThreadId: 'c1' });
+    threads.value = threadList([thread({ id: 't1', title: 'Parent conversation' })]);
+    chat.value = chatValue({
+      historyStatus: 'error',
+      activeThreadMeta: thread({ id: 'c1', title: 'Builder sub-thread', parentThreadId: 't1' }),
+    });
+    render();
+    expect(errorState()?.textContent).toContain("Couldn't load this conversation.");
+    expect(retryButton()).not.toBeNull();
+    expect(emptyState()).toBe(false);
+    expect(host.querySelector('[data-composer]')).toBeNull();
+  });
+
+  it('[ac:ac-klik-retry-w-stanie-bledu-ponawia-pob] clicking Retry reads the history again and shows the skeleton meanwhile', async () => {
+    const retryHistory = vi.fn(() => {
+      // Like the hook: back to loading for the current thread.
+      chat.value = { ...chat.value, historyStatus: 'loading' };
+    });
+    chat.value = chatValue({ historyStatus: 'error', retryHistory });
+    render();
+    await click(retryButton());
+    expect(retryHistory).toHaveBeenCalledTimes(1);
+    // The hook's state update re-renders the overlay; the stub needs a render.
+    rerender();
+    expect(skeleton()).not.toBeNull();
+    expect(errorState()).toBeNull();
+    expect(emptyState()).toBe(false);
+  });
+
+  it('[ac:ac-po-kliku-retry-udane-ponowne-pobranie] after Retry a successful read shows the thread\'s history in the list', async () => {
+    const retryHistory = vi.fn(() => {
+      chat.value = { ...chat.value, historyStatus: 'loading' };
+    });
+    chat.value = chatValue({ historyStatus: 'error', retryHistory });
+    render();
+    await click(retryButton());
+    rerender();
+    expect(skeleton()).not.toBeNull();
+    // The repeated read succeeded.
+    chat.value = { ...chat.value, historyStatus: 'ready', messages: [msg('m1', 'assistant', 'hello again from t1')] };
+    rerender();
+    expect(skeleton()).toBeNull();
+    expect(errorState()).toBeNull();
+    expect(rendered.blocks.some((b) => b.text === 'hello again from t1')).toBe(true);
+    expect(emptyState()).toBe(false);
+  });
+
+  it('[ac:ac-stan-bledu-pobrania-historii-nie-blok] the error state does not block the composer', async () => {
+    chat.value = chatValue({ historyStatus: 'error' });
+    render();
+    expect(errorState()).not.toBeNull();
+    const field = host.querySelector('[data-composer]');
+    expect(field).not.toBeNull();
+    expect(field!.getAttribute('data-disabled')).toBe('false');
+    // A message can still be sent from it.
+    type('hello');
+    await click(byTitle('Send (↵)'));
+    expect(chat.value.sendMessage).toHaveBeenCalledWith('hello', [], null, null);
+  });
 });
