@@ -99,7 +99,9 @@ export const SPEC_OPERATION_RECORDS: readonly SpecOperationRecord[] = [
     idempotencja: 'tak',
     opisTresci: 'n/d',
     reguly: [{ id: 'echo-free' }, { id: 'error-code-once' }, { id: 'reachable-error-code' }, { id: 'error-navigation' }, { id: 'explicit-addressing' }],
-    kodyBledow: ['THREAD_NOT_FOUND', 'VALIDATION'],
+    // M05 (`hnlgssmw`): aborting a workflow thread is WORKFLOW_THREAD_NO_TURN —
+    // the code and the `[entity:abort-turn]` test hold it; the mirror follows.
+    kodyBledow: ['THREAD_NOT_FOUND', 'VALIDATION', 'WORKFLOW_THREAD_NO_TURN'],
     narzedzia: {},
   },
   // 2.1.47 — the window 2.1.46 → 2.1.47 adds the M17 shadow acceptance;
@@ -170,7 +172,9 @@ export const SPEC_OPERATION_RECORDS: readonly SpecOperationRecord[] = [
     idempotencja: 'nie',
     opisTresci: 'n/d',
     reguly: [{ id: 'echo-free' }, { id: 'error-code-once' }, { id: 'reachable-error-code' }, { id: 'error-navigation' }, { id: 'explicit-addressing' }],
-    kodyBledow: ['PROJECT_NOT_FOUND', 'PROJECT_ID_NOT_FOUND', 'AMBIGUOUS_WORKSPACE', 'AMBIGUOUS_PROJECT', 'WORKSPACE_NOT_REGISTERED', 'WORKSPACE_FILE_INVALID', 'PROJECT_NOT_IN_WORKSPACE', 'PROJECT_WITHOUT_CONSULTATION', 'SERVER_NOT_RUNNING', 'SERVER_NOT_RECOGNIZED', 'INVALID_ARGS', 'NOT_FOUND', 'STREAM_IN_PROGRESS', 'AGENT_UNAVAILABLE', 'AGENT_ERROR', 'TIMEOUT', 'ABORTED', 'RESUME_CONFIG_LOCKED', 'ACCESS_DENIED'],
+    kodyBledow: ['PROJECT_NOT_FOUND', 'PROJECT_ID_NOT_FOUND', 'AMBIGUOUS_WORKSPACE', 'AMBIGUOUS_PROJECT', 'WORKSPACE_NOT_REGISTERED', 'WORKSPACE_FILE_INVALID', 'PROJECT_NOT_IN_WORKSPACE', 'PROJECT_WITHOUT_CONSULTATION', 'SERVER_NOT_RUNNING', 'SERVER_NOT_RECOGNIZED', 'INVALID_ARGS', 'NOT_FOUND', 'STREAM_IN_PROGRESS', 'AGENT_UNAVAILABLE', 'AGENT_ERROR', 'TIMEOUT', 'ABORTED', 'RESUME_CONFIG_LOCKED', 'ACCESS_DENIED', 'WORKFLOW_THREAD_NO_TURN'],
+    // M05 (`hnlgssmw`): `--thread` / threadId naming a workflow thread — held by the
+    // code and the `[entity:ask]` test (nineteen codes + ACCESS_DENIED); the mirror follows.
     narzedzia: { internal: ['c4s-tools-ask'], mcp: ['c4s-tools-ask'] },
   },
   {
@@ -1657,13 +1661,13 @@ export const SPEC_OPERATION_RECORDS: readonly SpecOperationRecord[] = [
     zasieg: 'workspace',
     mediacja: 'agent-mediated',
     internal: 'direct',
-    cli: 'n/a',
+    // 2.1.193 (M55 `7afo6tc0`, cli-command `run-remote`): `c4s run-remote`.
+    cli: 'direct',
     mcp: 'n/a',
     // 2.1.109 (M55 `7afo6tc0`): rest is direct — `POST /api/runs`; 2.1.115: both inputs from the workflow-run-place window.
     rest: 'direct',
     powody: {
-      mcp: 'Remote Run zleca agent wątku czatu najwyższego poziomu albo okno projektu; konsument zewnętrzny nie zleca pracy na cudzej maszynie',
-      cli: 'Remote Run zleca agent wątku czatu najwyższego poziomu albo okno miejsca startu silnika workflow; wiersz poleceń nie ma ani wątku, ani tego okna',
+      mcp: 'konsument zewnętrzny nie zleca pracy na cudzej maszynie',
     },
     efekty: ['db'],
     idempotencja: 'nie',
@@ -1709,6 +1713,11 @@ export const SPEC_OPERATION_RECORDS: readonly SpecOperationRecord[] = [
       'RUN_HOST_ERROR',
       'RUN_HOST_UNREACHABLE',
       'RUN_INTERNAL',
+      // 2.1.193: the answer to a waiting Remote Run and the refusals of its continuation.
+      'ANSWER_NOT_EXPECTED',
+      'ANSWER_REQUIRED',
+      'RUN_NOT_DISPATCHED',
+      'WORKFLOW_DONE',
     ],
     narzedzia: { internal: ['run-tools-run-remote'] },
   },
@@ -1723,8 +1732,9 @@ export const SPEC_OPERATION_RECORDS: readonly SpecOperationRecord[] = [
     mcp: 'n/a',
     rest: 'n/a',
     powody: {
-      mcp: 'operacje Remote Runu mają wyłącznie kanał agenta wątku czatu najwyższego poziomu, który Remote Run zlecił',
-      cli: 'operacje Remote Runu mają wyłącznie kanał agenta wątku czatu najwyższego poziomu, który Remote Run zlecił',
+      // 2.1.193: the reasons name the command as an open extension and the consumer without Remote Runs of its own.
+      mcp: 'konsument zewnętrzny nie zleca pracy na cudzej maszynie, więc nie ma własnych Remote Runów do odczytania',
+      cli: 'odczyt stanu z terminala nie ma jeszcze komendy: stan Remote Runu pokazuje jego strona, a komenda jest otwartym rozszerzeniem, nie wykluczeniem',
       // 2.1.111: the record's new `powody.rest`; 2.1.124: the UI reads the state through `list_runs` (filter `runId`).
       rest: 'stan dla UI podaje `list_runs`, także dla jednego Remote Runu (filtr `runId`), więc osobna trasa nie miałaby konsumenta',
     },
@@ -1759,8 +1769,8 @@ export const SPEC_OPERATION_RECORDS: readonly SpecOperationRecord[] = [
     // 2.1.124: also `post-api-workspace-runs-run-id-cancel`, for any Remote Run of the registry.
     rest: 'direct',
     powody: {
-      mcp: 'operacje Remote Runu mają wyłącznie kanał agenta wątku czatu najwyższego poziomu i kanał okien aplikacji',
-      cli: 'operacje Remote Runu mają wyłącznie kanał agenta wątku czatu najwyższego poziomu i kanał okien aplikacji',
+      mcp: 'konsument zewnętrzny nie zleca pracy na cudzej maszynie, więc nie ma własnych Remote Runów do anulowania',
+      cli: 'anulowanie z terminala nie ma jeszcze komendy: operator anuluje Remote Run z ekranów Remote Runów, a komenda jest otwartym rozszerzeniem, nie wykluczeniem',
     },
     efekty: ['db'],
     // 2.1.116 (M55 `92k7635u`): the two-phase cancel — a second call in `running` escalates to a hard stop.
@@ -1801,7 +1811,8 @@ export const SPEC_OPERATION_RECORDS: readonly SpecOperationRecord[] = [
     idempotencja: 'tak',
     opisTresci: 'n/d',
     reguly: [{ id: 'error-code-once' }, { id: 'reachable-error-code' }, { id: 'error-navigation' }, { id: 'echo-free', wykluczenie: 'nie mutuje' }],
-    kodyBledow: ['INVALID_ARGS'],
+    // 2.1.193: RUN_RECORD_PENDING — declared by the operation, a row's code only.
+    kodyBledow: ['INVALID_ARGS', 'RUN_RECORD_PENDING'],
     narzedzia: {},
   },
   // 2.1.114 (M66 `vk0kul02`) — the start and the stop of a workflow run.
@@ -1869,7 +1880,7 @@ export const SPEC_OPERATION_RECORDS: readonly SpecOperationRecord[] = [
   {
     slug: 'get-run-overview',
     nazwa: 'get_run_overview',
-    przedmiot: 'workflow-runs', dzialanie: 'read', cele: [{ dzialanie: 'read', parametr: 'project', przedmiot: 'workflow-runs' }], towarzyszy: 'run_workflow',
+    przedmiot: 'workflow-run-states', dzialanie: 'read', cele: [{ dzialanie: 'read', parametr: 'project', przedmiot: 'workflow-run-states' }], towarzyszy: 'run_workflow',
     zasieg: 'project',
     mediacja: 'direct',
     internal: 'direct',
@@ -2074,7 +2085,7 @@ export const SPEC_OPERATION_RECORDS: readonly SpecOperationRecord[] = [
     idempotencja: 'tak',
     opisTresci: 'n/d',
     reguly: [{ id: 'error-code-once' }, { id: 'reachable-error-code' }, { id: 'error-navigation' }, { id: 'echo-free', wykluczenie: 'nie mutuje' }],
-    kodyBledow: ['CODE_PATH_NOT_FOUND', 'CODE_PATH_EXCLUDED', 'INVALID_ARGUMENT'],
+    kodyBledow: ['ROOT_NOT_FOUND', 'CODE_PATH_NOT_FOUND', 'CODE_PATH_EXCLUDED', 'INVALID_ARGUMENT'],
     narzedzia: { internal: ['code-tools-list-code-tree'] },
   },
   // 2.1.89 (M62 `m62l3ops`)
@@ -2093,7 +2104,7 @@ export const SPEC_OPERATION_RECORDS: readonly SpecOperationRecord[] = [
     idempotencja: 'tak',
     opisTresci: 'n/d',
     reguly: [{ id: 'error-code-once' }, { id: 'reachable-error-code' }, { id: 'error-navigation' }, { id: 'echo-free', wykluczenie: 'nie mutuje' }],
-    kodyBledow: ['CODE_PATH_NOT_FOUND', 'CODE_PATH_EXCLUDED', 'CODE_FILE_BINARY', 'GIT_REF_NOT_FOUND', 'GIT_UNAVAILABLE', 'INVALID_ARGUMENT'],
+    kodyBledow: ['ROOT_NOT_FOUND', 'CODE_PATH_NOT_FOUND', 'CODE_PATH_EXCLUDED', 'CODE_FILE_BINARY', 'GIT_REF_NOT_FOUND', 'GIT_UNAVAILABLE', 'INVALID_ARGUMENT'],
     narzedzia: { internal: ['code-tools-get-code-file'] },
   },
   // 2.1.89 (M62 `m62l3ops`)
@@ -2112,7 +2123,7 @@ export const SPEC_OPERATION_RECORDS: readonly SpecOperationRecord[] = [
     idempotencja: 'tak',
     opisTresci: 'n/d',
     reguly: [{ id: 'error-code-once' }, { id: 'reachable-error-code' }, { id: 'error-navigation' }, { id: 'echo-free', wykluczenie: 'nie mutuje' }],
-    kodyBledow: ['CODE_PATH_NOT_FOUND', 'CODE_PATH_EXCLUDED', 'SEARCH_BUDGET_EXCEEDED', 'INVALID_ARGUMENT'],
+    kodyBledow: ['ROOT_NOT_FOUND', 'CODE_PATH_NOT_FOUND', 'CODE_PATH_EXCLUDED', 'SEARCH_BUDGET_EXCEEDED', 'INVALID_ARGUMENT'],
     narzedzia: { internal: ['code-tools-search-code'] },
   },
   // 2.1.89 (M62 `m62l3ops`)
@@ -2150,7 +2161,7 @@ export const SPEC_OPERATION_RECORDS: readonly SpecOperationRecord[] = [
     idempotencja: 'tak',
     opisTresci: 'n/d',
     reguly: [{ id: 'error-code-once' }, { id: 'reachable-error-code' }, { id: 'error-navigation' }, { id: 'echo-free', wykluczenie: 'nie mutuje' }],
-    kodyBledow: ['GIT_REF_NOT_FOUND', 'GIT_UNAVAILABLE', 'CODE_PATH_EXCLUDED', 'INVALID_ARGUMENT'],
+    kodyBledow: ['ROOT_NOT_FOUND', 'GIT_REF_NOT_FOUND', 'GIT_UNAVAILABLE', 'CODE_PATH_EXCLUDED', 'INVALID_ARGUMENT'],
     narzedzia: { internal: ['code-tools-list-code-commits'] },
   },
   // 2.1.89 (M62 `m62l3ops`)
@@ -2212,7 +2223,7 @@ export const SPEC_OPERATION_RECORDS: readonly SpecOperationRecord[] = [
     idempotencja: 'tak',
     opisTresci: 'n/d',
     reguly: [{ id: 'error-code-once' }, { id: 'reachable-error-code' }, { id: 'error-navigation' }, { id: 'echo-free', wykluczenie: 'nie mutuje' }],
-    kodyBledow: ['CODE_PATH_NOT_FOUND', 'CODE_PATH_EXCLUDED', 'CODE_FILE_BINARY', 'GIT_REF_NOT_FOUND', 'GIT_UNAVAILABLE', 'INVALID_ARGUMENT'],
+    kodyBledow: ['ROOT_NOT_FOUND', 'CODE_PATH_NOT_FOUND', 'CODE_PATH_EXCLUDED', 'CODE_FILE_BINARY', 'GIT_REF_NOT_FOUND', 'GIT_UNAVAILABLE', 'INVALID_ARGUMENT'],
     narzedzia: { internal: ['code-tools-get-code-blame'] },
   },
   // 2.1.93 (M64 `ygpbjnpf`)
@@ -2814,5 +2825,8 @@ export const CATALOGUE_TOOL_RECORDS: Readonly<Record<string, { server: string; n
   'workflow-tools-get-my-step': { server: 'workflow-tools', name: 'get_my_step' },
   'workflow-tools-submit-result': { server: 'workflow-tools', name: 'submit_result' },
   'workflow-tools-validate-result': { server: 'workflow-tools', name: 'validate_result' },
+  // 2.1.193 (M66 `vk0kul02`): the `internal` renderings of `run_workflow` / `stop_workflow`.
+  'dispatch-tools-run-workflow': { server: 'dispatch-tools', name: 'run_workflow' },
+  'dispatch-tools-stop-workflow': { server: 'dispatch-tools', name: 'stop_workflow' },
   'dispatch-tools-get-run-overview': { server: 'dispatch-tools', name: 'get_run_overview' },
 };

@@ -736,13 +736,15 @@ describe('the profile gate', () => {
       'describe_entity_type',
     ].map((name) => ({ name, description: '', inputSchema: {}, handler: async () => ({}) }));
 
-    expect(withheldTools('pages_reader', entityTools).sort()).toEqual([
+    // `describe_entity_type` has no row of its own name: it resolves to the
+    // `describe_types` record through its declared rendering, which needs the server.
+    expect(withheldTools('pages_reader', entityTools, { server: 'entity-tools' }).sort()).toEqual([
       'create_entities',
       'delete_entities',
       'update_entities',
     ]);
     // `chat` loses nothing.
-    expect(withheldTools('chat', entityTools)).toEqual([]);
+    expect(withheldTools('chat', entityTools, { server: 'entity-tools' })).toEqual([]);
   });
 
   it('[section:3f5ej79s] does not admit an undeclared tool on a HOST-owned server', () => {
@@ -2770,13 +2772,22 @@ describe('the 2.1.43 catalogue wave', () => {
     ['update_tag', CLI_NA_TAGS],
     ['tag_entity', CLI_NA_TAGS],
     ['untag_entity', CLI_NA_TAGS],
-    ['update_brief', CLI_NA_BRIEF],
     ['update_sections', CLI_NA_SECTION],
     ['list_projects', CLI_NA_PROJ],
   ])('%s: cli is n/a with the record\'s reason, the other channels direct', (name, reason) => {
     registerCoreOperations();
     expect(CATALOG.require(name).channels.cli).toEqual(na(reason));
     expect(kinds(name)).toBe('D/N/D/D');
+  });
+
+  it('update_brief: cli and mcp are n/a with the record\'s reasons (a project with briefs has no external MCP surface), internal and rest direct', () => {
+    registerCoreOperations();
+    const c = CATALOG.require('update_brief').channels;
+    expect(c.cli).toEqual(na(CLI_NA_BRIEF));
+    expect(c.mcp).toEqual(
+      na('projekt z briefami nie ma powierzchni zewnętrznej MCP: ta wymaga stron, których projekt codebase nie ma'),
+    );
+    expect(kinds('update_brief')).toBe('D/N/N/D');
   });
 
   it('abort_turn: rest is the only rendering, every other channel n/a with the record\'s reason', () => {
@@ -3849,7 +3860,8 @@ describe('the 2.1.118 release_show row', () => {
     expect(op.summary).toContain('the filters narrow what is read, not only the answer');
     expect(op.summary).toContain('comes back `exists: false`');
     expect(op.summary).toContain('marked `rejected: { fromVersion, toVersion, reason }`, in either projection');
-    expect(op.summary).toContain('keyed by the resolved SHA');
+    // The state is the tree of the release's commit-marker; the cache is keyed by its SHA.
+    expect(op.summary).toContain('a cache, if any, is keyed by the marker\'s SHA');
     expect((op.inputSchema.slugs as z.ZodTypeAny).description).toContain('narrows what is read, not only the response');
     expect(httpStatusForCode('INVALID_PATHS_FILTER')).toBe(400);
     expect(httpStatusForCode('INVALID_SLUGS_FILTER')).toBe(400);
