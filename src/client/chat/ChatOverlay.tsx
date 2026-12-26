@@ -194,6 +194,12 @@ export function ChatOverlay() {
   const unreadEntryRef = useRef<string | null>(null);
   /** The thread whose list the scroll logic last positioned (null = no thread list shown). */
   const scrollEntryRef = useRef<string | null>(null);
+  /**
+   * M53 (`z6vql548`): whether the current entry's history was `ready` at the last
+   * run of the scroll effect. Its `false → true` edge is the moment the view is
+   * placed — the first load as well as a successful Retry after an error.
+   */
+  const entryReadyRef = useRef(false);
   // Prefill w locie: ustawiany SYNCHRONICZNIE przez listener CHAT_PREFILL_EVENT,
   // konsumowany przez ten z timerow (prefill / draft-restore), ktory pierwszy
   // zastanie zamontowany edytor. Bez tego prefill wyslany razem ze zmiana watku
@@ -697,20 +703,44 @@ export function ChatOverlay() {
     if (hiddenOlder > 0 && el.scrollTop <= REVEAL_OLDER_AT_PX) revealOlder();
   }, [hiddenOlder, revealOlder]);
 
-  const historyLoadedFor = activeThreadMeta?.id ?? null;
   const entryKey = chatOpen && chatScreen === 'thread' ? chatThreadId : null;
+  // M53 (`z6vql548`, `4333l1ew`): the view is placed only once THIS thread's
+  // history is in — `historyStatus` belongs to `chatThreadId`, and a stale list
+  // (the render of a switch) still shows the previous thread's transcript.
+  const entryHistoryReady = historyStatus === 'ready' && !staleList;
+  // Under an `error` status the list shows this thread's own messages once a send
+  // from the composer put them there (the error state yields): the running turn
+  // keeps following the newest messages, but no entry is placed and the unread
+  // entry is not consumed.
+  const entryShowsOwnTurn = historyFailed && !historyError && !staleList;
   useEffect(() => {
     // A new entry into a thread starts glued to the newest messages.
     if (scrollEntryRef.current !== entryKey) {
       scrollEntryRef.current = entryKey;
       stickToBottomRef.current = true;
+      entryReadyRef.current = false;
     }
+    // The unread entry belongs to the thread it was set for; leaving it for another
+    // thread drops it. Loading and error keep it (a successful Retry still opens
+    // the thread where reading starts).
     if (unreadEntryRef.current != null && unreadEntryRef.current !== entryKey) unreadEntryRef.current = null;
+    if (!entryHistoryReady) {
+      // Loading or error: nothing is placed. The next `ready` (the first load or a
+      // successful Retry) is placed as a new entry.
+      entryReadyRef.current = false;
+      if (!entryShowsOwnTurn) return;
+      const el = listRef.current;
+      if (el && stickToBottomRef.current) el.scrollTop = el.scrollHeight;
+      return;
+    }
+    if (!entryReadyRef.current) {
+      // loading → ready for this entry: placed like the first entry into the thread.
+      entryReadyRef.current = true;
+      stickToBottomRef.current = true;
+    }
     const el = listRef.current;
     if (!el) return;
-    // M53 (`z6vql548`): wait for THIS thread's history (the detail read restores
-    // the messages together with the meta) before placing the view.
-    if (unreadEntryRef.current != null && historyLoadedFor === entryKey && displayMessages.length > 0) {
+    if (unreadEntryRef.current != null && displayMessages.length > 0) {
       unreadEntryRef.current = null;
       const target = lastTurnReadingStart(el, displayMessages);
       if (target) {
@@ -720,7 +750,7 @@ export function ChatOverlay() {
       }
     }
     if (stickToBottomRef.current) el.scrollTop = el.scrollHeight;
-  }, [displayMessages, isBusy, pendingUserInputs.length, entryKey, historyLoadedFor]);
+  }, [displayMessages, isBusy, pendingUserInputs.length, entryKey, entryHistoryReady, entryShowsOwnTurn]);
 
   // Idempotency-ref do auto-send: czytamy aktualną liczbę wiadomości w listenerze
   // bez re-rejestracji eventu przy każdej zmianie messages.

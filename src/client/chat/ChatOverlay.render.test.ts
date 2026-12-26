@@ -2326,6 +2326,100 @@ describe('entering a thread — scroll position', () => {
     render();
     expect(messageList().scrollTop).toBe(SCROLL_HEIGHT);
   });
+
+  /**
+   * M53 `z6vql548` / `4333l1ew`: the view is placed only once the thread's history
+   * is in. The stub hands out the hook's `historyStatus` for the opened thread.
+   */
+  const lastTurn = () =>
+    history([
+      message('q1', 'user', [text('latest question')]),
+      message('a1', 'assistant', [text('first look')]),
+      message('a2', 'assistant', [text('the beginning of the answer'), text('the end of the answer')]),
+    ]);
+  /** Open the list and pick row `id` while its history is still loading. */
+  const enterFromListLoading = async (row: Partial<ChatThreadMeta>) => {
+    useChatStore.setState({ chatScreen: 'list', chatThreadId: null });
+    threads.value = threadList([thread(), thread({ id: 'u', title: 'Settled', ...row })]);
+    chat.value = chatValue({ historyStatus: 'loading' });
+    render();
+    await click(host.querySelector('[data-thread-row="u"] button'));
+    expect(useChatStore.getState().chatScreen).toBe('thread');
+    expect(host.querySelector('[data-chat-history-loading]')).not.toBeNull();
+  };
+  const historyIn = (row: Partial<ChatThreadMeta>, messages: unknown[]) => {
+    chat.value = { ...chat.value, historyStatus: 'ready', messages, activeThreadMeta: thread({ id: 'u', title: 'Settled', ...row }) };
+    rerender();
+  };
+
+  it('[ac:ac-wejscie-w-nieprzeczytany-watek-ustawi] entering an unread thread places the view only after its history has loaded', async () => {
+    await enterFromListLoading({ hasUnread: true });
+    // Loading: nothing is placed, the list is not scrolled to the bottom either.
+    expect(messageList().scrollTop).toBe(0);
+    // The meta may arrive before the history: still loading, still not placed.
+    chat.value = { ...chat.value, activeThreadMeta: thread({ id: 'u', title: 'Settled', hasUnread: true }) };
+    rerender();
+    expect(messageList().scrollTop).toBe(0);
+    historyIn({ hasUnread: true }, lastTurn());
+    expect(messageList().scrollTop).toBe(contentTop(blockEl('a2', 1)));
+    expect(messageList().scrollTop).not.toBe(SCROLL_HEIGHT);
+  });
+
+  it('[ac:ac-wejscie-w-przeczytany-watek-przewija-2] entering a read thread scrolls to the newest messages only after its history has loaded', async () => {
+    await enterFromListLoading({ hasUnread: false });
+    expect(messageList().scrollTop).toBe(0);
+    historyIn({ hasUnread: false }, lastTurn());
+    expect(messageList().scrollTop).toBe(SCROLL_HEIGHT);
+  });
+
+  it('[ac:ac-wejscie-w-przeczytany-watek-przewija-2] restoring the open thread (F5) scrolls to the newest messages only after its history has loaded', () => {
+    threads.value = threadList([thread()]);
+    chat.value = chatValue({ historyStatus: 'loading' });
+    render();
+    expect(messageList().scrollTop).toBe(0);
+    chat.value = { ...chat.value, historyStatus: 'ready', messages: lastTurn(), activeThreadMeta: thread() };
+    rerender();
+    expect(messageList().scrollTop).toBe(SCROLL_HEIGHT);
+  });
+
+  it('[section:z6vql548] in the error state the view is neither placed nor scrolled to the newest messages', async () => {
+    await enterFromListLoading({ hasUnread: false });
+    chat.value = { ...chat.value, historyStatus: 'error' };
+    rerender();
+    expect(host.querySelector('[data-chat-history-error]')).not.toBeNull();
+    expect(messageList().scrollTop).toBe(0);
+  });
+
+  /** Loading → error → Retry (back to loading) → the repeated read succeeds. */
+  const failThenRetry = async (row: Partial<ChatThreadMeta>) => {
+    await enterFromListLoading(row);
+    const retryHistory = vi.fn(() => {
+      chat.value = { ...chat.value, historyStatus: 'loading' };
+    });
+    chat.value = { ...chat.value, historyStatus: 'error', retryHistory };
+    rerender();
+    expect(messageList().scrollTop).toBe(0);
+    await click(host.querySelector('[data-chat-history-retry]'));
+    expect(retryHistory).toHaveBeenCalledTimes(1);
+    rerender();
+    expect(host.querySelector('[data-chat-history-loading]')).not.toBeNull();
+    expect(messageList().scrollTop).toBe(0);
+    historyIn(row, lastTurn());
+  };
+
+  it('[ac:ac-udane-retry-po-bledzie-ustawia-pozycj] a successful Retry of an unread entry puts the start of the last agent text block at the top, like the first entry', async () => {
+    await failThenRetry({ hasUnread: true });
+    expect(messageList().scrollTop).toBe(contentTop(blockEl('a2', 1)));
+    // The view stays where reading starts — a re-render does not snap it to the bottom.
+    chat.value = { ...chat.value, messages: [...(chat.value.messages as unknown[])] };
+    rerender();
+    expect(messageList().scrollTop).toBe(contentTop(blockEl('a2', 1)));
+  });
+
+  it('[ac:ac-udane-retry-po-bledzie-ustawia-pozycj] a successful Retry of a read entry scrolls to the newest messages, like the first entry', async () => {
+    await failThenRetry({ hasUnread: false });
+    expect(messageList().scrollTop).toBe(SCROLL_HEIGHT);
+  });
 });
 
 /** M50 `8h2a734u` („Wąskie okno”) — the chat overlay's frame below 768 px. */
