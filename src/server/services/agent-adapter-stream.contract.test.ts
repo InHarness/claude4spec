@@ -13,6 +13,10 @@
  *   preset`, plus what the library implies — with `subagentsExclusive` along,
  *   so a group removed only by the thread's row is probed too, and no turn
  *   policy carries a delegation escape surface;
+ * - 2.2.41 (brief 9.2): the turn catalog matrix — removal, hiding by the soft
+ *   file scope, restoration through `autoApproveTools` — for a non-empty and an
+ *   empty path scope, read off the three-argument probe record and
+ *   `buildClaudeCodeToolPolicy`;
  * - the library's own handling of an unenforceable group, background for the
  *   probe: delivered as an `error` EVENT on the first `next()`, never thrown.
  *
@@ -31,12 +35,17 @@ import {
   type ToolGroup,
 } from '@inharness-ai/agent-adapters';
 import {
+  buildClaudeCodeToolPolicy,
+  CLAUDE_CODE_TASK_TRACKING_TOOLS,
+  CLAUDE_CODE_TOOL_GROUPS,
+} from '@inharness-ai/agent-adapters/claude-code';
+import {
   DIRECT_FILESYSTEM_DENY_GROUPS,
   toolGroupsRemovedBy,
   unenforceableToolGroups,
   type AgentToolPolicy,
 } from './agent-tool-posture.js';
-import { CONTEXT_TYPE_REGISTRY, rowKeptGroups, rowRestoredTools } from './context-types/registry.js';
+import { CONTEXT_TYPE_REGISTRY, effectivePlanMode, rowKeptGroups, rowRestoredTools } from './context-types/registry.js';
 import type { ContextTypeRow } from './context-types/row.js';
 
 type StreamEvent = { type: string; [key: string]: unknown };
@@ -69,15 +78,88 @@ const policyOf = (row: ContextTypeRow, opts: { flag: boolean; planMode: boolean 
 });
 
 /**
- * 2.2.41 (M05 `bm9htlri`): what the turn hands the probe beside its policy — a
- * non-empty deny-list (every turn carries the system roots there) and its
- * `autoApproveTools`, the row's restorations included.
+ * 2.2.41 (M05 `ucq47pqq`): the turn's `autoApproveTools` as `agent-turn.ts`
+ * composes it — the task-tracking core plus the row's restorations (the
+ * `mcp__<server>` prefixes are MCP, outside the gating, and play no part in the
+ * built-in catalog this file reads).
  */
-const turnFieldsOf = (policy: AgentToolPolicy) => ({
-  allowedPaths: [process.cwd()],
-  disallowedPaths: [`${process.cwd()}/.git`],
-  autoApproveTools: [...policy.restoredTools],
+const autoApproveToolsOf = (policy: AgentToolPolicy): string[] => [
+  ...new Set<string>([...CLAUDE_CODE_TASK_TRACKING_TOOLS, ...policy.restoredTools]),
+];
+
+type ProbeOptions = NonNullable<Parameters<typeof probeToolGating>[2]>;
+type PathField = NonNullable<ProbeOptions['pathFields']>[number];
+
+/**
+ * 2.2.41 (brief 9.2, M05 `lr7b5blv`, inharness `o6q60z0m`) — the two path
+ * scopes every matrix case runs under:
+ *
+ *  - non-empty: soft, `disallowedPaths: [<cwd>/secret]` — the app's real case,
+ *    its deny-list is never empty;
+ *  - empty: both lists empty — the library's no-op, which covers
+ *    `permissionMode` and group hiding too, so nothing is hidden.
+ *
+ * `pathFields` are the NAMES of the non-empty path lists, as the probe takes them.
+ */
+const PATH_SCOPES = [
+  {
+    name: 'non-empty',
+    allowedPaths: [] as string[],
+    disallowedPaths: [`${process.cwd()}/secret`],
+    pathFields: ['disallowedPaths'] as PathField[],
+  },
+  {
+    name: 'empty',
+    allowedPaths: [] as string[],
+    disallowedPaths: [] as string[],
+    pathFields: [] as PathField[],
+  },
+] as const;
+type PathScope = (typeof PATH_SCOPES)[number];
+const NON_EMPTY_SCOPE: PathScope = PATH_SCOPES[0];
+
+/** What the turn hands `unenforceableToolGroups` beside its policy, for one path scope. */
+const turnFieldsOf = (policy: AgentToolPolicy, scope: PathScope) => ({
+  allowedPaths: scope.allowedPaths,
+  disallowedPaths: scope.disallowedPaths,
+  autoApproveTools: autoApproveToolsOf(policy),
 });
+
+const membersOf = (group: string): readonly string[] =>
+  Object.prototype.hasOwnProperty.call(CLAUDE_CODE_TOOL_GROUPS, group)
+    ? CLAUDE_CODE_TOOL_GROUPS[group as ToolGroup]
+    : [];
+
+/**
+ * The built-in catalog of ONE turn, read off the real library for a path scope:
+ *
+ *  - the three-argument probe record (`pathScope: 'soft'`, the scope's path
+ *    fields, the turn's `autoApproveTools`, `subagentsExclusive`);
+ *  - removal (`odebranie`, implied removals included): the allow-list
+ *    `buildClaudeCodeToolPolicy` derives from the removed groups — the same
+ *    function the adapter turns them into the SDK's `options.tools` with;
+ *  - hiding (`ukrycie`): a group the probe reports with a path field among its
+ *    `impliedBy` leaves the catalog, except the identifiers the report names
+ *    in `restoredBy.tools` (`przywrócenie`; 0.21.0 records it as
+ *    `{ field: 'autoApproveTools', tools: [...] }`).
+ */
+const turnCatalogOf = (policy: AgentToolPolicy, scope: PathScope) => {
+  const removed = toolGroupsRemovedBy(policy);
+  const reports = probeToolGating('claude-code', removed, {
+    pathScope: 'soft',
+    pathFields: [...scope.pathFields],
+    autoApproveTools: autoApproveToolsOf(policy),
+    subagentsExclusive: policy.subagentsExclusive,
+  });
+  const toolPolicy = buildClaudeCodeToolPolicy(removed);
+  const afterRemoval = (toolPolicy?.allow ?? []).filter((t): t is string => typeof t === 'string');
+  const fields = new Set<string>(scope.pathFields);
+  const hiddenReports = reports.filter((r) => (r.impliedBy ?? []).some((origin) => fields.has(origin)));
+  const hidden = new Set<string>(hiddenReports.flatMap((r) => [...membersOf(r.group)]));
+  const restored = new Set<string>(hiddenReports.flatMap((r) => [...(r.restoredBy?.tools ?? [])]));
+  const catalog = afterRemoval.filter((t) => !hidden.has(t) || restored.has(t));
+  return { reports, catalog };
+};
 
 /** Every turn policy the registry can produce: each row × project flag × plan mode. */
 const everyTurnPolicy = (): Array<{ label: string; policy: AgentToolPolicy }> =>
@@ -143,7 +225,9 @@ describe('unenforceableToolGroups — the probe of every removed group (M05)', (
   it('[ac:ac-sonda-egzekwowalnosci-przed-dispatche] refuses a policy whose unenforceable group only the row\'s keep-list withholds', () => {
     // `shell` has no primitive on codex (the library's own report).
     // (0.21.0 also reports `skills`, implied by `shell`.)
-    expect(probeToolGating('codex', ['shell'])).toContainEqual(expect.objectContaining({ group: 'shell', enforceable: false }));
+    expect(
+      probeToolGating('codex', ['shell'], { pathScope: 'soft', pathFields: [], autoApproveTools: [] }),
+    ).toContainEqual(expect.objectContaining({ group: 'shell', enforceable: false }));
 
     // Neither plan mode nor the project setting removes `shell` here — only the
     // keep-list does, by leaving it out. The probe still reports it.
@@ -163,8 +247,12 @@ describe('unenforceableToolGroups — the probe of every removed group (M05)', (
   it('lets every registry turn policy start on claude-code — every removed, implied and scope-hidden group is enforceable there', () => {
     for (const { label, policy } of everyTurnPolicy()) {
       expect(unenforceableToolGroups('claude-code', policy), label).toEqual([]);
-      // 2.2.41 (M05 `bm9htlri`): with the soft scope, the path fields and the restorations along.
-      expect(unenforceableToolGroups('claude-code', policy, turnFieldsOf(policy)), `${label} scoped`).toEqual([]);
+      // 2.2.41 (M05 `bm9htlri`): over the non-empty scope, with the turn's autoApproveTools
+      // (task-tracking core + the row's restorations) along.
+      expect(
+        unenforceableToolGroups('claude-code', policy, turnFieldsOf(policy, NON_EMPTY_SCOPE)),
+        `${label} scoped`,
+      ).toEqual([]);
     }
   });
 
@@ -185,8 +273,8 @@ describe('unenforceableToolGroups — the probe of every removed group (M05)', (
       expect(policy.subagentsExclusive, label).toBe(true);
       const reports = probeToolGating('claude-code', removed, {
         pathScope: 'soft',
-        pathFields: ['allowedPaths', 'disallowedPaths'],
-        autoApproveTools: [...policy.restoredTools],
+        pathFields: [...NON_EMPTY_SCOPE.pathFields],
+        autoApproveTools: autoApproveToolsOf(policy),
         subagentsExclusive: policy.subagentsExclusive,
       });
       for (const report of reports.filter((r) => r.group === 'delegation')) {
@@ -194,6 +282,93 @@ describe('unenforceableToolGroups — the probe of every removed group (M05)', (
       }
     }
   });
+});
+
+/**
+ * 2.2.41 (brief 9.2; M05 `25mntsy2`, `tpyeltwu`, `ucq47pqq`, `qf9ef1jb`,
+ * `yazwev1g`, `bm9htlri`, `lr7b5blv`; inharness `xkyowcpq`, `o6q60z0m`) — the
+ * turn catalog matrix on the real 0.21.0 library, for a non-empty and an empty
+ * path scope. No process is spawned: the catalog comes from the probe record
+ * and `buildClaudeCodeToolPolicy`.
+ */
+describe('agent-adapters 0.21.0 — turn catalog matrix under both path scopes (2.2.41)', () => {
+  const SHELL_MEMBERS = membersOf('shell');
+  const { chat, patch, pages_reader: pagesReader } = CONTEXT_TYPE_REGISTRY;
+
+  /** No refusal: the probe returns (does not throw), every reported group is enforceable, the host wrapper agrees. */
+  const expectNoRefusal = (
+    policy: AgentToolPolicy,
+    scope: PathScope,
+    reports: ReturnType<typeof probeToolGating>,
+    label: string,
+  ) => {
+    expect(reports.filter((r) => !r.enforceable).map((r) => r.group), label).toEqual([]);
+    expect(unenforceableToolGroups('claude-code', policy, turnFieldsOf(policy, scope)), label).toEqual([]);
+  };
+
+  it('the shell group holds Bash and at least one other member (e.g. Monitor) in the library catalog', () => {
+    expect(SHELL_MEMBERS).toContain('Bash');
+    expect(SHELL_MEMBERS.filter((t) => t !== 'Bash').length).toBeGreaterThan(0);
+    expect(chat.posture.kind).not.toBe('pinned');
+    expect(rowRestoredTools(chat)).toEqual(['Bash']);
+  });
+
+  for (const scope of PATH_SCOPES) {
+    describe(`${scope.name} path scope`, () => {
+      it('chat, file access unlocked, plan off: Bash present, Skill absent, no refusal', () => {
+        const policy = policyOf(chat, { flag: false, planMode: false });
+        expect(autoApproveToolsOf(policy)).toContain('Bash');
+        const { reports, catalog } = turnCatalogOf(policy, scope);
+        expect(catalog).toContain('Bash');
+        expect(catalog).not.toContain('Skill');
+        expectNoRefusal(policy, scope, reports, scope.name);
+        if (scope.name === 'non-empty') {
+          // The scope hides `shell`; the row's restoration brings back Bash — and only Bash.
+          const shellReport = reports.find((r) => r.group === 'shell');
+          expect(shellReport?.impliedBy).toContain('disallowedPaths');
+          expect(shellReport?.restoredBy).toEqual({ field: 'autoApproveTools', tools: ['Bash'] });
+          for (const t of SHELL_MEMBERS.filter((m) => m !== 'Bash')) expect(catalog, t).not.toContain(t);
+          expect(catalog).not.toContain('Monitor');
+        }
+        // Empty scope: nothing is hidden, so a restoration has nothing to undo — `restoredBy` is not asserted.
+      });
+
+      it('chat, unlocked, plan on, autoApproveTools containing Bash: Bash absent, no refusal (the plan preset removes shell)', () => {
+        const policy = policyOf(chat, { flag: false, planMode: true });
+        expect(autoApproveToolsOf(policy)).toContain('Bash');
+        const { reports, catalog } = turnCatalogOf(policy, scope);
+        expect(catalog).not.toContain('Bash');
+        expect(catalog).not.toContain('Skill');
+        expectNoRefusal(policy, scope, reports, scope.name);
+      });
+
+      it('chat, file access blocked (agent.disableDirectFilesystemAccess on), plan off: Bash absent, no refusal', () => {
+        const policy = policyOf(chat, { flag: true, planMode: false });
+        expect(autoApproveToolsOf(policy)).toContain('Bash');
+        const { reports, catalog } = turnCatalogOf(policy, scope);
+        expect(catalog).not.toContain('Bash');
+        expectNoRefusal(policy, scope, reports, scope.name);
+      });
+
+      it('patch, unlocked, plan off: Bash absent, no refusal', () => {
+        const policy = policyOf(patch, { flag: false, planMode: false });
+        const { reports, catalog } = turnCatalogOf(policy, scope);
+        expect(catalog).not.toContain('Bash');
+        expectNoRefusal(policy, scope, reports, scope.name);
+      });
+
+      it('pages_reader in its pinned plan posture: Bash absent, no refusal', () => {
+        expect(pagesReader.posture.kind).toBe('pinned');
+        for (const flag of [false, true]) {
+          const policy = policyOf(pagesReader, { flag, planMode: effectivePlanMode(pagesReader, false) });
+          expect(policy.planMode).toBe(true);
+          const { reports, catalog } = turnCatalogOf(policy, scope);
+          expect(catalog, `flag=${flag}`).not.toContain('Bash');
+          expectNoRefusal(policy, scope, reports, `${scope.name} flag=${flag}`);
+        }
+      });
+    });
+  }
 });
 
 /**
