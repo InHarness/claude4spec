@@ -3,6 +3,7 @@ import path from 'node:path';
 import { Router, type Request } from 'express';
 import { projectlessGit, type GitService } from '../services/git.js';
 import type {
+  GitChangesResponse,
   GitFetchResponse,
   GitLogResponse,
   GitPushResponse,
@@ -51,6 +52,19 @@ const NOT_DETECTED_STATUS: GitStatusResponse = {
   ahead: null,
   behind: null,
   lastFetchedAt: null,
+};
+
+/**
+ * 2.2.40 (dto `git-changes-response`): `GET /api/git/changes` with no
+ * repository behind the gate — no Changed files section.
+ */
+const NOT_DETECTED_CHANGES: GitChangesResponse = {
+  detected: false,
+  error: null,
+  groups: [],
+  outsideProjects: [],
+  total: 0,
+  truncated: false,
 };
 
 export interface GitRouterDeps {
@@ -148,13 +162,14 @@ function requestedRepoRoot(req: Request): string | undefined {
  * named by `repoRoot` (query of a GET, body of a POST) — the absolute root,
  * the same as the status's `rootPath`; omitted, the workspace's repository
  * (M28 `bd8ffw6w`). A root no built project of the workspace lies in is
- * outside the gate: the status answers `detected: false`, the log an empty
- * list, fetch/sync/push `skipped`.
+ * outside the gate: the status and the changed files answer
+ * `detected: false`, the log an empty list, fetch/sync/push `skipped`.
  *
- * `GET /status` and `GET /log` are read-only; `POST /sync` (HEAD and working
- * tree), `POST /fetch` (remote-tracking refs) and `POST /push` (the upstream)
- * write but never surface an HTTP error for a domain outcome: every result
- * rides a 200 body. 2.1.131 (M28 `dj6r1sam`): no branch list, no checkout.
+ * `GET /status`, `GET /log` and (2.2.40, endpoint `get-api-git-changes`)
+ * `GET /changes` are read-only; `POST /sync` (HEAD and working tree),
+ * `POST /fetch` (remote-tracking refs) and `POST /push` (the upstream) write
+ * but never surface an HTTP error for a domain outcome: every result rides a
+ * 200 body. 2.1.131 (M28 `dj6r1sam`): no branch list, no checkout.
  */
 export function gitRouter(deps: GitRouterDeps): Router {
   const router = Router();
@@ -193,6 +208,40 @@ export function gitRouter(deps: GitRouterDeps): Router {
         behind: status.behind,
         lastFetchedAt: status.lastFetchedAt,
       };
+      res.json(body);
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  // GET /api/git/changes — endpoint `get-api-git-changes`, dto
+  // `git-changes-response`, M28 `3xgx7q48`: the uncommitted files of one
+  // repository grouped by its projects (`listChanges`). Read-only: no
+  // repository lock, no git optional locks, no WS event; separate from
+  // `/status`, which stays unchanged. Every domain outcome is a 200: outside
+  // the gate (a workspace without a home, a `repoRoot` failing the gate) →
+  // `detected: false`; a failed status read → `detected: true` with a
+  // non-empty `error`. An unexpected throw goes to `errorHandler` like `/status`.
+  router.get('/changes', async (req, res, next) => {
+    try {
+      const root = await rootOf(req);
+      const svc = root ? await serviceIn(root) : null;
+      const result = root && svc ? await svc.listChanges(root) : null;
+      if (!root || !svc || result === null) {
+        res.json(NOT_DETECTED_CHANGES);
+        return;
+      }
+      const body: GitChangesResponse =
+        result.status === 'error'
+          ? { detected: true, error: result.message, groups: [], outsideProjects: [], total: 0, truncated: false }
+          : {
+              detected: true,
+              error: null,
+              groups: result.groups,
+              outsideProjects: result.outsideProjects,
+              total: result.total,
+              truncated: result.truncated,
+            };
       res.json(body);
     } catch (err) {
       next(err);
