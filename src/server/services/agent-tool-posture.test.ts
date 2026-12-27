@@ -71,6 +71,11 @@ describe('resolveAgentToolPolicy', () => {
         expect(keep, row.value).not.toContain(g);
       }
     }
+    // 2.2.41 (M23 `jbcb06l2`, M02 `6exnmup9`): `patch` and `pages_reader` no longer
+    // list `shell`, so their turns lose it even with the flag off.
+    for (const row of [CONTEXT_TYPE_REGISTRY.patch, CONTEXT_TYPE_REGISTRY.pages_reader]) {
+      expect([...policyFor(row).keepToolGroups].sort(), row.value).toEqual(['delegation', 'file-read', 'file-write']);
+    }
   });
 
   it('[ac:ac-regula-allow-wygenerowana-z-path-scop] agent.allowedPaths does not bring back a removed built-in group', () => {

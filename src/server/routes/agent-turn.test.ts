@@ -622,18 +622,19 @@ describe('runTransagent banka — plan mode through the shared turn policy (2.1.
     expect(off.prompt).not.toContain('<claude4spec_plan_mode>');
   });
 
-  it('[ac:ac-pominiety-planmode-w-wywolaniu-runtra] the turn of a patch banka founded without planMode by a caller outside plan mode runs without the planMode preset and keeps file-write and shell', async () => {
+  it('[ac:ac-pominiety-planmode-w-wywolaniu-runtra] the turn of a patch banka founded without planMode by a caller outside plan mode runs without the planMode preset and keeps file-write', async () => {
     const { parentId, threadId, exec, prompt } = await spawn({ parentPlanMode: false, contextType: 'patch' });
 
     expect(planModeOf(parentId)).toBe(0);
     expect(planModeOf(threadId)).toBe(0);
     expect(exec.planMode).toBe(false);
     expect(exec).not.toHaveProperty('disallowedToolGroups');
-    // The patch row keeps file-write and shell (it edits the spec), and with no
-    // preset nothing takes them away.
-    expect(exec.keepToolGroups as string[]).toEqual(expect.arrayContaining(['file-write', 'shell']));
+    // The patch row keeps file-write (it edits the spec), and with no preset
+    // nothing takes it away. 2.2.41 (M23 `jbcb06l2`): the row no longer keeps
+    // `shell` — a patch turn has no shell.
+    expect(exec.keepToolGroups as string[]).toEqual(expect.arrayContaining(['file-write']));
+    expect(exec.keepToolGroups as string[]).not.toContain('shell');
     expect(turnDeniedGroups(exec)).not.toContain('file-write');
-    expect(turnDeniedGroups(exec)).not.toContain('shell');
     expect(prompt).not.toContain('<claude4spec_plan_mode>');
     expect(policyOf(exec)).toEqual(await policyOfHandFounded('patch', false));
   });
@@ -925,12 +926,13 @@ describe('runAgentTurn — group policy (keepToolGroups, planMode, subagentsExcl
 
   /**
    * 0.2.87 (M44): background-task policy comes from the registry row, not an
-   * inline `contextType === 'pages_reader'`. With FS access allowed the shell is not denied,
-   * so only the declared policy decides.
+   * inline `contextType === 'pages_reader'`. With FS access allowed the shell is not denied
+   * by the project setting, so the row decides. 2.2.41 (M23 `jbcb06l2`): the `patch` row no
+   * longer keeps `shell`, so its turn has no shell and no background shell either.
    */
   for (const [contextType, disallowed] of [
     ['chat', false],
-    ['patch', false],
+    ['patch', true],
     ['pages_reader', true],
   ] as const) {
     it(`background tasks for ${contextType}: ${disallowed ? 'disabled' : 'allowed'} by the registry row`, async () => {
@@ -973,12 +975,16 @@ describe('runAgentTurn — group policy (keepToolGroups, planMode, subagentsExcl
 
   describe('background tasks follow the row, not the thread\'s origin (2.2.18)', () => {
     const consultationValue = consultationContextType()!;
-    const row = CONTEXT_TYPE_REGISTRY[consultationValue] as { backgroundTasks: string; posture: unknown };
-    let declared: { backgroundTasks: string; posture: unknown };
+    const row = CONTEXT_TYPE_REGISTRY[consultationValue] as { backgroundTasks: string; posture: unknown; builtinGroups: unknown };
+    let declared: { backgroundTasks: string; posture: unknown; builtinGroups: unknown };
     beforeEach(() => {
-      declared = { backgroundTasks: row.backgroundTasks, posture: row.posture };
+      declared = { backgroundTasks: row.backgroundTasks, posture: row.posture, builtinGroups: row.builtinGroups };
       row.backgroundTasks = 'allowed';
       row.posture = CONTEXT_TYPE_REGISTRY.chat.posture;
+      // 2.2.41 (M02 `6exnmup9`): the consultation row no longer keeps `shell`, and a
+      // turn without a shell has no background shell; the allowing row keeps the
+      // default row's groups, so only the origin is left to test.
+      row.builtinGroups = CONTEXT_TYPE_REGISTRY.chat.builtinGroups;
     });
     afterEach(() => {
       Object.assign(row, declared);

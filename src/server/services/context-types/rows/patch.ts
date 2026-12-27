@@ -6,10 +6,12 @@
  * (2.1.176). The row has neither `threads:dispatch` nor `remote-runs:dispatch`,
  * so a patch thread neither orchestrates, lists artifact sets nor orders Runs.
  *
- * `Grupy wbudowane: shell, file-read, file-write, delegation` (2.1.128, M23
+ * `Grupy wbudowane: file-read, file-write, delegation` (2.1.128, 2.2.41, M23
  * `jbcb06l2`) — the row does not narrow file access beyond the project's setting:
- * the agent edits the specification with the same tools as in the default value;
- * `delegation` because the row brings `spec-explore`. `web` is not kept: the
+ * the agent changes the specification with operation tools and file tools;
+ * `delegation` because the row brings `spec-explore`. `shell` is not kept
+ * (2.2.41): a patch turn has no shell — shell is for repository work, and
+ * applying a patch is not. `web` is not kept: the
  * change is carried by the patch artifact and placed by the specification, so
  * applying a patch reaches for no source outside them.
  */
@@ -33,7 +35,7 @@ export const PATCH_ROW: ContextTypeRow = {
   entry: ['dispatch'],
   uiChrome: 'overlay',
   posture: { kind: 'follow-thread' },
-  builtinGroups: ['shell', 'file-read', 'file-write', 'delegation'],
+  builtinGroups: ['file-read', 'file-write', 'delegation'],
   subagent: 'spec-explore',
   pluginSubagents: 'accepts',
   backgroundTasks: 'allowed',

@@ -3,12 +3,16 @@
  * domyślny`: a thread opened without naming a type gets this value (M44 `zvy49ysg`).
  * It has no mandatory artifact, which is why it can be the default.
  *
- * - `Grupy wbudowane: shell, file-read, file-write, web, delegation` (2.1.128, M05
- *   `iatop5pj`) — the row does not narrow file access beyond the project's
- *   setting: the agent works on the project's pages and files as the setting
- *   allows; `web` because a conversation about the specification reaches for
- *   sources outside it (a library's documentation, a standard it describes);
- *   `delegation` because the row brings `spec-explore`.
+ * - `Grupy wbudowane: shell — przywraca: Bash, file-read, file-write, web,
+ *   delegation` (2.1.128, 2.2.41, M05 `iatop5pj`) — the row does not narrow file
+ *   access beyond the project's setting: the agent works on the project's pages
+ *   and files as the setting allows. `shell` is a group the file scope hides
+ *   (`ukrycie`), so the row keeps it only with a restoration (`przywrócenie`):
+ *   chat with unlocked file access is often repository work (git, "Fix it with
+ *   Agent", the `c4s` CLI), and only `Bash` returns — the other `shell` members
+ *   stay hidden. `web` because a conversation about the specification reaches
+ *   for sources outside it (a library's documentation, a standard it
+ *   describes); `delegation` because the row brings `spec-explore`.
  */
 import { INTERACTION_RULES } from '../../interaction-rules.js';
 import type { ContextTypeRow } from '../row.js';
@@ -44,7 +48,18 @@ export const CHAT_ROW: ContextTypeRow = {
   entry: ['default'],
   uiChrome: 'overlay',
   posture: { kind: 'follow-thread' },
-  builtinGroups: ['shell', 'file-read', 'file-write', 'web', 'delegation'],
+  builtinGroups: [
+    {
+      group: 'shell',
+      restores: ['Bash'],
+      reason:
+        'chat with unlocked file access is often repository work (git, "Fix it with Agent", the c4s CLI); only Bash returns, the other shell members stay hidden',
+    },
+    'file-read',
+    'file-write',
+    'web',
+    'delegation',
+  ],
   subagent: 'spec-explore',
   pluginSubagents: 'accepts',
   backgroundTasks: 'allowed',

@@ -12,6 +12,7 @@ import {
   effectivePlanMode,
   projectContextTypeRows,
   rowKeptGroups,
+  rowRestoredTools,
   validateContextTypeRegistry,
 } from './context-types/registry.js';
 import type { ContextTypeRow } from './context-types/row.js';
@@ -1129,6 +1130,17 @@ describe('context-type registry rows (M44)', () => {
     const types = [{ slug: 't', capabilities: { subjects: ['pages', 'briefs', 'sources'], switches: [] } }];
     expect(() => validateContextTypeRegistry(types, [pagesReader])).toThrow(ContextTypeRegistryError);
     expect(() => validateContextTypeRegistry(types, [chat, { ...chat, value: 'patch' }])).toThrow(/exactly one/);
+    // 2.2.41 (M44 `8rnqx0vu`): a row keeping the hidden `shell` without a restoration stops the host.
+    expect(() =>
+      validateContextTypeRegistry(types, [{ ...chat, builtinGroups: ['shell', 'file-read', 'file-write', 'web', 'delegation'] }]),
+    ).toThrow(/which the file scope hides/);
+  });
+
+  it('[section:3f5ej79s] 2.2.41: chat keeps shell restoring Bash; patch and pages_reader keep no shell', () => {
+    expect(rowKeptGroups(chat)).toContain('shell');
+    expect(rowRestoredTools(chat)).toEqual(['Bash']);
+    expect(rowKeptGroups(pagesReader)).not.toContain('shell');
+    expect(rowKeptGroups(CONTEXT_TYPE_REGISTRY.patch)).not.toContain('shell');
   });
 });
 

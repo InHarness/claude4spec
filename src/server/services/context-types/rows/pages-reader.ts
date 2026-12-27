@@ -19,10 +19,12 @@
  * value into the registry of every project type with that capability, with no
  * entry in the type's module.
  *
- * `Grupy wbudowane: shell, file-read, file-write, delegation` — the row does not
+ * `Grupy wbudowane: file-read, file-write, delegation` (2.2.41) — the row does not
  * narrow file access beyond the project's setting and the pinned posture, which
  * already make it read-without-write; `delegation` because the row brings
- * `spec-explore`. `web` is not kept: a consultation answers with what this
+ * `spec-explore`. `shell` is not kept: the file scope hides it, and the row
+ * restores nothing, because its pinned plan posture removes it anyway. `web` is
+ * not kept: a consultation answers with what this
  * specification and the workspace projects it read say, naming the source; a
  * source outside them is not the project's answer, and every reach to the web
  * prolongs the headless consumer's hold.
@@ -51,7 +53,7 @@ export const PAGES_READER_ROW: ContextTypeRow = {
     planMode: true,
     reason: 'reading without writing reuses the existing plan-mode posture, not a new mechanism',
   },
-  builtinGroups: ['shell', 'file-read', 'file-write', 'delegation'],
+  builtinGroups: ['file-read', 'file-write', 'delegation'],
   // `Subagent: spec-explore` — the one the default value gets; the type brings no definition of its own.
   subagent: 'spec-explore',
   // `Subagenci pluginów: nie przyjmuje` (M02 `6exnmup9`, 2.1.193) — the simplest

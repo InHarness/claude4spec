@@ -18,6 +18,7 @@ import { typeItemsOf } from '../../project-types/registry.js';
 import { CELL_ACTIONS, type ProjectTypeCapabilities } from '../../../shared/project-types.js';
 import { hostCapabilityRegistry, type CapabilityRegistry } from '../../project-types/capabilities.js';
 import { cellCovers } from '../../access/turn-modifiers.js';
+import { libraryGroupCatalog, type BuiltinGroupCatalog } from './group-catalog.js';
 
 /**
  * The consultation server (M11). 2.2.8 (M44 `sf7rtxwi`): a consultation chain is
@@ -207,6 +208,63 @@ export function rowKeptGroups(row: ContextTypeRow): KeepableGroup[] {
   const posture = row.builtinGroups;
   if (posture === 'none') return [];
   return [...new Set(posture.map(builtinGroupOf))];
+}
+
+/**
+ * 2.2.41 (L15 `6jkqb2h4`, M44 `3f5ej79s`) — the row's restorations
+ * (`przywrócenia`): the identifiers it names next to a kept group the file scope
+ * hides, deduplicated, in the row's order. `[]` for `—` and for a row whose
+ * positions are plain groups. The turn hands them to the library in
+ * `autoApproveTools`; a restoration undoes hiding only, never removal.
+ */
+export function rowRestoredTools(row: ContextTypeRow): string[] {
+  const posture = row.builtinGroups;
+  if (posture === 'none') return [];
+  return [...new Set(posture.flatMap((entry) => (typeof entry === 'string' ? [] : entry.restores)))];
+}
+
+/**
+ * 2.2.41 (M44 `8rnqx0vu`, L15 `6jkqb2h4`) — what is wrong with a row's
+ * `Grupy wbudowane` against the library's group catalog, or null:
+ *  - a kept group the file scope hides without at least one restored identifier
+ *    next to it;
+ *  - a restored identifier that does not belong, by the catalog, to the HIDDEN
+ *    group it stands next to — so a restoration next to a group the scope does
+ *    not hide is refused too (restorations exist for hidden groups only);
+ *  - a restoration without a reason.
+ * Names no group and no tool: which group the scope hides and what belongs to
+ * it is the catalog's answer.
+ */
+export function rowRestorationsProblem(row: ContextTypeRow, catalog: BuiltinGroupCatalog): string | null {
+  const posture = row.builtinGroups;
+  if (posture === 'none') return null;
+  const restoresOf = new Map<string, string[]>();
+  for (const entry of posture) {
+    const group = builtinGroupOf(entry);
+    const restores = restoresOf.get(group) ?? [];
+    if (typeof entry !== 'string') {
+      if (typeof entry.reason !== 'string' || entry.reason.trim() === '') {
+        return `keeps the built-in group "${group}" with restorations but without a reason`;
+      }
+      restores.push(...entry.restores);
+    }
+    restoresOf.set(group, restores);
+  }
+  for (const [group, restores] of restoresOf) {
+    const hidden = catalog.hiddenByFileScope(group);
+    if (hidden && restores.length === 0) {
+      return `keeps the built-in group "${group}", which the file scope hides, without naming a restored identifier next to it`;
+    }
+    if (!hidden && restores.length > 0) {
+      return `restores ${restores.map((t) => `"${t}"`).join(', ')} next to the built-in group "${group}", which the file scope does not hide; restorations stand only next to a hidden group`;
+    }
+    const members = new Set(catalog.membersOf(group));
+    const foreign = restores.find((t) => !members.has(t));
+    if (foreign !== undefined) {
+      return `restores "${foreign}" next to the built-in group "${group}", but the library's group catalog does not place it in that group`;
+    }
+  }
+  return null;
 }
 
 /**
@@ -423,6 +481,12 @@ export interface ContextTypeRegistryCheckOptions {
   vocabulary?: CapabilityRegistry;
   /** Where the warnings go; default: `console.warn`. */
   warn?: (message: string) => void;
+  /**
+   * 2.2.41 (M44 `8rnqx0vu`) — the library's group catalog the restorations are
+   * checked against (hidden set + membership); default: the running library's
+   * ({@link libraryGroupCatalog}).
+   */
+  groupCatalog?: BuiltinGroupCatalog;
 }
 
 export class ContextTypeRegistryError extends Error {
@@ -471,6 +535,12 @@ export class ContextTypeRegistryError extends Error {
  * `Wymaga` names only subjects and switches, never a subject in every type
  * ({@link rowCellsProblem}). Two cases are warnings, logged and not thrown
  * ({@link rowCellsWarnings}).
+ *
+ * 2.2.41 (M44 `8rnqx0vu`, L15 `6jkqb2h4`) — every row, too: a kept group the
+ * file scope hides names at least one restored identifier next to it, and each
+ * restored identifier belongs, by the library's group catalog
+ * (`options.groupCatalog`, default the running library's), to the hidden group
+ * it stands next to; a restoration has a reason ({@link rowRestorationsProblem}).
  */
 export function validateContextTypeRegistry(
   /** 2.2.8: type entries — their `capabilities.subjects` + `capabilities.switches`. */
@@ -493,6 +563,14 @@ export function validateContextTypeRegistry(
   for (const row of rows) {
     const cellsProblem = rowCellsProblem(row, vocabulary, operationNames);
     if (cellsProblem) throw new ContextTypeRegistryError(null, `value "${row.value}" ${cellsProblem}`);
+  }
+  // 2.2.41 (M44 `8rnqx0vu`, L15 `6jkqb2h4`): a kept group the file scope hides
+  // carries at least one restoration, and every restored identifier belongs, by
+  // the library's group catalog, to the hidden group it stands next to.
+  const groupCatalog = options.groupCatalog ?? libraryGroupCatalog();
+  for (const row of rows) {
+    const restorationsProblem = rowRestorationsProblem(row, groupCatalog);
+    if (restorationsProblem) throw new ContextTypeRegistryError(null, `value "${row.value}" ${restorationsProblem}`);
   }
   for (const row of rows) {
     for (const message of rowCellsWarnings(row, vocabulary)) warn(message);

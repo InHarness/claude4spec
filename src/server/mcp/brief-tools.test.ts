@@ -18,7 +18,7 @@ import { toolAdmittedByProfile } from '../operations/profile-gate.js';
 import { artifactAddressingShape } from '../operations/addressing.js';
 import { CONTEXT_TYPE_REGISTRY, subagentsFor } from '../services/chat-context.js';
 import { ALL_TOOL_GROUPS } from '@inharness-ai/agent-adapters';
-import { rowKeptGroups, rowSelfPasses } from '../services/context-types/registry.js';
+import { rowKeptGroups, rowRestoredTools, rowSelfPasses } from '../services/context-types/registry.js';
 import type { ContextTypeRow } from '../services/context-types/row.js';
 import { ChatService } from '../services/chat.js';
 import { pinArtifactThread } from '../services/artifact-pin.js';
@@ -1604,6 +1604,10 @@ describe('brief-tools — the get_brief window and the brief catalog rows (2.1.1
       expect(groups, `flag=${flag}`).not.toContain('delegation');
     }
     // A chat thread with the flag off keeps them — the brief's denial is not the project's.
+    // 2.2.41 (M05 `iatop5pj`): chat keeps `shell` together with its restoration
+    // (`Bash`); the group is kept, not removed, so it is not in the denied set.
+    expect(rowRestoredTools(CONTEXT_TYPE_REGISTRY.chat)).toEqual(['Bash']);
+    expect(rowRestoredTools(CONTEXT_TYPE_REGISTRY.codebase_chat)).toEqual([]);
     const chatGroups = resolveAgentToolGroups({ cwd, planMode: false, rowGroups: rowDenied(CONTEXT_TYPE_REGISTRY.chat) });
     for (const g of [...DIRECT_FILESYSTEM_DENY_GROUPS, 'web', 'delegation'] as const) expect(chatGroups).not.toContain(g);
 
