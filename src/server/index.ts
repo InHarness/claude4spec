@@ -73,7 +73,12 @@ import { shadowFileDiffRouter } from './routes/shadow-file-diff.js';
 import { shadowRejectRouter } from './routes/shadow-reject.js';
 import { shadowAcceptRouter } from './routes/shadow-accept.js';
 import { workspaceShadowRepos } from './routes/shadow-repo.js';
-import { setWorkspaceGitServices, workspaceRepoProjectRoots, type GitService } from './services/git.js';
+import {
+  setWorkspaceGitServices,
+  setWorkspaceRepoProjects,
+  workspaceRepoProjectRoots,
+  type GitService,
+} from './services/git.js';
 import { runHostsFromSupervisor } from './runs/run-remote.js';
 import { RemoteAuthService } from './services/remote-auth.js';
 import { remoteAccountRouter } from './routes/remote-account.js';
@@ -513,6 +518,15 @@ export async function startServer(opts: StartOptions): Promise<ServerHandle> {
   // 2.1.199 (M28 `7y1m7skv`, M49 `7xmafzkd`): the commit of the workspace composition tells
   // every project room of its repository by `git:status-changed`, like fetch, sync and push.
   setWorkspaceGitServices(() => liveGitServices());
+  // 2.2.40 (M28 dlxy98m9): every project record of the registry, built or not, for
+  // `listChanges`' groups — named as the workspace list names it.
+  setWorkspaceRepoProjects(() =>
+    (registry.getWorkspace(workspace.name) ?? workspace).projects.map((p) => ({
+      id: p.id,
+      name: readPeerConfigSummary(p.cwd).name ?? p.id,
+      cwd: p.cwd,
+    })),
+  );
   /**
    * 2.2.20 (M28 `88mvpxhp`, M31 `bblc0pf2`): the roots of the workspace's projects for the
    * shadow list's pathspecs. The system roots (kinds with source `code`) of EVERY project

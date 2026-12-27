@@ -31,6 +31,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { configPath } from '../config.js';
+import { canonicalDirPath, isPathWithin } from '../workspace/registry.js';
 import type {
   GitAbortMergeResult,
   GitShadowDeleteResult,
@@ -40,6 +41,7 @@ import type {
   GitChangedFile,
   GitChangeState,
   GitChangesResult,
+  GitChangesGroup,
   GitAheadBehindStatus,
   GitCommitResult,
   GitErrorRecovery,
@@ -862,6 +864,28 @@ let workspaceGitServices: () => readonly GitService[] = () => [];
 /** 2.1.199: wire the git services of the workspace's built projects (see `workspaceGitServices`). */
 export function setWorkspaceGitServices(services: () => readonly GitService[]): void {
   workspaceGitServices = services;
+}
+
+/** 2.2.40 (M28 dlxy98m9): one project record of the workspace registry as `listChanges` groups by it. */
+export interface WorkspaceRepoProject {
+  id: string;
+  /** The name the workspace list shows (`readPeerConfigSummary(cwd).name ?? id`). */
+  name: string;
+  /** The project's directory (`ProjectRecord.cwd`). */
+  cwd: string;
+}
+
+/**
+ * 2.2.40 (M28 dlxy98m9): EVERY project of the workspace registry (built or
+ * not), read per call — `listChanges` picks the ones whose directory has the
+ * repository's root and groups the entries by their directories. Wired by the
+ * process; unwired: no project, every entry lies outside the projects.
+ */
+let workspaceRepoProjects: () => readonly WorkspaceRepoProject[] = () => [];
+
+/** 2.2.40: wire the workspace's project records (see `workspaceRepoProjects`). */
+export function setWorkspaceRepoProjects(projects: () => readonly WorkspaceRepoProject[]): void {
+  workspaceRepoProjects = projects;
 }
 
 /**
@@ -3056,8 +3080,8 @@ export class GitService {
       );
       const total = all.length;
       const kept = all.slice(0, GIT_CHANGES_MAX);
-      // No project source yet: every entry lies outside the repository's projects.
-      return { status: 'ok', groups: [], outsideProjects: kept, total, truncated: total > GIT_CHANGES_MAX };
+      const { groups, outsideProjects } = await groupChangesByProject(root, kept, workspaceRepoProjects());
+      return { status: 'ok', groups, outsideProjects, total, truncated: total > GIT_CHANGES_MAX };
     } catch (err) {
       return { status: 'error', message: errMessage(err).trim() || GIT_CHANGES_READ_FAILED };
     }
@@ -4865,6 +4889,54 @@ const GIT_CHANGES_STATUS_MAX_BUFFER = 64 * 1024 * 1024;
 
 /** Fallback `listChanges` error text when git's message is empty (the result's `message` is never empty). */
 const GIT_CHANGES_READ_FAILED = 'Could not read the repository status.';
+
+/**
+ * 2.2.40 (M28 dlxy98m9, iws4jep8, xruwzcmx, 4j4o409v): the kept `listChanges`
+ * entries cut into the directories of the repository's projects. A project of
+ * the repository is one whose directory has the same repository root as
+ * `root`, compared canonically (`canonicalDirPath`, as M31's nesting test —
+ * symlinks resolved, the file system's letter case); a directory that does not
+ * resolve, or lies in a nested repository or submodule, has another root (or
+ * none) and gets no group. An entry belongs to the project whose canonical
+ * directory contains `root/<path>` (segment-wise `isPathWithin`; a rename by
+ * its target path), else it lies outside the projects. The boundary is the
+ * directory, not the project's roots. Directories and root are canonicalised
+ * once per call; file paths are not (a deleted file no longer exists). Groups
+ * only for projects with ≥1 entry, entries kept in path order, groups
+ * ascending by name then id (UTF-16).
+ */
+async function groupChangesByProject(
+  root: string,
+  entries: readonly GitChangedFile[],
+  projects: readonly WorkspaceRepoProject[],
+): Promise<{ groups: GitChangesGroup[]; outsideProjects: GitChangedFile[] }> {
+  const canonicalRoot = canonicalDirPath(root);
+  const found = await Promise.all(
+    projects.map(async (p) => {
+      try {
+        const where = await projectlessGit.repoRoot(p.cwd);
+        if (where.status !== 'root' || canonicalDirPath(where.root) !== canonicalRoot) return null;
+        return { project: p, dir: canonicalDirPath(p.cwd), files: [] as GitChangedFile[] };
+      } catch {
+        return null;
+      }
+    }),
+  );
+  const repoProjects = found.filter((x): x is NonNullable<typeof x> => x !== null);
+  const outsideProjects: GitChangedFile[] = [];
+  for (const entry of entries) {
+    const abs = path.join(canonicalRoot, entry.path);
+    const owner = repoProjects.find((rp) => isPathWithin(rp.dir, abs));
+    if (owner) owner.files.push(entry);
+    else outsideProjects.push(entry);
+  }
+  const cmp = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
+  const groups: GitChangesGroup[] = repoProjects
+    .filter((rp) => rp.files.length > 0)
+    .map((rp) => ({ projectId: rp.project.id, projectName: rp.project.name, files: rp.files }))
+    .sort((a, b) => cmp(a.projectName, b.projectName) || cmp(a.projectId, b.projectId));
+  return { groups, outsideProjects };
+}
 
 /**
  * 2.2.40 (M28 bvjfzs53): one status code of `git status` (index or working
