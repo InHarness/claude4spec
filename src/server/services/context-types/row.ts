@@ -17,10 +17,12 @@ import type { CellAction } from '../../../shared/project-types.js';
 import type { PromptCompositionDecl } from '../system-prompt/types.js';
 
 /**
- * 2.1.128 (L15 `6jkqb2h4`) — the only built-in groups of the agent library a row
- * may keep. `orchestration`, `product-surface`, `product-files`, `skills`,
- * `mcp-resources` and any group a future library release adds are never kept by
- * a row.
+ * 2.1.128, 2.2.41 (L15 `6jkqb2h4`) — the only built-in groups of the agent
+ * library a row may keep: `shell`, `file-read`, `file-write`, `web` and
+ * `delegation`. `orchestration`, `product-surface`, `mcp-resources`, `skills`
+ * and `product-files`, and any group a future library release adds, are never
+ * kept by a row: in our turns they are always removed (`odebranie`), which
+ * nothing gives back.
  */
 export const KEEPABLE_GROUPS = ['shell', 'file-read', 'file-write', 'web', 'delegation'] as const satisfies readonly ToolGroup[];
 
@@ -28,10 +30,39 @@ export const KEEPABLE_GROUPS = ['shell', 'file-read', 'file-write', 'web', 'dele
 export type KeepableGroup = (typeof KEEPABLE_GROUPS)[number];
 
 /**
- * One posture of the `Grupy wbudowane` column (2.1.128, L15 `6jkqb2h4`): `—`
- * (`'none'`, the core only) or the positive enumeration of the groups the row keeps.
+ * 2.2.41 (L15 `6jkqb2h4`, external `xkyowcpq`) — a kept group with its
+ * restorations (`przywrócenia`), e.g. `shell — przywraca: Bash`. `restores` are
+ * single identifiers of a group the file scope HIDES (`ukrycie`; which group the
+ * scope hides is said by the agent library's group catalog), each belonging, by
+ * that catalog, to `group`; the turn hands them to the library in
+ * `autoApproveTools`, which brings them back to the turn's catalog. A
+ * restoration undoes hiding only, never removal (`odebranie`). `reason` says why
+ * the row keeps the group with these restorations.
  */
-export type BuiltinGroupsPosture = 'none' | readonly KeepableGroup[];
+export interface KeptGroupWithRestores {
+  group: KeepableGroup;
+  restores: readonly string[];
+  reason: string;
+}
+
+/**
+ * 2.2.41 (L15 `6jkqb2h4`) — one position of the `Grupy wbudowane` enumeration:
+ * a kept group alone, or a kept group carrying its restorations and reason
+ * ({@link KeptGroupWithRestores}).
+ */
+export type BuiltinGroupEntry = KeepableGroup | KeptGroupWithRestores;
+
+/** The group a {@link BuiltinGroupEntry} keeps, whichever form it is written in. */
+export function builtinGroupOf(entry: BuiltinGroupEntry): KeepableGroup {
+  return typeof entry === 'string' ? entry : entry.group;
+}
+
+/**
+ * One posture of the `Grupy wbudowane` column (2.1.128, 2.2.41, L15 `6jkqb2h4`):
+ * `—` (`'none'`, the core only) or the positive enumeration of the groups the row
+ * keeps, each position a plain group or a group with its restorations.
+ */
+export type BuiltinGroupsPosture = 'none' | readonly BuiltinGroupEntry[];
 
 /**
  * `Wejście` — the ways a thread of this value comes into being (L15 `6jkqb2h4`):
@@ -147,12 +178,18 @@ export interface ContextTypeRow {
   /** `Postura`. */
   posture: ContextTypePosture;
   /**
-   * `Grupy wbudowane` (2.1.128, L15 `6jkqb2h4`) — the built-in groups this row
-   * KEEPS, a positive enumeration over {@link KEEPABLE_GROUPS}, or `'none'` (`—`):
-   * the core only, the library's tools outside any group, which no policy takes
-   * away. A group the row does not name is taken away. The project's file-access
-   * setting and plan mode take groups away on top of the row (M05 `tpyeltwu`);
-   * the row gives nothing back to them. A row whose `subagent` is not null keeps
+   * `Grupy wbudowane` (2.1.128, 2.2.41, L15 `6jkqb2h4`) — the built-in groups this
+   * row KEEPS, a positive enumeration over {@link KEEPABLE_GROUPS}, or `'none'`
+   * (`—`): the core only, the library's tools outside any group, which no policy
+   * removes. A group the row does not name is removed (`odebranie`); nothing
+   * undoes a removal. A group the file scope hides (`ukrycie`) the row keeps only
+   * together with its restorations (`przywrócenia`, single identifiers of that
+   * group, each belonging to it by the library's group catalog) and a reason —
+   * the {@link KeptGroupWithRestores} form; a restoration undoes hiding only.
+   * The row enumerates its groups regardless of the removals the project's
+   * file-access setting and plan mode add on top of it (M05 `tpyeltwu`); the
+   * row gives nothing back to them. The strength of a removal is the group's
+   * strength in the agent library; the column promises no more. A row whose `subagent` is not null keeps
    * `delegation`; a row with `subagent: null` does not (M44 `8rnqx0vu`).
    * Subagents added to the turn from outside the registry do not change it.
    * One value per row: no row branches on anything else (2.1.106, M44 `k3gkrn09`).

@@ -13,7 +13,7 @@ import { BRIEF_IMPLEMENTATION_ROW } from './rows/brief-implementation.js';
 import { PAGES_READER_ROW } from './rows/pages-reader.js';
 import { PATCH_ROW } from './rows/patch.js';
 import { WORKFLOW_EDITOR_ROW } from './rows/workflow-editor.js';
-import { rowCells, rowRequires, type Cell, type ContextTypeRow, type KeepableGroup } from './row.js';
+import { builtinGroupOf, rowCells, rowRequires, type Cell, type ContextTypeRow, type KeepableGroup } from './row.js';
 import { typeItemsOf } from '../../project-types/registry.js';
 import { CELL_ACTIONS, type ProjectTypeCapabilities } from '../../../shared/project-types.js';
 import { hostCapabilityRegistry, type CapabilityRegistry } from '../../project-types/capabilities.js';
@@ -198,14 +198,15 @@ export function rowSelfPasses(
 
 /**
  * 2.1.128 (L15 `6jkqb2h4`, M44 `3f5ej79s`) — `Grupy wbudowane` as the groups the
- * row KEEPS: `[]` for `—` (the core only), else the row's enumeration. This is the
+ * row KEEPS: `[]` for `—` (the core only), else the group of each position of the
+ * row's enumeration (2.2.41: restorations are not read here). This is the
  * registry's only input to the turn's group policy, which M05 (`tpyeltwu`) composes
  * with the project's file-access setting and plan mode.
  */
 export function rowKeptGroups(row: ContextTypeRow): KeepableGroup[] {
   const posture = row.builtinGroups;
   if (posture === 'none') return [];
-  return [...new Set(posture)];
+  return [...new Set(posture.map(builtinGroupOf))];
 }
 
 /**
