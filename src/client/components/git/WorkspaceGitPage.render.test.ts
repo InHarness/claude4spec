@@ -6,6 +6,9 @@
  * toasts, the `busy` hint and the `git-sync-recover` window on a push error,
  * History (at most 50 commits), the states `git-no-repo` and
  * `git-history-empty`; every call goes to the unprefixed `/api/git/*`.
+ * 2.2.40: the „Changed files” section (`GET /api/git/changes`) with its
+ * project groups, „Outside projects”, truncation and the `git-changes-error`
+ * state.
  *
  * The page and its hooks are rendered; only the network (`fetch`), the modal
  * facade and the project reload are stubbed.
@@ -35,7 +38,12 @@ vi.mock('../../ui/events.js', async () => {
   };
 });
 
-import { GIT_HISTORY_EMPTY_MESSAGE, GIT_NO_REPO_MESSAGE, WorkspaceGitPage } from './WorkspaceGitPage.js';
+import {
+  GIT_CHANGES_ERROR_FALLBACK,
+  GIT_HISTORY_EMPTY_MESSAGE,
+  GIT_NO_REPO_MESSAGE,
+  WorkspaceGitPage,
+} from './WorkspaceGitPage.js';
 import { workspaceRouteInvalidationsFor } from '../../hooks/useWorkspaceEventRooms.js';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -44,6 +52,9 @@ const REPO = '/work';
 
 let status: Record<string, unknown>;
 let commits: Array<{ sha: string; authorName: string; authoredAt: string; subject: string }>;
+let changes: Record<string, unknown>;
+/** How `/api/git/changes` answers: the `changes` body, an HTTP error or a network rejection. */
+let changesMode: 'ok' | 'http-error' | 'network-error';
 let answers: Record<string, unknown>;
 let requests: Array<{ url: string; method: string }>;
 let toasts: Array<{ variant: string; message: string }>;
@@ -101,6 +112,25 @@ beforeEach(() => {
     lastFetchedAt: new Date(Date.now() - 5 * 60_000).toISOString(),
   };
   commits = [commit(0), commit(1)];
+  changes = {
+    detected: true,
+    error: null,
+    groups: [
+      {
+        projectId: 'alpha',
+        projectName: 'Alpha',
+        files: [
+          { path: 'alpha/a.md', index: 'modified', worktree: 'unmodified' },
+          { path: 'alpha/new.md', index: 'renamed', worktree: 'modified', origPath: 'alpha/old.md' },
+        ],
+      },
+      { projectId: 'beta', projectName: 'Beta', files: [{ path: 'beta/b.md', index: 'unmodified', worktree: 'untracked' }] },
+    ],
+    outsideProjects: [{ path: 'workspace.json', index: 'unmodified', worktree: 'modified' }],
+    total: 4,
+    truncated: false,
+  };
+  changesMode = 'ok';
   answers = {};
   requests = [];
   toasts = [];
@@ -112,6 +142,11 @@ beforeEach(() => {
       requests.push({ url: String(url), method: init?.method ?? 'GET' });
       if (url === '/api/git/status') return json(status);
       if (url === '/api/git/log') return json({ commits });
+      if (url === '/api/git/changes') {
+        if (changesMode === 'network-error') throw new TypeError('Failed to fetch');
+        if (changesMode === 'http-error') return json({ error: { code: 'INTERNAL', message: 'boom' } }, 500);
+        return json(changes);
+      }
       if (url in answers) return json(answers[url]);
       return json({});
     }),
@@ -266,5 +301,162 @@ describe('/workspace/git — the GIT page (ui-view workspace-git, 2.1.158)', () 
   it('[section:8i5qf0xx] the workspace route maps git:status-changed to git-status, git-log, git-shadows and git-changes', () => {
     const keys = workspaceRouteInvalidationsFor('git:status-changed');
     expect(keys).toEqual(expect.arrayContaining([['git-status'], ['git-log'], ['git-shadows'], ['git-changes']]));
+  });
+});
+
+describe('/workspace/git — the „Changed files” section (M28 8i5qf0xx, 2.2.40)', () => {
+  const section = () => host.querySelector('[data-git-changes]');
+
+  it('[entity:workspace-git] reads the unprefixed /api/git/changes and stands between the repository state and the actions', async () => {
+    await mount();
+    expect(count('/api/git/changes')).toBeGreaterThan(0);
+    const s = section()!;
+    expect(s.querySelector('h2')?.textContent).toBe('Changed files');
+    const order = Array.from(host.querySelectorAll('[data-git-repo-state], [data-git-changes], [data-git-actions], [data-git-history]')).map(
+      (el) => (el.hasAttribute('data-git-repo-state') ? 'state' : el.hasAttribute('data-git-changes') ? 'changes' : el.hasAttribute('data-git-actions') ? 'actions' : 'history'),
+    );
+    expect(order).toEqual(['state', 'changes', 'actions', 'history']);
+    const groups = Array.from(s.querySelectorAll('[data-git-changes-group]')).map((g) => g.getAttribute('data-git-changes-group'));
+    expect(groups).toEqual(['alpha', 'beta']);
+    const alpha = s.querySelector('[data-git-changes-group="alpha"]')!;
+    expect(alpha.tagName).toBe('DETAILS');
+    expect((alpha as HTMLDetailsElement).open).toBe(true);
+    expect(alpha.querySelector('[data-git-changes-group-title]')?.textContent).toBe('Alpha (2)');
+    const renamed = alpha.querySelector('[data-git-changes-file="alpha/new.md"]')!;
+    expect(renamed.textContent).toContain('← alpha/old.md');
+    const labels = (path: string) =>
+      Array.from(s.querySelectorAll(`[data-git-changes-file="${path}"] [data-git-changes-label]`)).map((l) => l.textContent);
+    expect(labels('alpha/a.md')).toEqual(['staged: modified']);
+    expect(labels('alpha/new.md')).toEqual(['staged: renamed', 'not staged: modified']);
+    expect(labels('beta/b.md')).toEqual(['untracked']);
+    expect(labels('workspace.json')).toEqual(['not staged: modified']);
+    expect(s.querySelector('[data-git-changes-file] a, [data-git-changes-file] button')).toBeNull();
+    expect(host.querySelector('[data-git-changes-truncated]')).toBeNull();
+  });
+
+  it('[entity:workspace-git] a conflicted entry shows only „conflict”', async () => {
+    changes = {
+      ...changes,
+      groups: [],
+      outsideProjects: [{ path: 'c.md', index: 'unmerged', worktree: 'unmerged' }],
+      total: 1,
+    };
+    await mount();
+    const labels = Array.from(host.querySelectorAll('[data-git-changes-file="c.md"] [data-git-changes-label]')).map((l) => l.textContent);
+    expect(labels).toEqual(['conflict']);
+  });
+
+  it('[ac:ac-link-releases-grupy-projektu-w-sekcji] the „Releases →” link of a project group leads to /p/<project-id>/releases of that project', async () => {
+    await mount();
+    for (const id of ['alpha', 'beta']) {
+      const link = host.querySelector<HTMLAnchorElement>(`[data-git-changes-group="${id}"] [data-git-changes-releases]`)!;
+      expect(link.getAttribute('href')).toBe(`/p/${id}/releases`);
+      expect(link.textContent).toBe('Releases →');
+      expect(link.getAttribute('title')).toBe('Only files in release roots go into a release');
+      expect(link.getAttribute('target')).toBeNull();
+    }
+  });
+
+  it('[ac:ac-grupa-outside-projects-w-sekcji-chang] the „Outside projects” group has no link', async () => {
+    await mount();
+    const outside = host.querySelector('[data-git-changes-outside]')!;
+    expect(outside.querySelector('[data-git-changes-group-title]')?.textContent).toBe('Outside projects (1)');
+    expect(outside.querySelector('a')).toBeNull();
+    expect(outside.querySelector('[data-git-changes-releases]')).toBeNull();
+    const groups = Array.from(section()!.querySelectorAll('details'));
+    expect(groups[groups.length - 1]).toBe(outside);
+  });
+
+  it('[ac:ac-projekt-bez-niezacommitowanych-plikow] a project without uncommitted files has no group in the section', async () => {
+    changes = {
+      ...changes,
+      groups: [
+        { projectId: 'alpha', projectName: 'Alpha', files: [{ path: 'alpha/a.md', index: 'modified', worktree: 'unmodified' }] },
+        { projectId: 'empty', projectName: 'Empty', files: [] },
+      ],
+      outsideProjects: [],
+      total: 1,
+    };
+    await mount();
+    expect(host.querySelector('[data-git-changes-group="alpha"]')).not.toBeNull();
+    expect(host.querySelector('[data-git-changes-group="empty"]')).toBeNull();
+    expect(host.querySelector('[data-git-changes-group="beta"]')).toBeNull();
+    expect(host.querySelector('[data-git-changes-outside]')).toBeNull();
+  });
+
+  it('[ac:ac-przy-truncated-true-pod-lista-sekcji] at `truncated: true` the number of the omitted entries stands under the list', async () => {
+    changes = { ...changes, total: 1004, truncated: true };
+    await mount();
+    const note = host.querySelector('[data-git-changes-truncated]')!;
+    expect(note.textContent).toBe('1000 more files not shown');
+    const s = section()!;
+    expect(s.lastElementChild).toBe(note);
+  });
+
+  it('[entity:workspace-git] one omitted entry keeps the same sentence', async () => {
+    changes = { ...changes, total: 5, truncated: true };
+    await mount();
+    expect(host.querySelector('[data-git-changes-truncated]')?.textContent).toBe('1 more files not shown');
+  });
+
+  it('[ac:ac-strona-git-przy-total-0-nie-pokazuje] at `total: 0` and `error: null` the page shows no „Changed files” section, even when dirty', async () => {
+    changes = { detected: true, error: null, groups: [], outsideProjects: [], total: 0, truncated: false };
+    status = { ...status, isDirty: true };
+    await mount();
+    expect(count('/api/git/changes')).toBeGreaterThan(0);
+    expect(section()).toBeNull();
+    expect(host.querySelector('[data-git-state="git-changes-error"]')).toBeNull();
+    expect(host.querySelector('[data-git-repo-state]')).not.toBeNull();
+  });
+
+  it('[entity:workspace-git] `detected: false` in the changes response shows no section', async () => {
+    changes = { detected: false, error: null, groups: [], outsideProjects: [], total: 0, truncated: false };
+    await mount();
+    expect(section()).toBeNull();
+    expect(host.querySelector('[data-git-state="git-changes-error"]')).toBeNull();
+  });
+
+  it('[entity:workspace-git] without a repository the changes are not read', async () => {
+    status = { detected: false, rootPath: null, remoteUrl: null, branch: null, isDirty: false, ahead: null, behind: null, lastFetchedAt: null };
+    await mount();
+    expect(count('/api/git/changes')).toBe(0);
+    expect(host.querySelector('[data-git-state="git-no-repo"]')).not.toBeNull();
+  });
+
+  it('[ac:ac-blad-odczytu-listy-niezacommitowanych] a response with a non-empty `error` shows the state git-changes-error', async () => {
+    changes = { detected: true, error: 'fatal: index file corrupt', groups: [], outsideProjects: [], total: 0, truncated: false };
+    await mount();
+    const alert = host.querySelector('[data-git-state="git-changes-error"]')!;
+    expect(alert.getAttribute('role')).toBe('alert');
+    expect(alert.textContent).toBe('fatal: index file corrupt');
+    expect(section()).toBeNull();
+  });
+
+  it('[ac:ac-blad-odczytu-listy-niezacommitowanych] a rejected request (network or HTTP) shows the state git-changes-error', async () => {
+    changesMode = 'network-error';
+    await mount();
+    let alert = host.querySelector('[data-git-state="git-changes-error"]')!;
+    expect(alert.getAttribute('role')).toBe('alert');
+    expect(alert.textContent).toBe('Failed to fetch');
+
+    act(() => root.unmount());
+    qc.clear();
+    root = createRoot(host);
+    changesMode = 'http-error';
+    await mount();
+    alert = host.querySelector('[data-git-state="git-changes-error"]')!;
+    expect(alert.getAttribute('role')).toBe('alert');
+    expect(alert.textContent?.length).toBeGreaterThan(0);
+    expect(section()).toBeNull();
+    expect(GIT_CHANGES_ERROR_FALLBACK).toBe('Could not read the changed files.');
+  });
+
+  it('[ac:ac-przy-bledzie-odczytu-listy-niezacommi] at a failed read of the list the History section still shows the commits', async () => {
+    changesMode = 'network-error';
+    await mount();
+    expect(host.querySelector('[data-git-state="git-changes-error"]')).not.toBeNull();
+    expect(host.querySelectorAll('[data-git-history-list] [data-git-commit]').length).toBe(2);
+    expect(host.querySelector('[data-git-repo-state]')).not.toBeNull();
+    expect(action('fetch')).not.toBeNull();
   });
 });

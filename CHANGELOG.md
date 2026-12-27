@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **Changed files on the GIT page.** The workspace's GIT page lists the uncommitted files of the repository per project, between the repository state and the actions: one collapsible group per project with files, with a „Releases →” link to that project's releases list, then „Outside projects” without a link, and „N more files not shown” when the list is cut at 1000 entries. The list refreshes on `git:status-changed` and when the window regains focus; a failed read shows an error in place of the section while the rest of the page keeps working. New read-only endpoint `GET /api/git/changes` (M28), which takes no repository lock and creates no `index.lock`.
+
 ## [2.2.34] - 2026-12-25
 
 Covers 2.1.200–2.2.34: the intermediate versions were never published to npm.

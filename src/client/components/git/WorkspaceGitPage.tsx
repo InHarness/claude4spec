@@ -1,8 +1,17 @@
 import { useState, type ReactNode } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { GitBranch, Loader2 } from 'lucide-react';
-import type { GitCommitSummary, GitFetchResponse, GitPushResponse, GitStatusResponse } from '../../../shared/git.js';
+import type {
+  GitChangedFile,
+  GitChangesResponse,
+  GitCommitSummary,
+  GitFetchResponse,
+  GitPushResponse,
+  GitStatusResponse,
+} from '../../../shared/git.js';
 import { useGitStatus } from '../../hooks/useGitStatus.js';
+import { useGitChanges } from '../../hooks/useGitChanges.js';
+import { projectReleasesHref } from '../workflow-runs/WorkflowRunPlace.js';
 import { useGitFetch, useGitPush, useGitSync } from '../../hooks/useGitRemoteOps.js';
 import { gitApi } from '../../lib/git-api.js';
 import { GIT_LOG_KEY } from '../../lib/git-ws.js';
@@ -16,6 +25,10 @@ export const GIT_HISTORY_EMPTY_MESSAGE = 'No commits yet.';
 /** History shows at most this many commits (ui-view `workspace-git` → „History”). */
 export const GIT_HISTORY_LIMIT = 50;
 export const PUSHED_TOAST = 'Pushed to the remote';
+/** Fallback text of the `git-changes-error` state (ui-view `workspace-git` → `states`). */
+export const GIT_CHANGES_ERROR_FALLBACK = 'Could not read the changed files.';
+/** Tooltip of a project group's „Releases →” link (M28 8i5qf0xx, ui-view `workspace-git`). */
+export const GIT_CHANGES_RELEASES_TITLE = 'Only files in release roots go into a release';
 
 type GitAction = 'fetch' | 'sync' | 'push';
 
@@ -76,7 +89,13 @@ const hasUpstream = (s: GitStatusResponse) => s.branch !== null && s.ahead !== n
  * workspace's repository, a WORKSPACE route (`/workspace/git`): its state
  * (branch or „detached HEAD”, Uncommitted changes / Clean, remote, root,
  * ahead/behind, „Last fetched …”), the actions Fetch, `Sync ↓N` and
- * `Push ↑N`, and History (at most 50 commits of the current branch). While an
+ * `Push ↑N`, and History (at most 50 commits of the current branch).
+ * 2.2.40: between the state and the actions stands „Changed files” — the
+ * uncommitted files per project (`["git-changes"]`, `GET /api/git/changes`),
+ * each project group linking „Releases →” to `/p/<id>/releases`, then
+ * „Outside projects” without a link; absent at `detected: false` or `total: 0`,
+ * and a failed read is the state `git-changes-error` while the rest of the
+ * page keeps working. While an
  * operation runs every action is blocked and the running one spins; `busy` is
  * a hint at the action. A sync that moved HEAD reloads no document — the toast
  * shows at once and the keys refresh (`useGitSync({ workspaceRoute })`).
@@ -91,6 +110,7 @@ export function WorkspaceGitPage() {
     queryFn: () => gitApi.log(),
     enabled: detected,
   });
+  const changesQuery = useGitChanges({ enabled: detected });
 
   const [hint, setHint] = useState<{ action: GitAction; text: string } | null>(null);
   const apply = (action: GitAction, outcome: GitUiOutcome) => {
@@ -168,6 +188,7 @@ export function WorkspaceGitPage() {
     body = (
       <>
         <RepoState status={status} />
+        <ChangedFiles data={changesQuery.data} error={changesQuery.error} />
         {actions.length > 0 && (
           <div className="flex flex-wrap items-start gap-2" data-git-actions>
             {actions.map(({ action, label }) => (
@@ -249,6 +270,117 @@ function RepoState({ status }: { status: GitStatusResponse }) {
       {status.lastFetchedAt !== null && (
         <div className="text-[12px]" style={{ color: 'var(--c-subtle)' }} data-git-last-fetched>
           Last fetched {formatRelative(status.lastFetchedAt, Date.now(), { fallback: '—' })}
+        </div>
+      )}
+    </section>
+  );
+}
+
+/** The labels of one entry (brief assumption 4): `conflict` for unmerged, `untracked`, `staged:` / `not staged:`. */
+function changeLabels(f: GitChangedFile): string[] {
+  if (f.index === 'unmerged' || f.worktree === 'unmerged') return ['conflict'];
+  if (f.worktree === 'untracked') return ['untracked'];
+  const labels: string[] = [];
+  if (f.index !== 'unmodified') labels.push(`staged: ${f.index}`);
+  if (f.worktree !== 'unmodified') labels.push(`not staged: ${f.worktree}`);
+  return labels;
+}
+
+function ChangedFileList({ files }: { files: GitChangedFile[] }) {
+  return (
+    <ul className="flex flex-col pl-5">
+      {files.map((f) => (
+        <li
+          key={f.path}
+          className="flex flex-wrap items-baseline gap-2 py-0.5"
+          data-git-changes-file={f.path}
+        >
+          <span className="font-mono text-[12px]" style={{ color: 'var(--c-ink)' }} data-git-changes-path>
+            {f.path}
+          </span>
+          {f.origPath !== undefined && (
+            <span className="font-mono text-[12px]" style={{ color: 'var(--c-subtle)' }} data-git-changes-orig>
+              ← {f.origPath}
+            </span>
+          )}
+          {changeLabels(f).map((label) => (
+            <span
+              key={label}
+              className="rounded px-1.5 py-0.5 text-[11px]"
+              style={{ background: 'var(--c-line)', color: 'var(--c-muted)' }}
+              data-git-changes-label
+            >
+              {label}
+            </span>
+          ))}
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+/**
+ * 2.2.40 (M28 8i5qf0xx, ui-view `workspace-git` „Changed files”) — the
+ * uncommitted files of the repository per project. Renders nothing during the
+ * first load, at `detected: false` or at `total: 0` with `error: null`
+ * (regardless of `isDirty`); an `error` in the response or a failed request is
+ * the state `git-changes-error`. Entries are not clickable.
+ */
+function ChangedFiles({ data, error }: { data: GitChangesResponse | undefined; error: Error | null }) {
+  const failure = error ? error.message || GIT_CHANGES_ERROR_FALLBACK : data?.error ? data.error : null;
+  if (failure !== null) {
+    return (
+      <div
+        role="alert"
+        className="text-[12.5px]"
+        style={{ color: 'var(--c-danger, #b42318)' }}
+        data-git-state="git-changes-error"
+      >
+        {failure}
+      </div>
+    );
+  }
+  if (!data || !data.detected || data.total === 0) return null;
+  const groups = data.groups.filter((g) => g.files.length > 0);
+  const shown = groups.reduce((n, g) => n + g.files.length, 0) + data.outsideProjects.length;
+  const summary = { color: 'var(--c-ink)' } as const;
+  return (
+    <section className="flex flex-col gap-2 text-[13px]" data-git-changes>
+      <h2 className="text-[14px] font-semibold" style={{ color: 'var(--c-ink)' }}>
+        Changed files
+      </h2>
+      {groups.map((g) => (
+        <details key={g.projectId} open data-git-changes-group={g.projectId}>
+          <summary className="cursor-pointer" style={summary}>
+            <span className="font-medium" data-git-changes-group-title>
+              {g.projectName} ({g.files.length})
+            </span>{' '}
+            <a
+              href={projectReleasesHref(g.projectId)}
+              title={GIT_CHANGES_RELEASES_TITLE}
+              className="ml-2 text-[12px] underline"
+              style={{ color: 'var(--c-muted)' }}
+              data-git-changes-releases
+            >
+              Releases →
+            </a>
+          </summary>
+          <ChangedFileList files={g.files} />
+        </details>
+      ))}
+      {data.outsideProjects.length > 0 && (
+        <details open data-git-changes-outside>
+          <summary className="cursor-pointer" style={summary}>
+            <span className="font-medium" data-git-changes-group-title>
+              Outside projects ({data.outsideProjects.length})
+            </span>
+          </summary>
+          <ChangedFileList files={data.outsideProjects} />
+        </details>
+      )}
+      {data.truncated && (
+        <div className="text-[12px]" style={{ color: 'var(--c-subtle)' }} data-git-changes-truncated>
+          {Math.max(0, data.total - shown)} more files not shown
         </div>
       )}
     </section>
