@@ -8470,6 +8470,84 @@ describe('runAgentTurn — unenforceable deny group delivered by the adapter (2.
 });
 
 /**
+ * 2.2.41 (brief 9.3, form 2 — the server half; M05 `bm9htlri`, M53 `ie5g78h8`):
+ * a tool-policy refusal the adapter DELIVERS reaches the client over the real
+ * route. The real `POST /api/chat` SSE handler, the real `runAgentTurn`; only
+ * `createAdapter` is substituted, so `execute()` delivers
+ * `{ type: 'error', error: new AdapterToolPolicyError(...) }` — the 0.21.0
+ * refusal of a kept `shell` the soft file scope hides without a restoration.
+ *
+ * The unenforceable list and the message are the ones recorded on the real
+ * 0.21.0 library in `services/agent-adapter-stream.contract.test.ts`; the hook
+ * test (`client/chat/useChat.turn-state.test.ts`) feeds the same text.
+ */
+describe('POST /api/chat — a delivered tool-policy refusal on the wire (2.2.41, brief 9.3)', () => {
+  /** Recorded on 0.21.0 (contract test, brief 9.3). */
+  const RECORDED_UNENFORCEABLE: string[] = [];
+  const RECORDED_MESSAGE = 'tool policy not enforceable on this architecture: unknown group';
+
+  type Frame = { event: string; data: Record<string, unknown> };
+  const parseFrames = (body: string): Frame[] => {
+    const frames: Frame[] = [];
+    let name: string | null = null;
+    for (const line of body.split('\n')) {
+      if (line.startsWith('event: ')) name = line.slice('event: '.length).trim();
+      else if (line.startsWith('data: ') && name) {
+        frames.push({ event: name, data: JSON.parse(line.slice('data: '.length)) });
+        name = null;
+      }
+    }
+    return frames;
+  };
+
+  it('the HTTP stream carries exactly one SSE error with code TOOL_POLICY_REFUSED and the recorded text, then done; no assistant message is persisted', async () => {
+    hoisted.events = [
+      { type: 'adapter_ready', adapter: 'claude-code', sdkConfig: {} },
+      {
+        type: 'error',
+        error: new AdapterToolPolicyError('claude-code', {
+          unenforceable: RECORDED_UNENFORCEABLE as ToolGroup[],
+          unknownGroups: [],
+          enforceable: [],
+        }),
+        phase: 'init',
+      },
+    ];
+    const { default: express } = await import('express');
+    const { default: request } = await import('supertest');
+    const { chatRouter } = await import('./chat.js');
+    const { deps, messages } = makeDeps();
+    const thread = makeInput().thread;
+    const cs = deps.chatService as unknown as Record<string, unknown>;
+    cs.getThreadMeta = (id: string) => (id === thread.id ? thread : null);
+    cs.updateThreadSettings = () => thread;
+    cs.clearQueued = () => [];
+    (deps as unknown as Record<string, unknown>).agentCredentialService = { getDecrypted: () => null };
+    const app = express().use(express.json()).use('/api/chat', chatRouter(deps));
+
+    const res = await request(app).post('/api/chat').send({ prompt: 'hi', threadId: thread.id, model: 'opus-5.5' });
+    expect(res.status).toBe(200);
+    expect(res.headers['content-type']).toMatch(/text\/event-stream/);
+    const frames = parseFrames(res.text);
+    const names = frames.map((f) => f.event);
+
+    // Exactly one `error`, with the refusal code and the recorded text — then `done`, last.
+    const errors = frames.filter((f) => f.event === 'error');
+    expect(errors).toHaveLength(1);
+    expect(errors[0]!.data).toMatchObject({ type: 'error', code: 'TOOL_POLICY_REFUSED', error: RECORDED_MESSAGE });
+    expect(names.filter((n) => n === 'done')).toEqual(['done']);
+    expect(names.slice(-2)).toEqual(['error', 'done']);
+    // No content reached the client, and no assistant message was written.
+    const CONTENT = ['text_delta', 'thinking', 'assistant_message', 'tool_use', 'tool_result', 'result', 'warning', 'adapter_ready'];
+    expect(names.filter((n) => CONTENT.includes(n))).toEqual([]);
+    expect(messages.some((m) => m.role === 'assistant')).toBe(false);
+    expect(messages.filter((m) => m.role !== 'user')).toEqual([]);
+    // The frame names in order — what the hook test replays.
+    expect(names).toEqual(['connected', 'error', 'done']);
+  });
+});
+
+/**
  * 2.1.118 (M05, unit ac-m05-stream) — the after-turn queue check, driven
  * through the REAL `chat_queued_message` statements: the decision point is the
  * exhaustion of the adapter generator, never a `result` event.

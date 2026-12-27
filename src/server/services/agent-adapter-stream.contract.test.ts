@@ -387,6 +387,72 @@ describe('agent-adapters 0.21.0 — turn catalog matrix under both path scopes (
 });
 
 /**
+ * 2.2.41 (brief 9.3; M05 `bm9htlri`, inharness `xkyowcpq`, `o6q60z0m`) — the NEW
+ * 0.21.0 refusal, provoked on the real library and its text recorded: a
+ * `claude-code` turn under a soft, non-empty file scope that KEEPS `shell`
+ * (the `chat` row) but does not restore anything through `autoApproveTools`.
+ * The host probe cannot see it (it is asked about removed groups only), so the
+ * adapter delivers it as an `error` event, and `agent-turn.ts` maps it to
+ * `TOOL_POLICY_REFUSED` with `… ${err.unenforceable.join(', ') || 'unknown group'}`.
+ *
+ * `RECORDED_TOOL_POLICY_REFUSAL_*` pin what 0.21.0 actually produces; the route
+ * test (`agent-turn.test.ts`, POST /api/chat) and the hook test
+ * (`useChat.turn-state.test.ts`) feed the same text, copied verbatim (a test
+ * file is not imported by another one).
+ */
+const RECORDED_TOOL_POLICY_REFUSAL_UNENFORCEABLE: readonly string[] = [];
+const RECORDED_TOOL_POLICY_REFUSAL_MESSAGE = 'tool policy not enforceable on this architecture: unknown group';
+
+describe('agent-adapters 0.21.0 — a kept, scope-hidden group without restoration is refused (brief 9.3)', () => {
+  it('delivers AdapterToolPolicyError on the first next(); its unenforceable list and the TOOL_POLICY_REFUSED text are pinned', async () => {
+    const { chat } = CONTEXT_TYPE_REGISTRY;
+    const keepToolGroups = rowKeptGroups(chat);
+    expect(keepToolGroups).toContain('shell');
+    const adapter = createAdapter('claude-code');
+    const stream = adapter
+      .execute({
+        prompt: 'hi',
+        systemPrompt: '',
+        model: 'opus-5.5',
+        cwd: process.cwd(),
+        allowedPaths: [],
+        disallowedPaths: [`${process.cwd()}/secret`],
+        keepToolGroups,
+        planMode: false,
+        // Off, and no `subagents` passed: `subagentsExclusive: true` without
+        // definitions is a refusal of its own (0.21.0), which would blur the one
+        // recorded here.
+        subagentsExclusive: false,
+        // The task-tracking core only — no restoration of the hidden `shell`.
+        autoApproveTools: [...CLAUDE_CODE_TASK_TRACKING_TOOLS],
+      } as unknown as RuntimeExecuteParams)
+      [Symbol.asyncIterator]() as AsyncIterator<StreamEvent>;
+    let first: IteratorResult<StreamEvent>;
+    try {
+      first = await stream.next();
+    } finally {
+      adapter.abort();
+      await stream.return?.();
+    }
+    expect(first.done).toBe(false);
+    const event = first.value;
+    expect(event).toMatchObject({ type: 'error' });
+    expect(event.error).toBeInstanceOf(AdapterToolPolicyError);
+    const err = event.error as AdapterToolPolicyError;
+    expect([...err.unenforceable]).toEqual([...RECORDED_TOOL_POLICY_REFUSAL_UNENFORCEABLE]);
+    // The text `agent-turn.ts` builds from it (not reworded here, no label added).
+    const message = `tool policy not enforceable on this architecture: ${err.unenforceable.join(', ') || 'unknown group'}`;
+    expect(message).toBe(RECORDED_TOOL_POLICY_REFUSAL_MESSAGE);
+    // Finding (brief 9.3): 0.21.0 names the refused group only in its own
+    // `message`, never in `unenforceable` (nor in `unknownGroups`), so the user
+    // sees `unknown group`. Recorded, not worked around here.
+    expect([...err.unknownGroups]).toEqual([]);
+    expect(err.message).toContain('cannot keep `shell`');
+    expect(err.message).toContain('`autoApproveTools` restores no identifier of it');
+  });
+});
+
+/**
  * The library's delivery of an unenforceable group — background for the probe
  * above, which refuses the turn before the adapter is ever asked to run.
  */

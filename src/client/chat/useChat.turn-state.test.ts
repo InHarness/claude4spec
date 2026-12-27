@@ -566,6 +566,54 @@ describe('turn indicators and hold endings', () => {
     expect(hook.busyIndicator).toBe('none');
   });
 
+  /**
+   * 2.2.41 (brief 9.3, form 2 — the client half; M53 `ie5g78h8`, M05 `bm9htlri`):
+   * the HTTP body the real `POST /api/chat` route writes for a delivered 0.21.0
+   * tool-policy refusal (`connected`, one `error` TOOL_POLICY_REFUSED, `done`,
+   * then the response ends — pinned in `server/routes/agent-turn.test.ts`),
+   * fed as ONE raw chunk through the real client stream parser. The text is the
+   * one recorded on the real 0.21.0 library (`agent-adapter-stream.contract.test.ts`):
+   * its `unenforceable` list is empty, so the message reads `unknown group`.
+   * No `ERROR_NAME_LABEL` entry, no rewording — the toast is the message as sent.
+   */
+  it('the 0.21.0 refusal stream of POST /api/chat (connected, one TOOL_POLICY_REFUSED error, done) shows the toast "Turn refused — tool policy not enforceable on this architecture: …"', async () => {
+    const RECORDED_MESSAGE = 'tool policy not enforceable on this architecture: unknown group';
+    const frame = (event: string, data: unknown) => `event: ${event}\ndata: ${JSON.stringify(data)}\n\n`;
+    const body =
+      frame('connected', { type: 'connected', requestId: 'r1', threadId: 't1' }) +
+      frame('error', { type: 'error', error: RECORDED_MESSAGE, code: 'TOOL_POLICY_REFUSED' }) +
+      frame('done', { type: 'done' });
+    routes[CHAT_ENDPOINTS.chat] = () => ({
+      ok: true,
+      status: 200,
+      body: new ReadableStream<Uint8Array>({
+        start(c) {
+          c.enqueue(new TextEncoder().encode(body));
+          c.close();
+        },
+      }),
+    });
+    await mount(baseOpts());
+    await send();
+    await act(async () => {
+      await flush();
+    });
+
+    const refused = toasts.filter((t) => t.variant === 'error');
+    expect(refused).toEqual([
+      expect.objectContaining({
+        variant: 'error',
+        message: 'Turn refused — tool policy not enforceable on this architecture: unknown group',
+      }),
+    ]);
+    expect(refused[0]!.message.startsWith('Turn refused — tool policy not enforceable on this architecture: ')).toBe(true);
+    // Not a silent or hanging turn.
+    expect(hook.isStreaming).toBe(false);
+    expect(streamingBubbleVisible(hook)).toBe(false);
+    expect(hook.turnStartedAt).toBeNull();
+    expect(hook.busyIndicator).toBe('none');
+  });
+
   it('[ac:ac-przy-503-agent-unavailable-z-powodu-b] on AGENT_UNAVAILABLE for a missing CLI the overlay shows "Claude CLI not found or not logged in. Run `claude login` first."', async () => {
     const turn = sse();
     routes[CHAT_ENDPOINTS.chat] = () => stream(turn);
