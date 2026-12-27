@@ -1127,22 +1127,17 @@ describe('runAgentTurn — the native Skill tool in the main turn and in a nativ
   });
 
   /**
-   * ASSUMPTION:dev-0015 — "outside plan mode" with the project's
-   * `disableDirectFilesystemAccess` off: that setting (default on) denies `shell`
-   * for the whole thread, which drops `Skill` with it, plan mode or not.
+   * 2.2.41: `ac-pod-plan-mode-narzedzie-skill-jest-ni-2` (Skill present outside plan
+   * mode) is deprecated. With the library's 0.21.0 catalog `Skill` is gone from the
+   * main turn outside plan mode too — also in a chat turn that keeps `shell` (with
+   * unlocked file access), where only the restored `Bash` returns.
    */
-  it('[ac:ac-pod-plan-mode-narzedzie-skill-jest-ni-2] outside plan mode the native Skill tool is present in the main turn\'s tool catalog', async () => {
+  it('[ac:ac-poza-trybem-planu-narzedzie-skill-jes] outside plan mode the native Skill tool is absent from the main turn\'s tool catalog', async () => {
     const exec = await runTurn(false, false);
     expect(exec?.planMode).toBe(false);
-    // 2.1.128: only the groups no row keeps are denied; `shell`, which carries `Skill`, stays.
     expect(exec?.keepToolGroups as string[]).toContain('shell');
     expect(turnDeniedGroups(exec)).not.toContain('shell');
-    expect(buildClaudeCodeToolPolicy([])).toBeUndefined();
-    expect(mainTurnCatalog(exec)).toContain('Skill');
-    // No per-name block of `Skill` either: the policy for any non-shell group keeps it.
-    const nonShell = buildClaudeCodeToolPolicy(['web']);
-    expect(nonShell?.allow).toContain('Skill');
-    expect(nonShell?.deny).not.toContain('Skill');
+    expect(mainTurnCatalog(exec)).not.toContain('Skill');
   });
 
   /**
