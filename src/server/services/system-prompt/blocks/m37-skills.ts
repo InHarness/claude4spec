@@ -21,29 +21,24 @@ import type { BindingSkill } from '../../skill-registry.js';
  *
  * The two prohibitions — never `Skill()`, never `Read` — are about tools this
  * block does not own, so they cannot live in `load_skill_file`'s own description.
- * The native `Skill` tool stays in the toolset and the SDK discovers skills of its
- * own through `settingSources` (`~/.claude/skills`), so without this line the
- * model has two channels to one concept, one of which reaches a different set of
- * documents.
+ * The SDK still discovers skills of its own through `settingSources`
+ * (`.claude/skills`, `~/.claude/skills`), a second channel to the same concept
+ * that reaches a different set of documents.
  *
- * ## This soft block is PERMANENT (0.2.50)
+ * ## Three layers of the block on native `Skill()` (2.2.41, M37 `1qv5jepp`, `dwz4slxh`)
  *
- * It used to be described as layer 1 of three, with layer 2 waiting on a
- * `disallowedTools: ['Skill']` field that `@inharness-ai/agent-adapters` would
- * eventually expose. That wait is over and the answer was no: 0.9.6 REJECTED
- * per-name `disallowedTools` permanently in favour of semantic
- * `disallowedToolGroups`. The condition "when the dependency exposes the field"
- * will never be met, so do not build a watch or a TODO on it.
- *
- * Outside plan mode there is therefore no hard block on native `Skill()`, and
- * there will not be one — this prompt line is the whole mechanism. Inside plan
- * mode `Skill` IS silenced, but only incidentally: it belongs to the `shell`
- * group, which `planMode` denies, so it disappears from the model's tool
- * catalog entirely. That is a reversal of the old behaviour, where `Skill` sat
- * in the read-only class and plan mode preserved it.
- *
- * The remaining layer is the `SubagentDefinition.tools` allow-lists, which name
- * no `Skill` and must not start to.
+ *  1. Prompt soft-block — this block's channel rule: open a skill with
+ *     `load_skill_file(slug)`, a subfile with `load_skill_file(slug, file)`,
+ *     never with `Read` and never with native `Skill()`. It is not the only
+ *     block; it keeps the prompt's instruction in step with the tool catalog.
+ *  2. The `skills` group — `Skill` belongs to the library's `skills` group,
+ *     which no row of the context-type registry keeps, so `Skill` is absent
+ *     from every turn's catalog, whatever the plan mode, the file-access
+ *     setting or the row. Per-name `disallowedTools` does not exist and will
+ *     not (agent-adapters 0.9.6 chose semantic groups), and is not needed:
+ *     the group removal (`odebranie`) is the hard cut. Verification checks the
+ *     catalog, not the model's behaviour.
+ *  3. Own subagents — `Skill` never goes into `SubagentDefinition.tools`.
  *
  * The builder knows nothing about how a package is laid out — it renders slugs,
  * descriptions, the winner's origin (and, for a `project-exposed` winner, the

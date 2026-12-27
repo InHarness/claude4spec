@@ -266,8 +266,8 @@ export interface SystemPromptInput {
   agentFilesystemAccess?: { enabled: boolean };
   /**
    * 2.1.128 (M48 `kaasgyj8`, M05 `tpyeltwu`): the groups the turn's policy
-   * KEEPS (`AgentToolPolicy.keepToolGroups`). With `planMode` it decides the
-   * built-ins the turn may call — the `<builtin>` line of `<tooling>` and the
+   * KEEPS (`AgentToolPolicy.keepToolGroups`). With `planMode` and
+   * `restoredTools` it decides the built-ins the turn may call — the `<builtin>` line of `<tooling>` and the
    * "Available" line of `<claude4spec_plan_mode>`.
    *
    * Absent (the hand-rolled rigs) = every library group, minus the direct
@@ -322,8 +322,10 @@ export interface PromptContext extends SystemPromptInput {
   planMode: boolean;
   /**
    * 2.1.128 (M48 `kaasgyj8`, `n7gxj8yo`): the built-ins this turn may call —
-   * computed ONCE per turn from `keepToolGroups` and `planMode`, and read by
-   * both `<tooling>` and `<claude4spec_plan_mode>`, so the two lines cannot
+   * computed ONCE per turn from `keepToolGroups`, `planMode` and (2.2.41)
+   * `restoredTools` — library core + kept groups − removed (`odebranie`) −
+   * hidden by the file scope (`ukrycie`) + restored (`przywrócenie`) — and read
+   * by both `<tooling>` and `<claude4spec_plan_mode>`, so the two lines cannot
    * disagree.
    */
   callableBuiltins: readonly string[];

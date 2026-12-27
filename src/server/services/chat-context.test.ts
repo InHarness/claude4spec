@@ -28,7 +28,14 @@ import { PROMPT_BLOCKS } from './system-prompt/registry.js';
 import { DEFAULT_COMPOSITION } from './system-prompt/compositions/default.js';
 import { CODEBASE_CHAT_COMPOSITION } from './system-prompt/compositions/codebase-chat.js';
 import { WORKFLOW_EDITOR_COMPOSITION } from './system-prompt/compositions/workflow-editor.js';
-import { CONTEXT_TYPE_ROWS, ContextTypeRegistryError, validateContextTypeRegistry } from './context-types/registry.js';
+import {
+  CONTEXT_TYPE_ROWS,
+  ContextTypeRegistryError,
+  rowKeptGroups,
+  rowRestoredTools,
+  validateContextTypeRegistry,
+} from './context-types/registry.js';
+import { DIRECT_FILESYSTEM_DENY_GROUPS } from './agent-tool-posture.js';
 import { HOST_PROJECT_TYPE_ENTRIES } from '../project-types/entries.js';
 import { composeSystemPrompt } from './system-prompt/compose.js';
 import { hostOperationCells, turnToolCell } from '../operations/profile-gate.js';
@@ -1475,8 +1482,11 @@ describe('buildSystemPrompt — <agent_filesystem_access> (0.2.53)', () => {
 });
 
 /**
- * 0.2.53 — the `<builtin>` inventory has two states, and only the project
- * constant moves it (plan mode's split is stated by its own block instead).
+ * 0.2.53 — the `<builtin>` inventory follows the posture. 2.2.41 (M48
+ * `kaasgyj8`, M05 `qf9ef1jb`): it is the turn's actual catalog — core + kept
+ * groups − removed (`odebranie`) − hidden by the file scope (`ukrycie`) +
+ * restored (`przywrócenie`) — so the policies below are the rows' own, never
+ * the hand-rolled default.
  */
 describe('buildSystemPrompt — <builtin> reflects the posture (0.2.53)', () => {
   /**
@@ -1489,19 +1499,64 @@ describe('buildSystemPrompt — <builtin> reflects the posture (0.2.53)', () => 
     const body = line.slice(line.indexOf('>') + 1, line.lastIndexOf('</builtin>'));
     return body.split(',').map((t) => t.trim()).filter(Boolean);
   };
-  const GATED = ['Read', 'Grep', 'Glob', 'Edit', 'Write', 'NotebookEdit', 'Bash', 'Skill'];
+  /** Plan mode's "Available" line, as tool names. */
+  const availableTools = (out: string): string[] => {
+    const prefix = '  - Available: ';
+    const line = out.split('\n').find((l) => l.startsWith(prefix)) ?? '';
+    return line.slice(prefix.length).split(',').map((t) => t.trim()).filter(Boolean);
+  };
+  const FILE_TOOLS = ['Read', 'Grep', 'Glob', 'Edit', 'Write', 'NotebookEdit'];
+  /** The shell group's members as the adapter's catalog names them. */
+  const SHELL = (buildClaudeCodeToolPolicy(['shell'])?.deny ?? []).filter((t): t is string => typeof t === 'string');
+  /** The prompt input of a real turn of `ct`: the row's kept groups and restorations. */
+  const rowTurn = (
+    ct: 'chat' | 'patch',
+    opts: { accessUnlocked: boolean; planMode: boolean },
+  ): Partial<SystemPromptInput> => {
+    const row = CONTEXT_TYPE_REGISTRY[ct];
+    return {
+      contextType: ct,
+      agentFilesystemAccess: { enabled: opts.accessUnlocked },
+      keepToolGroups: rowKeptGroups(row).filter((g) => opts.accessUnlocked || !DIRECT_FILESYSTEM_DENY_GROUPS.includes(g)),
+      restoredTools: rowRestoredTools(row),
+      planMode: opts.planMode,
+    };
+  };
 
   it('drops the file and shell built-ins when access is blocked', () => {
-    const tools = builtinTools(build({ contextType: 'chat', agentFilesystemAccess: { enabled: false } }));
-    for (const tool of GATED) expect(tools).not.toContain(tool);
+    const tools = builtinTools(build(rowTurn('chat', { accessUnlocked: false, planMode: false })));
+    for (const tool of [...FILE_TOOLS, ...SHELL, 'Skill']) expect(tools).not.toContain(tool);
     // Ungated built-ins survive — the deny is by group, not a blanket silence.
     expect(tools).toContain('TodoWrite');
     expect(tools).toContain('WebFetch');
   });
 
-  it('lists the full catalog when access is allowed', () => {
-    const tools = builtinTools(build({ contextType: 'chat', agentFilesystemAccess: { enabled: true } }));
-    for (const tool of GATED) expect(tools).toContain(tool);
+  it('[section:kaasgyj8] a chat turn with access unlocked and plan off lists the restored Bash, no other shell member and no Skill', () => {
+    const tools = builtinTools(build(rowTurn('chat', { accessUnlocked: true, planMode: false })));
+    for (const tool of FILE_TOOLS) expect(tools).toContain(tool);
+    expect(SHELL).toContain('Bash');
+    expect(tools).toContain('Bash');
+    for (const tool of SHELL.filter((t) => t !== 'Bash')) expect(tools, tool).not.toContain(tool);
+    expect(tools).not.toContain('Monitor');
+    expect(tools).not.toContain('Skill');
+  });
+
+  it('[section:kaasgyj8] with plan mode on, Bash is on neither the <builtin> line nor plan mode\'s "Available" line', () => {
+    const out = build(rowTurn('chat', { accessUnlocked: true, planMode: true }));
+    expect(builtinTools(out)).not.toContain('Bash');
+    expect(availableTools(out).length).toBeGreaterThan(0);
+    expect(availableTools(out)).not.toContain('Bash');
+    expect(builtinTools(out)).not.toContain('Skill');
+  });
+
+  it('[section:kaasgyj8] a patch prompt lists no Bash', () => {
+    for (const accessUnlocked of [false, true]) {
+      for (const planMode of [false, true]) {
+        const tools = builtinTools(build(rowTurn('patch', { accessUnlocked, planMode })));
+        expect(tools, `access=${accessUnlocked} plan=${planMode}`).not.toContain('Bash');
+        expect(tools, `access=${accessUnlocked} plan=${planMode}`).not.toContain('Skill');
+      }
+    }
   });
 });
 

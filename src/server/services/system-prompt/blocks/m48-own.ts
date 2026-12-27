@@ -358,11 +358,16 @@ End your response with a concrete, numbered plan the user can review and approve
  * that is silence about the contents, not an invented list.
  *
  * 2.1.128 (M48 `kaasgyj8`) — the `<builtin>` line lists what THIS TURN may
- * call, no longer everything the adapter knows: the library's core plus the
- * members of the groups the turn keeps, minus the plan preset's groups
- * (`turnCallableBuiltins`, computed once per turn in the composer). A tool of a
- * group the turn does not keep is not in the model's catalog, so it is not on
- * the line either.
+ * call, no longer everything the adapter knows. 2.2.41 (M48 `kaasgyj8`, M05
+ * `qf9ef1jb`): the line mirrors the turn's actual catalog as the adapter builds
+ * it — the library's core plus the members of the groups the turn keeps, minus
+ * the removed groups (`odebranie`: the row, the file-access setting, the plan
+ * preset), minus the tools the file scope hides (`ukrycie`), plus the
+ * identifiers the row restores (`przywrócenie`). That set is
+ * `turnCallableBuiltins`, computed once per turn in the composer from
+ * `keepToolGroups`, `planMode` and `restoredTools`. A tool of a group the turn
+ * does not keep is not in the model's catalog, so it is not on the line either;
+ * a restoration undoes only hiding, never removal.
  *
  * 2.2.8 (M48 `kaasgyj8`, brief §9) — an operation is on an `<mcp>` line iff it
  * passed the turn's cell filter: the inventory is the output of
@@ -376,8 +381,10 @@ function buildTooling(inventory: readonly McpInventoryEntry[], callableBuiltins:
    * that every call is welcome — another block may still forbid one by
    * instruction (`<available_skills>` forbids calling `Skill` natively). That is
    * a prompt convention, not a narrowing of the catalog, and the note names it.
-   * The file-access setting and plan mode move the line only by taking groups
-   * away.
+   * The file-access setting and plan mode move the line by removing groups
+   * (`odebranie`), the file scope by hiding them (`ukrycie`), and a row's
+   * restoration (`przywrócenie`) brings back a hidden identifier — never a
+   * removed one.
    */
   const lines: string[] = [
     `<tooling>`,

@@ -43,6 +43,9 @@ export function composeSystemPrompt(
     currentPageRootId: input.currentPageRootId ?? input.roots.find((r) => r.builtin)?.id ?? '',
     planMode,
     // Computed once per turn: `<tooling>` and `<claude4spec_plan_mode>` both read it.
+    // 2.2.41 (M48 `kaasgyj8`): the turn's actual catalog — core + kept groups −
+    // removed (`odebranie`) − hidden by the file scope (`ukrycie`) + restored
+    // (`przywrócenie`). No restorations passed = none.
     callableBuiltins: turnCallableBuiltins({
       keepToolGroups: [...keepToolGroups],
       planMode,

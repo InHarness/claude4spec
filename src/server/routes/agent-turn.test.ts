@@ -1301,7 +1301,9 @@ describe('runAgentTurn — group policy (keepToolGroups, planMode, subagentsExcl
  * `adapter.execute` params: every group outside `keepToolGroups` ∪ the plan-mode preset when
  * `planMode` is set, turned into `options.tools` by `buildClaudeCodeToolPolicy`
  * (the adapter's own function; `undefined` = no `options.tools`, the SDK's full
- * catalog). `Skill` rides the `shell` group: denying `shell` drops it.
+ * catalog). 2.2.41 (M37 `dwz4slxh`): `Skill` belongs to the `skills` group, which no
+ * row keeps, so it is absent from every turn's catalog — in plan mode and outside it,
+ * with `shell` kept or removed.
  */
 describe('runAgentTurn — the native Skill tool in the main turn and in a native subagent (M37)', () => {
   const settle = () => {
@@ -1319,7 +1321,8 @@ describe('runAgentTurn — the native Skill tool in the main turn and in a nativ
   }
 
   it('[ac:ac-pod-plan-mode-narzedzie-skill-jest-ni] under the planMode preset the native Skill tool is absent from the main turn\'s tool catalog', async () => {
-    // The preset carries `shell`, the group that suppresses `Skill`.
+    // The preset carries `shell` (so no `Bash`); `Skill` is gone with the `skills`
+    // group, which no row keeps.
     expect(PLAN_MODE_DENY_GROUPS).toContain('shell');
     for (const flag of [false, true]) {
       const exec = await runTurn(true, flag);
@@ -1329,7 +1332,7 @@ describe('runAgentTurn — the native Skill tool in the main turn and in a nativ
       expect(catalog, `flag=${flag}`).not.toContain('Skill');
       // Absent from the catalog, not merely discouraged: the catalog is an
       // explicit list (web stays, and reads too while the project allows them)
-      // and only the gated families — `Skill` with the shell — are gone.
+      // and only the removed families — the shell, and `Skill` with `skills` — are gone.
       expect(catalog, `flag=${flag}`).toContain('WebFetch');
       if (!flag) expect(catalog, `flag=${flag}`).toContain('Read');
       expect(catalog, `flag=${flag}`).not.toContain('Bash');
@@ -1356,7 +1359,7 @@ describe('runAgentTurn — the native Skill tool in the main turn and in a nativ
    * the spawn tool takes only the turn's own definitions (no SDK type that could hold
    * `Skill`), and every definition — built-in or contributed, even one that lists it —
    * leaves the sanitizer without it. Holds in plan mode and outside it, with the
-   * `shell` group kept (where the main turn still has `Skill`) and without it.
+   * `shell` group kept and without it (the main turn has no `Skill` either way).
    */
   it('[ac:ac-pod-plan-mode-narzedzie-skill-jest-ni-4] [section:jt5an1uu] no subagent spawned in a turn has the Skill tool, in plan mode or outside it', async () => {
     for (const planMode of [true, false]) {
