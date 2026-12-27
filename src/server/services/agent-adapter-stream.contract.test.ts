@@ -36,7 +36,7 @@ import {
   unenforceableToolGroups,
   type AgentToolPolicy,
 } from './agent-tool-posture.js';
-import { CONTEXT_TYPE_REGISTRY, rowKeptGroups } from './context-types/registry.js';
+import { CONTEXT_TYPE_REGISTRY, rowKeptGroups, rowRestoredTools } from './context-types/registry.js';
 import type { ContextTypeRow } from './context-types/row.js';
 
 type StreamEvent = { type: string; [key: string]: unknown };
@@ -65,6 +65,18 @@ const policyOf = (row: ContextTypeRow, opts: { flag: boolean; planMode: boolean 
   keepToolGroups: rowKeptGroups(row).filter((g) => !(opts.flag && DIRECT_FILESYSTEM_DENY_GROUPS.includes(g))),
   planMode: opts.planMode,
   subagentsExclusive: row.subagent !== null,
+  restoredTools: rowRestoredTools(row),
+});
+
+/**
+ * 2.2.41 (M05 `bm9htlri`): what the turn hands the probe beside its policy — a
+ * non-empty deny-list (every turn carries the system roots there) and its
+ * `autoApproveTools`, the row's restorations included.
+ */
+const turnFieldsOf = (policy: AgentToolPolicy) => ({
+  allowedPaths: [process.cwd()],
+  disallowedPaths: [`${process.cwd()}/.git`],
+  autoApproveTools: [...policy.restoredTools],
 });
 
 /** Every turn policy the registry can produce: each row × project flag × plan mode. */
@@ -118,19 +130,20 @@ describe('agent-adapters — path-scope degradation signal (M05)', () => {
  */
 describe('unenforceableToolGroups — the probe of every removed group (M05)', () => {
   it('asks about (ALL_TOOL_GROUPS \\ keepToolGroups) ∪ the plan preset — the preset is never weakened by the keep-list', () => {
-    const keepAll: AgentToolPolicy = { keepToolGroups: [...ALL_TOOL_GROUPS], planMode: false, subagentsExclusive: false };
+    const keepAll: AgentToolPolicy = { keepToolGroups: [...ALL_TOOL_GROUPS], planMode: false, subagentsExclusive: false, restoredTools: [] };
     expect(toolGroupsRemovedBy(keepAll)).toEqual([]);
 
     const keepAllPlan: AgentToolPolicy = { ...keepAll, planMode: true };
     expect([...toolGroupsRemovedBy(keepAllPlan)].sort()).toEqual([...PLAN_MODE_DENY_GROUPS].sort());
 
-    const keepNone: AgentToolPolicy = { keepToolGroups: [], planMode: false, subagentsExclusive: false };
+    const keepNone: AgentToolPolicy = { keepToolGroups: [], planMode: false, subagentsExclusive: false, restoredTools: [] };
     expect([...toolGroupsRemovedBy(keepNone)].sort()).toEqual([...ALL_TOOL_GROUPS].sort());
   });
 
   it('[ac:ac-sonda-egzekwowalnosci-przed-dispatche] refuses a policy whose unenforceable group only the row\'s keep-list withholds', () => {
     // `shell` has no primitive on codex (the library's own report).
-    expect(probeToolGating('codex', ['shell'])).toEqual([expect.objectContaining({ group: 'shell', enforceable: false })]);
+    // (0.21.0 also reports `skills`, implied by `shell`.)
+    expect(probeToolGating('codex', ['shell'])).toContainEqual(expect.objectContaining({ group: 'shell', enforceable: false }));
 
     // Neither plan mode nor the project setting removes `shell` here — only the
     // keep-list does, by leaving it out. The probe still reports it.
@@ -138,24 +151,44 @@ describe('unenforceableToolGroups — the probe of every removed group (M05)', (
       keepToolGroups: ALL_TOOL_GROUPS.filter((g) => g !== 'shell'),
       planMode: false,
       subagentsExclusive: false,
+      restoredTools: [],
     };
     expect(unenforceableToolGroups('codex', rowWithholdsShell)).toContain('shell');
 
     // The same architecture with `shell` kept: nothing removed, nothing to refuse.
-    const keepAll: AgentToolPolicy = { keepToolGroups: [...ALL_TOOL_GROUPS], planMode: false, subagentsExclusive: false };
+    const keepAll: AgentToolPolicy = { keepToolGroups: [...ALL_TOOL_GROUPS], planMode: false, subagentsExclusive: false, restoredTools: [] };
     expect(unenforceableToolGroups('codex', keepAll)).toEqual([]);
   });
 
-  it('lets every registry turn policy start on claude-code — every removed and implied group is enforceable there', () => {
+  it('lets every registry turn policy start on claude-code — every removed, implied and scope-hidden group is enforceable there', () => {
     for (const { label, policy } of everyTurnPolicy()) {
       expect(unenforceableToolGroups('claude-code', policy), label).toEqual([]);
+      // 2.2.41 (M05 `bm9htlri`): with the soft scope, the path fields and the restorations along.
+      expect(unenforceableToolGroups('claude-code', policy, turnFieldsOf(policy)), `${label} scoped`).toEqual([]);
     }
   });
+
 
   it('[ac:ac-pod-plan-mode-narzedzie-skill-jest-ni-5] the tool-gating probe reports no delegation escape surface for any turn policy', () => {
     for (const { label, policy } of everyTurnPolicy()) {
       const removed: ToolGroup[] = toolGroupsRemovedBy(policy);
-      const reports = probeToolGating('claude-code', removed, { subagentsExclusive: policy.subagentsExclusive });
+      // 0.21.0 attaches the "`delegation` kept" surface also to a REMOVED
+      // `delegation` of a policy without `subagentsExclusive` (a row without a
+      // subagent): the spawn tool is not in that turn's catalog at all, so the
+      // surface the report names does not exist there. Pinned: such a policy
+      // does remove `delegation`; every policy that keeps it runs exclusive and
+      // carries no delegation escape surface.
+      if (!policy.keepToolGroups.includes('delegation')) {
+        expect(removed, label).toContain('delegation');
+        continue;
+      }
+      expect(policy.subagentsExclusive, label).toBe(true);
+      const reports = probeToolGating('claude-code', removed, {
+        pathScope: 'soft',
+        pathFields: ['allowedPaths', 'disallowedPaths'],
+        autoApproveTools: [...policy.restoredTools],
+        subagentsExclusive: policy.subagentsExclusive,
+      });
       for (const report of reports.filter((r) => r.group === 'delegation')) {
         expect(report.escapeSurfaces, label).toEqual([]);
       }

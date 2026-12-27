@@ -73,7 +73,7 @@ No chaining:
 </interaction_context>
 
 <tooling>
-  <builtin note="what this turn may call; other blocks may still forbid a call">TodoWrite, TaskCreate, TaskGet, TaskUpdate, TaskList, ToolSearch, AskUserQuestion, WebFetch, WebSearch, Agent, Task, SendMessage, ListAgents, ListPeers, Workflow, RemoteTrigger, EnterPlanMode, ExitPlanMode, SendUserMessage, Brief, ReportFindings, SendFeedback, ClaudeDesign, DesignSync, Projects, ShowOnboardingRolePicker, ReadNotifications, ProposeSkills, ProposeGoal, Artifact, PushNotification, ListMcpResourcesTool, ListMcpResources, ReadMcpResourceTool, ReadMcpResource, ReadMcpResourceDirTool, ReadMcpResourceDir, RefreshMcpTools</builtin>
+  <builtin note="what this turn may call; other blocks may still forbid a call">TodoWrite, TaskCreate, TaskGet, TaskUpdate, TaskList, ToolSearch, AskUserQuestion, WebFetch, WebSearch, Agent, Task, SendMessage, ListAgents, ListPeers, EnterPlanMode, ExitPlanMode, ReportFindings, SendFeedback, ClaudeDesign, ShowOnboardingRolePicker, ReadNotifications, ProposeSkills, ProposeGoal, PushNotification, ListMcpResourcesTool, ListMcpResources, ReadMcpResourceTool, ReadMcpResource, ReadMcpResourceDirTool, ReadMcpResourceDir, RefreshMcpTools</builtin>
   <mcp name="code-tools">list_code_tree, get_code_file, search_code, spec_project_release_diff</mcp>
   <mcp name="brief-tools">get_brief, update_brief</mcp>
   <mcp name="skill-tools">load_skill_file</mcp>
@@ -204,7 +204,7 @@ No chaining:
 </interaction_context>
 
 <tooling>
-  <builtin note="what this turn may call; other blocks may still forbid a call">TodoWrite, TaskCreate, TaskGet, TaskUpdate, TaskList, ToolSearch, AskUserQuestion, Read, Grep, Glob, NotebookRead, WebFetch, WebSearch, Agent, Task, SendMessage, ListAgents, ListPeers, Workflow, RemoteTrigger, EnterPlanMode, ExitPlanMode, SendUserMessage, Brief, ReportFindings, SendFeedback, ClaudeDesign, DesignSync, Projects, ShowOnboardingRolePicker, ReadNotifications, ProposeSkills, ProposeGoal, Artifact, PushNotification, ListMcpResourcesTool, ListMcpResources, ReadMcpResourceTool, ReadMcpResource, ReadMcpResourceDirTool, ReadMcpResourceDir, RefreshMcpTools</builtin>
+  <builtin note="what this turn may call; other blocks may still forbid a call">TodoWrite, TaskCreate, TaskGet, TaskUpdate, TaskList, ToolSearch, AskUserQuestion, Read, Grep, Glob, NotebookRead, WebFetch, WebSearch, Agent, Task, SendMessage, ListAgents, ListPeers, EnterPlanMode, ExitPlanMode, ReportFindings, SendFeedback, ClaudeDesign, ShowOnboardingRolePicker, ReadNotifications, ProposeSkills, ProposeGoal, PushNotification, ListMcpResourcesTool, ListMcpResources, ReadMcpResourceTool, ReadMcpResource, ReadMcpResourceDirTool, ReadMcpResourceDir, RefreshMcpTools</builtin>
   <mcp name="code-tools">list_code_tree, get_code_file, search_code, spec_project_release_diff</mcp>
   <mcp name="brief-tools">get_brief, update_brief</mcp>
   <mcp name="skill-tools">load_skill_file</mcp>
@@ -335,7 +335,7 @@ No chaining:
 </interaction_context>
 
 <tooling>
-  <builtin note="what this turn may call; other blocks may still forbid a call">TodoWrite, TaskCreate, TaskGet, TaskUpdate, TaskList, ToolSearch, AskUserQuestion, WebFetch, WebSearch, Agent, Task, SendMessage, ListAgents, ListPeers, Workflow, RemoteTrigger, EnterPlanMode, ExitPlanMode, SendUserMessage, Brief, ReportFindings, SendFeedback, ClaudeDesign, DesignSync, Projects, ShowOnboardingRolePicker, ReadNotifications, ProposeSkills, ProposeGoal, Artifact, PushNotification, ListMcpResourcesTool, ListMcpResources, ReadMcpResourceTool, ReadMcpResource, ReadMcpResourceDirTool, ReadMcpResourceDir, RefreshMcpTools</builtin>
+  <builtin note="what this turn may call; other blocks may still forbid a call">TodoWrite, TaskCreate, TaskGet, TaskUpdate, TaskList, ToolSearch, AskUserQuestion, WebFetch, WebSearch, Agent, Task, SendMessage, ListAgents, ListPeers, EnterPlanMode, ExitPlanMode, ReportFindings, SendFeedback, ClaudeDesign, ShowOnboardingRolePicker, ReadNotifications, ProposeSkills, ProposeGoal, PushNotification, ListMcpResourcesTool, ListMcpResources, ReadMcpResourceTool, ReadMcpResource, ReadMcpResourceDirTool, ReadMcpResourceDir, RefreshMcpTools</builtin>
   <mcp name="code-tools">list_code_tree, get_code_file, search_code, spec_project_release_diff</mcp>
   <mcp name="brief-tools">get_brief, update_brief</mcp>
   <mcp name="skill-tools">load_skill_file</mcp>
@@ -401,7 +401,7 @@ You are the agent of this Codebase project: you work with its code and with the 
 <interaction_context type="codebase_chat"/>
 
 <tooling>
-  <builtin note="what this turn may call; other blocks may still forbid a call">TodoWrite, TaskCreate, TaskGet, TaskUpdate, TaskList, ToolSearch, AskUserQuestion, WebFetch, WebSearch, Agent, Task, SendMessage, ListAgents, ListPeers, Workflow, RemoteTrigger, EnterPlanMode, ExitPlanMode, SendUserMessage, Brief, ReportFindings, SendFeedback, ClaudeDesign, DesignSync, Projects, ShowOnboardingRolePicker, ReadNotifications, ProposeSkills, ProposeGoal, Artifact, PushNotification, ListMcpResourcesTool, ListMcpResources, ReadMcpResourceTool, ReadMcpResource, ReadMcpResourceDirTool, ReadMcpResourceDir, RefreshMcpTools</builtin>
+  <builtin note="what this turn may call; other blocks may still forbid a call">TodoWrite, TaskCreate, TaskGet, TaskUpdate, TaskList, ToolSearch, AskUserQuestion, WebFetch, WebSearch, Agent, Task, SendMessage, ListAgents, ListPeers, EnterPlanMode, ExitPlanMode, ReportFindings, SendFeedback, ClaudeDesign, ShowOnboardingRolePicker, ReadNotifications, ProposeSkills, ProposeGoal, PushNotification, ListMcpResourcesTool, ListMcpResources, ReadMcpResourceTool, ReadMcpResource, ReadMcpResourceDirTool, ReadMcpResourceDir, RefreshMcpTools</builtin>
   What each tool does is in the tool's own description.
 </tooling>
 
@@ -486,7 +486,7 @@ No chaining:
 </interaction_context>
 
 <tooling>
-  <builtin note="what this turn may call; other blocks may still forbid a call">TodoWrite, TaskCreate, TaskGet, TaskUpdate, TaskList, ToolSearch, AskUserQuestion, WebFetch, WebSearch, Agent, Task, SendMessage, ListAgents, ListPeers, Workflow, RemoteTrigger, EnterPlanMode, ExitPlanMode, SendUserMessage, Brief, ReportFindings, SendFeedback, ClaudeDesign, DesignSync, Projects, ShowOnboardingRolePicker, ReadNotifications, ProposeSkills, ProposeGoal, Artifact, PushNotification, ListMcpResourcesTool, ListMcpResources, ReadMcpResourceTool, ReadMcpResource, ReadMcpResourceDirTool, ReadMcpResourceDir, RefreshMcpTools</builtin>
+  <builtin note="what this turn may call; other blocks may still forbid a call">TodoWrite, TaskCreate, TaskGet, TaskUpdate, TaskList, ToolSearch, AskUserQuestion, WebFetch, WebSearch, Agent, Task, SendMessage, ListAgents, ListPeers, EnterPlanMode, ExitPlanMode, ReportFindings, SendFeedback, ClaudeDesign, ShowOnboardingRolePicker, ReadNotifications, ProposeSkills, ProposeGoal, PushNotification, ListMcpResourcesTool, ListMcpResources, ReadMcpResourceTool, ReadMcpResource, ReadMcpResourceDirTool, ReadMcpResourceDir, RefreshMcpTools</builtin>
   <mcp name="code-tools">list_code_tree, get_code_file, search_code, spec_project_release_diff</mcp>
   <mcp name="brief-tools">get_brief, update_brief</mcp>
   <mcp name="skill-tools">load_skill_file</mcp>
@@ -608,7 +608,7 @@ No chaining:
 </interaction_context>
 
 <tooling>
-  <builtin note="what this turn may call; other blocks may still forbid a call">TodoWrite, TaskCreate, TaskGet, TaskUpdate, TaskList, ToolSearch, AskUserQuestion, WebFetch, WebSearch, Agent, Task, SendMessage, ListAgents, ListPeers, Workflow, RemoteTrigger, EnterPlanMode, ExitPlanMode, SendUserMessage, Brief, ReportFindings, SendFeedback, ClaudeDesign, DesignSync, Projects, ShowOnboardingRolePicker, ReadNotifications, ProposeSkills, ProposeGoal, Artifact, PushNotification, ListMcpResourcesTool, ListMcpResources, ReadMcpResourceTool, ReadMcpResource, ReadMcpResourceDirTool, ReadMcpResourceDir, RefreshMcpTools</builtin>
+  <builtin note="what this turn may call; other blocks may still forbid a call">TodoWrite, TaskCreate, TaskGet, TaskUpdate, TaskList, ToolSearch, AskUserQuestion, WebFetch, WebSearch, Agent, Task, SendMessage, ListAgents, ListPeers, EnterPlanMode, ExitPlanMode, ReportFindings, SendFeedback, ClaudeDesign, ShowOnboardingRolePicker, ReadNotifications, ProposeSkills, ProposeGoal, PushNotification, ListMcpResourcesTool, ListMcpResources, ReadMcpResourceTool, ReadMcpResource, ReadMcpResourceDirTool, ReadMcpResourceDir, RefreshMcpTools</builtin>
   <mcp name="code-tools">list_code_tree, get_code_file, search_code, spec_project_release_diff</mcp>
   <mcp name="brief-tools">get_brief, update_brief</mcp>
   <mcp name="skill-tools">load_skill_file</mcp>
@@ -727,7 +727,7 @@ No chaining:
 </interaction_context>
 
 <tooling>
-  <builtin note="what this turn may call; other blocks may still forbid a call">TodoWrite, TaskCreate, TaskGet, TaskUpdate, TaskList, ToolSearch, AskUserQuestion, WebFetch, WebSearch, Agent, Task, SendMessage, ListAgents, ListPeers, Workflow, RemoteTrigger, EnterPlanMode, ExitPlanMode, SendUserMessage, Brief, ReportFindings, SendFeedback, ClaudeDesign, DesignSync, Projects, ShowOnboardingRolePicker, ReadNotifications, ProposeSkills, ProposeGoal, Artifact, PushNotification, ListMcpResourcesTool, ListMcpResources, ReadMcpResourceTool, ReadMcpResource, ReadMcpResourceDirTool, ReadMcpResourceDir, RefreshMcpTools</builtin>
+  <builtin note="what this turn may call; other blocks may still forbid a call">TodoWrite, TaskCreate, TaskGet, TaskUpdate, TaskList, ToolSearch, AskUserQuestion, WebFetch, WebSearch, Agent, Task, SendMessage, ListAgents, ListPeers, EnterPlanMode, ExitPlanMode, ReportFindings, SendFeedback, ClaudeDesign, ShowOnboardingRolePicker, ReadNotifications, ProposeSkills, ProposeGoal, PushNotification, ListMcpResourcesTool, ListMcpResources, ReadMcpResourceTool, ReadMcpResource, ReadMcpResourceDirTool, ReadMcpResourceDir, RefreshMcpTools</builtin>
   <mcp name="code-tools">list_code_tree, get_code_file, search_code, spec_project_release_diff</mcp>
   <mcp name="brief-tools">get_brief, update_brief</mcp>
   <mcp name="skill-tools">load_skill_file</mcp>
@@ -854,7 +854,7 @@ No chaining:
 </interaction_context>
 
 <tooling>
-  <builtin note="what this turn may call; other blocks may still forbid a call">TodoWrite, TaskCreate, TaskGet, TaskUpdate, TaskList, ToolSearch, AskUserQuestion, WebFetch, WebSearch, Agent, Task, SendMessage, ListAgents, ListPeers, Workflow, RemoteTrigger, EnterPlanMode, ExitPlanMode, SendUserMessage, Brief, ReportFindings, SendFeedback, ClaudeDesign, DesignSync, Projects, ShowOnboardingRolePicker, ReadNotifications, ProposeSkills, ProposeGoal, Artifact, PushNotification, ListMcpResourcesTool, ListMcpResources, ReadMcpResourceTool, ReadMcpResource, ReadMcpResourceDirTool, ReadMcpResourceDir, RefreshMcpTools</builtin>
+  <builtin note="what this turn may call; other blocks may still forbid a call">TodoWrite, TaskCreate, TaskGet, TaskUpdate, TaskList, ToolSearch, AskUserQuestion, WebFetch, WebSearch, Agent, Task, SendMessage, ListAgents, ListPeers, EnterPlanMode, ExitPlanMode, ReportFindings, SendFeedback, ClaudeDesign, ShowOnboardingRolePicker, ReadNotifications, ProposeSkills, ProposeGoal, PushNotification, ListMcpResourcesTool, ListMcpResources, ReadMcpResourceTool, ReadMcpResource, ReadMcpResourceDirTool, ReadMcpResourceDir, RefreshMcpTools</builtin>
   <mcp name="code-tools">list_code_tree, get_code_file, search_code, spec_project_release_diff</mcp>
   <mcp name="brief-tools">get_brief, update_brief</mcp>
   <mcp name="skill-tools">load_skill_file</mcp>
@@ -983,7 +983,7 @@ No chaining:
 </interaction_context>
 
 <tooling>
-  <builtin note="what this turn may call; other blocks may still forbid a call">TodoWrite, TaskCreate, TaskGet, TaskUpdate, TaskList, ToolSearch, AskUserQuestion, WebFetch, WebSearch, Agent, Task, SendMessage, ListAgents, ListPeers, Workflow, RemoteTrigger, EnterPlanMode, ExitPlanMode, SendUserMessage, Brief, ReportFindings, SendFeedback, ClaudeDesign, DesignSync, Projects, ShowOnboardingRolePicker, ReadNotifications, ProposeSkills, ProposeGoal, Artifact, PushNotification, ListMcpResourcesTool, ListMcpResources, ReadMcpResourceTool, ReadMcpResource, ReadMcpResourceDirTool, ReadMcpResourceDir, RefreshMcpTools</builtin>
+  <builtin note="what this turn may call; other blocks may still forbid a call">TodoWrite, TaskCreate, TaskGet, TaskUpdate, TaskList, ToolSearch, AskUserQuestion, WebFetch, WebSearch, Agent, Task, SendMessage, ListAgents, ListPeers, EnterPlanMode, ExitPlanMode, ReportFindings, SendFeedback, ClaudeDesign, ShowOnboardingRolePicker, ReadNotifications, ProposeSkills, ProposeGoal, PushNotification, ListMcpResourcesTool, ListMcpResources, ReadMcpResourceTool, ReadMcpResource, ReadMcpResourceDirTool, ReadMcpResourceDir, RefreshMcpTools</builtin>
   <mcp name="code-tools">list_code_tree, get_code_file, search_code, spec_project_release_diff</mcp>
   <mcp name="brief-tools">get_brief, update_brief</mcp>
   <mcp name="skill-tools">load_skill_file</mcp>
@@ -1107,7 +1107,7 @@ No chaining:
 </interaction_context>
 
 <tooling>
-  <builtin note="what this turn may call; other blocks may still forbid a call">TodoWrite, TaskCreate, TaskGet, TaskUpdate, TaskList, ToolSearch, AskUserQuestion, WebFetch, WebSearch, Agent, Task, SendMessage, ListAgents, ListPeers, Workflow, RemoteTrigger, EnterPlanMode, ExitPlanMode, SendUserMessage, Brief, ReportFindings, SendFeedback, ClaudeDesign, DesignSync, Projects, ShowOnboardingRolePicker, ReadNotifications, ProposeSkills, ProposeGoal, Artifact, PushNotification, ListMcpResourcesTool, ListMcpResources, ReadMcpResourceTool, ReadMcpResource, ReadMcpResourceDirTool, ReadMcpResourceDir, RefreshMcpTools</builtin>
+  <builtin note="what this turn may call; other blocks may still forbid a call">TodoWrite, TaskCreate, TaskGet, TaskUpdate, TaskList, ToolSearch, AskUserQuestion, WebFetch, WebSearch, Agent, Task, SendMessage, ListAgents, ListPeers, EnterPlanMode, ExitPlanMode, ReportFindings, SendFeedback, ClaudeDesign, ShowOnboardingRolePicker, ReadNotifications, ProposeSkills, ProposeGoal, PushNotification, ListMcpResourcesTool, ListMcpResources, ReadMcpResourceTool, ReadMcpResource, ReadMcpResourceDirTool, ReadMcpResourceDir, RefreshMcpTools</builtin>
   <mcp name="code-tools">list_code_tree, get_code_file, search_code, spec_project_release_diff</mcp>
   <mcp name="brief-tools">get_brief, update_brief</mcp>
   <mcp name="skill-tools">load_skill_file</mcp>
@@ -1238,7 +1238,7 @@ No chaining:
 </interaction_context>
 
 <tooling>
-  <builtin note="what this turn may call; other blocks may still forbid a call">TodoWrite, TaskCreate, TaskGet, TaskUpdate, TaskList, ToolSearch, AskUserQuestion, WebFetch, WebSearch, Agent, Task, SendMessage, ListAgents, ListPeers, Workflow, RemoteTrigger, EnterPlanMode, ExitPlanMode, SendUserMessage, Brief, ReportFindings, SendFeedback, ClaudeDesign, DesignSync, Projects, ShowOnboardingRolePicker, ReadNotifications, ProposeSkills, ProposeGoal, Artifact, PushNotification, ListMcpResourcesTool, ListMcpResources, ReadMcpResourceTool, ReadMcpResource, ReadMcpResourceDirTool, ReadMcpResourceDir, RefreshMcpTools</builtin>
+  <builtin note="what this turn may call; other blocks may still forbid a call">TodoWrite, TaskCreate, TaskGet, TaskUpdate, TaskList, ToolSearch, AskUserQuestion, WebFetch, WebSearch, Agent, Task, SendMessage, ListAgents, ListPeers, EnterPlanMode, ExitPlanMode, ReportFindings, SendFeedback, ClaudeDesign, ShowOnboardingRolePicker, ReadNotifications, ProposeSkills, ProposeGoal, PushNotification, ListMcpResourcesTool, ListMcpResources, ReadMcpResourceTool, ReadMcpResource, ReadMcpResourceDirTool, ReadMcpResourceDir, RefreshMcpTools</builtin>
   <mcp name="code-tools">list_code_tree, get_code_file, search_code, spec_project_release_diff</mcp>
   <mcp name="brief-tools">get_brief, update_brief</mcp>
   <mcp name="skill-tools">load_skill_file</mcp>
@@ -1330,7 +1330,7 @@ You do not know its content yet, and this block does not summarise it.
 </binding_skill>
 
 <tooling>
-  <builtin note="what this turn may call; other blocks may still forbid a call">TodoWrite, TaskCreate, TaskGet, TaskUpdate, TaskList, ToolSearch, AskUserQuestion, WebFetch, WebSearch, Agent, Task, SendMessage, ListAgents, ListPeers, Workflow, RemoteTrigger, EnterPlanMode, ExitPlanMode, SendUserMessage, Brief, ReportFindings, SendFeedback, ClaudeDesign, DesignSync, Projects, ShowOnboardingRolePicker, ReadNotifications, ProposeSkills, ProposeGoal, Artifact, PushNotification, ListMcpResourcesTool, ListMcpResources, ReadMcpResourceTool, ReadMcpResource, ReadMcpResourceDirTool, ReadMcpResourceDir, RefreshMcpTools</builtin>
+  <builtin note="what this turn may call; other blocks may still forbid a call">TodoWrite, TaskCreate, TaskGet, TaskUpdate, TaskList, ToolSearch, AskUserQuestion, WebFetch, WebSearch, Agent, Task, SendMessage, ListAgents, ListPeers, EnterPlanMode, ExitPlanMode, ReportFindings, SendFeedback, ClaudeDesign, ShowOnboardingRolePicker, ReadNotifications, ProposeSkills, ProposeGoal, PushNotification, ListMcpResourcesTool, ListMcpResources, ReadMcpResourceTool, ReadMcpResource, ReadMcpResourceDirTool, ReadMcpResourceDir, RefreshMcpTools</builtin>
   <mcp name="entity-tools">create_entities, get_entities, update_entities, delete_entities, list_entities</mcp>
   <mcp name="reference-tools">create_tag, tag_entity, find_references, check_consistency</mcp>
   <mcp name="page-tools">get_page, create_page, update_page, delete_page, update_sections</mcp>
@@ -1477,8 +1477,8 @@ Plan Mode is ACTIVE. Investigate and propose — do not modify.
 The plan you draft must conform to the skill named in <binding_skill/> — its rules constrain every line of the plan. If that skill has not been loaded in this thread yet, load it before drafting or updating the plan. If the user's request appears to violate its rules, surface the conflict in the plan rather than quietly working around it.
 
 The built-in file and shell tools are GATED OFF for this turn — not discouraged, unavailable:
-  - Denied: Write, Edit, MultiEdit, NotebookEdit, EnterWorktree, ExitWorktree, Bash, TaskOutput, BashOutput, AgentOutput, BashOutputTool, AgentOutputTool, TaskStop, KillBash, KillShell, Monitor, REPL, Skill
-  - Available: TodoWrite, TaskCreate, TaskGet, TaskUpdate, TaskList, ToolSearch, AskUserQuestion, WebFetch, WebSearch, Agent, Task, SendMessage, ListAgents, ListPeers, Workflow, RemoteTrigger, EnterPlanMode, ExitPlanMode, SendUserMessage, Brief, ReportFindings, SendFeedback, ClaudeDesign, DesignSync, Projects, ShowOnboardingRolePicker, ReadNotifications, ProposeSkills, ProposeGoal, Artifact, PushNotification, ListMcpResourcesTool, ListMcpResources, ReadMcpResourceTool, ReadMcpResource, ReadMcpResourceDirTool, ReadMcpResourceDir, RefreshMcpTools
+  - Denied: Write, Edit, MultiEdit, NotebookEdit, EnterWorktree, ExitWorktree, Bash, TaskOutput, BashOutput, AgentOutput, BashOutputTool, AgentOutputTool, TaskStop, KillBash, KillShell, Monitor, REPL
+  - Available: TodoWrite, TaskCreate, TaskGet, TaskUpdate, TaskList, ToolSearch, AskUserQuestion, WebFetch, WebSearch, Agent, Task, SendMessage, ListAgents, ListPeers, EnterPlanMode, ExitPlanMode, ReportFindings, SendFeedback, ClaudeDesign, ShowOnboardingRolePicker, ReadNotifications, ProposeSkills, ProposeGoal, PushNotification, ListMcpResourcesTool, ListMcpResources, ReadMcpResourceTool, ReadMcpResource, ReadMcpResourceDirTool, ReadMcpResourceDir, RefreshMcpTools
 
 The MCP tools of this turn are already narrowed to what plan mode allows. One kind carries a condition:
   - Call only with planMode: true: (none mounted this turn). The delegated turn must run in plan mode; the server refuses any other call of these from this turn.
@@ -1528,7 +1528,7 @@ You do not know its content yet, and this block does not summarise it.
 </binding_skill>
 
 <tooling>
-  <builtin note="what this turn may call; other blocks may still forbid a call">TodoWrite, TaskCreate, TaskGet, TaskUpdate, TaskList, ToolSearch, AskUserQuestion, Read, Grep, Glob, NotebookRead, WebFetch, WebSearch, Agent, Task, SendMessage, ListAgents, ListPeers, Workflow, RemoteTrigger, EnterPlanMode, ExitPlanMode, SendUserMessage, Brief, ReportFindings, SendFeedback, ClaudeDesign, DesignSync, Projects, ShowOnboardingRolePicker, ReadNotifications, ProposeSkills, ProposeGoal, Artifact, PushNotification, ListMcpResourcesTool, ListMcpResources, ReadMcpResourceTool, ReadMcpResource, ReadMcpResourceDirTool, ReadMcpResourceDir, RefreshMcpTools</builtin>
+  <builtin note="what this turn may call; other blocks may still forbid a call">TodoWrite, TaskCreate, TaskGet, TaskUpdate, TaskList, ToolSearch, AskUserQuestion, Read, Grep, Glob, NotebookRead, WebFetch, WebSearch, Agent, Task, SendMessage, ListAgents, ListPeers, EnterPlanMode, ExitPlanMode, ReportFindings, SendFeedback, ClaudeDesign, ShowOnboardingRolePicker, ReadNotifications, ProposeSkills, ProposeGoal, PushNotification, ListMcpResourcesTool, ListMcpResources, ReadMcpResourceTool, ReadMcpResource, ReadMcpResourceDirTool, ReadMcpResourceDir, RefreshMcpTools</builtin>
   <mcp name="entity-tools">create_entities, get_entities, update_entities, delete_entities, list_entities</mcp>
   <mcp name="reference-tools">create_tag, tag_entity, find_references, check_consistency</mcp>
   <mcp name="page-tools">get_page, create_page, update_page, delete_page, update_sections</mcp>
@@ -1676,8 +1676,8 @@ Plan Mode is ACTIVE. Investigate and propose — do not modify.
 The plan you draft must conform to the skill named in <binding_skill/> — its rules constrain every line of the plan. If that skill has not been loaded in this thread yet, load it before drafting or updating the plan. If the user's request appears to violate its rules, surface the conflict in the plan rather than quietly working around it.
 
 The built-in file and shell tools are GATED OFF for this turn — not discouraged, unavailable:
-  - Denied: Write, Edit, MultiEdit, NotebookEdit, EnterWorktree, ExitWorktree, Bash, TaskOutput, BashOutput, AgentOutput, BashOutputTool, AgentOutputTool, TaskStop, KillBash, KillShell, Monitor, REPL, Skill
-  - Available: TodoWrite, TaskCreate, TaskGet, TaskUpdate, TaskList, ToolSearch, AskUserQuestion, Read, Grep, Glob, NotebookRead, WebFetch, WebSearch, Agent, Task, SendMessage, ListAgents, ListPeers, Workflow, RemoteTrigger, EnterPlanMode, ExitPlanMode, SendUserMessage, Brief, ReportFindings, SendFeedback, ClaudeDesign, DesignSync, Projects, ShowOnboardingRolePicker, ReadNotifications, ProposeSkills, ProposeGoal, Artifact, PushNotification, ListMcpResourcesTool, ListMcpResources, ReadMcpResourceTool, ReadMcpResource, ReadMcpResourceDirTool, ReadMcpResourceDir, RefreshMcpTools
+  - Denied: Write, Edit, MultiEdit, NotebookEdit, EnterWorktree, ExitWorktree, Bash, TaskOutput, BashOutput, AgentOutput, BashOutputTool, AgentOutputTool, TaskStop, KillBash, KillShell, Monitor, REPL
+  - Available: TodoWrite, TaskCreate, TaskGet, TaskUpdate, TaskList, ToolSearch, AskUserQuestion, Read, Grep, Glob, NotebookRead, WebFetch, WebSearch, Agent, Task, SendMessage, ListAgents, ListPeers, EnterPlanMode, ExitPlanMode, ReportFindings, SendFeedback, ClaudeDesign, ShowOnboardingRolePicker, ReadNotifications, ProposeSkills, ProposeGoal, PushNotification, ListMcpResourcesTool, ListMcpResources, ReadMcpResourceTool, ReadMcpResource, ReadMcpResourceDirTool, ReadMcpResourceDir, RefreshMcpTools
 
 The MCP tools of this turn are already narrowed to what plan mode allows. One kind carries a condition:
   - Call only with planMode: true: (none mounted this turn). The delegated turn must run in plan mode; the server refuses any other call of these from this turn.
@@ -1727,7 +1727,7 @@ You do not know its content yet, and this block does not summarise it.
 </binding_skill>
 
 <tooling>
-  <builtin note="what this turn may call; other blocks may still forbid a call">TodoWrite, TaskCreate, TaskGet, TaskUpdate, TaskList, ToolSearch, AskUserQuestion, WebFetch, WebSearch, Agent, Task, SendMessage, ListAgents, ListPeers, Workflow, RemoteTrigger, EnterPlanMode, ExitPlanMode, SendUserMessage, Brief, ReportFindings, SendFeedback, ClaudeDesign, DesignSync, Projects, ShowOnboardingRolePicker, ReadNotifications, ProposeSkills, ProposeGoal, Artifact, PushNotification, ListMcpResourcesTool, ListMcpResources, ReadMcpResourceTool, ReadMcpResource, ReadMcpResourceDirTool, ReadMcpResourceDir, RefreshMcpTools</builtin>
+  <builtin note="what this turn may call; other blocks may still forbid a call">TodoWrite, TaskCreate, TaskGet, TaskUpdate, TaskList, ToolSearch, AskUserQuestion, WebFetch, WebSearch, Agent, Task, SendMessage, ListAgents, ListPeers, EnterPlanMode, ExitPlanMode, ReportFindings, SendFeedback, ClaudeDesign, ShowOnboardingRolePicker, ReadNotifications, ProposeSkills, ProposeGoal, PushNotification, ListMcpResourcesTool, ListMcpResources, ReadMcpResourceTool, ReadMcpResource, ReadMcpResourceDirTool, ReadMcpResourceDir, RefreshMcpTools</builtin>
   <mcp name="entity-tools">create_entities, get_entities, update_entities, delete_entities, list_entities</mcp>
   <mcp name="reference-tools">create_tag, tag_entity, find_references, check_consistency</mcp>
   <mcp name="page-tools">get_page, create_page, update_page, delete_page, update_sections</mcp>
@@ -1881,8 +1881,8 @@ Plan Mode is ACTIVE. Investigate and propose — do not modify.
 The plan you draft must conform to the skill named in <binding_skill/> — its rules constrain every line of the plan. If that skill has not been loaded in this thread yet, load it before drafting or updating the plan. If the user's request appears to violate its rules, surface the conflict in the plan rather than quietly working around it.
 
 The built-in file and shell tools are GATED OFF for this turn — not discouraged, unavailable:
-  - Denied: Write, Edit, MultiEdit, NotebookEdit, EnterWorktree, ExitWorktree, Bash, TaskOutput, BashOutput, AgentOutput, BashOutputTool, AgentOutputTool, TaskStop, KillBash, KillShell, Monitor, REPL, Skill
-  - Available: TodoWrite, TaskCreate, TaskGet, TaskUpdate, TaskList, ToolSearch, AskUserQuestion, WebFetch, WebSearch, Agent, Task, SendMessage, ListAgents, ListPeers, Workflow, RemoteTrigger, EnterPlanMode, ExitPlanMode, SendUserMessage, Brief, ReportFindings, SendFeedback, ClaudeDesign, DesignSync, Projects, ShowOnboardingRolePicker, ReadNotifications, ProposeSkills, ProposeGoal, Artifact, PushNotification, ListMcpResourcesTool, ListMcpResources, ReadMcpResourceTool, ReadMcpResource, ReadMcpResourceDirTool, ReadMcpResourceDir, RefreshMcpTools
+  - Denied: Write, Edit, MultiEdit, NotebookEdit, EnterWorktree, ExitWorktree, Bash, TaskOutput, BashOutput, AgentOutput, BashOutputTool, AgentOutputTool, TaskStop, KillBash, KillShell, Monitor, REPL
+  - Available: TodoWrite, TaskCreate, TaskGet, TaskUpdate, TaskList, ToolSearch, AskUserQuestion, WebFetch, WebSearch, Agent, Task, SendMessage, ListAgents, ListPeers, EnterPlanMode, ExitPlanMode, ReportFindings, SendFeedback, ClaudeDesign, ShowOnboardingRolePicker, ReadNotifications, ProposeSkills, ProposeGoal, PushNotification, ListMcpResourcesTool, ListMcpResources, ReadMcpResourceTool, ReadMcpResource, ReadMcpResourceDirTool, ReadMcpResourceDir, RefreshMcpTools
 
 The MCP tools of this turn are already narrowed to what plan mode allows. One kind carries a condition:
   - Call only with planMode: true: (none mounted this turn). The delegated turn must run in plan mode; the server refuses any other call of these from this turn.
@@ -1932,7 +1932,7 @@ You do not know its content yet, and this block does not summarise it.
 </binding_skill>
 
 <tooling>
-  <builtin note="what this turn may call; other blocks may still forbid a call">TodoWrite, TaskCreate, TaskGet, TaskUpdate, TaskList, ToolSearch, AskUserQuestion, WebFetch, WebSearch, Agent, Task, SendMessage, ListAgents, ListPeers, Workflow, RemoteTrigger, EnterPlanMode, ExitPlanMode, SendUserMessage, Brief, ReportFindings, SendFeedback, ClaudeDesign, DesignSync, Projects, ShowOnboardingRolePicker, ReadNotifications, ProposeSkills, ProposeGoal, Artifact, PushNotification, ListMcpResourcesTool, ListMcpResources, ReadMcpResourceTool, ReadMcpResource, ReadMcpResourceDirTool, ReadMcpResourceDir, RefreshMcpTools</builtin>
+  <builtin note="what this turn may call; other blocks may still forbid a call">TodoWrite, TaskCreate, TaskGet, TaskUpdate, TaskList, ToolSearch, AskUserQuestion, WebFetch, WebSearch, Agent, Task, SendMessage, ListAgents, ListPeers, EnterPlanMode, ExitPlanMode, ReportFindings, SendFeedback, ClaudeDesign, ShowOnboardingRolePicker, ReadNotifications, ProposeSkills, ProposeGoal, PushNotification, ListMcpResourcesTool, ListMcpResources, ReadMcpResourceTool, ReadMcpResource, ReadMcpResourceDirTool, ReadMcpResourceDir, RefreshMcpTools</builtin>
   <mcp name="entity-tools">create_entities, get_entities, update_entities, delete_entities, list_entities</mcp>
   <mcp name="reference-tools">create_tag, tag_entity, find_references, check_consistency</mcp>
   <mcp name="page-tools">get_page, create_page, update_page, delete_page, update_sections</mcp>
@@ -2081,8 +2081,8 @@ Plan Mode is ACTIVE. Investigate and propose — do not modify.
 The plan you draft must conform to the skill named in <binding_skill/> — its rules constrain every line of the plan. If that skill has not been loaded in this thread yet, load it before drafting or updating the plan. If the user's request appears to violate its rules, surface the conflict in the plan rather than quietly working around it.
 
 The built-in file and shell tools are GATED OFF for this turn — not discouraged, unavailable:
-  - Denied: Write, Edit, MultiEdit, NotebookEdit, EnterWorktree, ExitWorktree, Bash, TaskOutput, BashOutput, AgentOutput, BashOutputTool, AgentOutputTool, TaskStop, KillBash, KillShell, Monitor, REPL, Skill
-  - Available: TodoWrite, TaskCreate, TaskGet, TaskUpdate, TaskList, ToolSearch, AskUserQuestion, WebFetch, WebSearch, Agent, Task, SendMessage, ListAgents, ListPeers, Workflow, RemoteTrigger, EnterPlanMode, ExitPlanMode, SendUserMessage, Brief, ReportFindings, SendFeedback, ClaudeDesign, DesignSync, Projects, ShowOnboardingRolePicker, ReadNotifications, ProposeSkills, ProposeGoal, Artifact, PushNotification, ListMcpResourcesTool, ListMcpResources, ReadMcpResourceTool, ReadMcpResource, ReadMcpResourceDirTool, ReadMcpResourceDir, RefreshMcpTools
+  - Denied: Write, Edit, MultiEdit, NotebookEdit, EnterWorktree, ExitWorktree, Bash, TaskOutput, BashOutput, AgentOutput, BashOutputTool, AgentOutputTool, TaskStop, KillBash, KillShell, Monitor, REPL
+  - Available: TodoWrite, TaskCreate, TaskGet, TaskUpdate, TaskList, ToolSearch, AskUserQuestion, WebFetch, WebSearch, Agent, Task, SendMessage, ListAgents, ListPeers, EnterPlanMode, ExitPlanMode, ReportFindings, SendFeedback, ClaudeDesign, ShowOnboardingRolePicker, ReadNotifications, ProposeSkills, ProposeGoal, PushNotification, ListMcpResourcesTool, ListMcpResources, ReadMcpResourceTool, ReadMcpResource, ReadMcpResourceDirTool, ReadMcpResourceDir, RefreshMcpTools
 
 The MCP tools of this turn are already narrowed to what plan mode allows. One kind carries a condition:
   - Call only with planMode: true: (none mounted this turn). The delegated turn must run in plan mode; the server refuses any other call of these from this turn.
@@ -2132,7 +2132,7 @@ You do not know its content yet, and this block does not summarise it.
 </binding_skill>
 
 <tooling>
-  <builtin note="what this turn may call; other blocks may still forbid a call">TodoWrite, TaskCreate, TaskGet, TaskUpdate, TaskList, ToolSearch, AskUserQuestion, WebFetch, WebSearch, Agent, Task, SendMessage, ListAgents, ListPeers, Workflow, RemoteTrigger, EnterPlanMode, ExitPlanMode, SendUserMessage, Brief, ReportFindings, SendFeedback, ClaudeDesign, DesignSync, Projects, ShowOnboardingRolePicker, ReadNotifications, ProposeSkills, ProposeGoal, Artifact, PushNotification, ListMcpResourcesTool, ListMcpResources, ReadMcpResourceTool, ReadMcpResource, ReadMcpResourceDirTool, ReadMcpResourceDir, RefreshMcpTools</builtin>
+  <builtin note="what this turn may call; other blocks may still forbid a call">TodoWrite, TaskCreate, TaskGet, TaskUpdate, TaskList, ToolSearch, AskUserQuestion, WebFetch, WebSearch, Agent, Task, SendMessage, ListAgents, ListPeers, EnterPlanMode, ExitPlanMode, ReportFindings, SendFeedback, ClaudeDesign, ShowOnboardingRolePicker, ReadNotifications, ProposeSkills, ProposeGoal, PushNotification, ListMcpResourcesTool, ListMcpResources, ReadMcpResourceTool, ReadMcpResource, ReadMcpResourceDirTool, ReadMcpResourceDir, RefreshMcpTools</builtin>
   <mcp name="entity-tools">create_entities, get_entities, update_entities, delete_entities, list_entities</mcp>
   <mcp name="reference-tools">create_tag, tag_entity, find_references, check_consistency</mcp>
   <mcp name="page-tools">get_page, create_page, update_page, delete_page, update_sections</mcp>
@@ -2283,8 +2283,8 @@ Plan Mode is ACTIVE. Investigate and propose — do not modify.
 The plan you draft must conform to the skill named in <binding_skill/> — its rules constrain every line of the plan. If that skill has not been loaded in this thread yet, load it before drafting or updating the plan. If the user's request appears to violate its rules, surface the conflict in the plan rather than quietly working around it.
 
 The built-in file and shell tools are GATED OFF for this turn — not discouraged, unavailable:
-  - Denied: Write, Edit, MultiEdit, NotebookEdit, EnterWorktree, ExitWorktree, Bash, TaskOutput, BashOutput, AgentOutput, BashOutputTool, AgentOutputTool, TaskStop, KillBash, KillShell, Monitor, REPL, Skill
-  - Available: TodoWrite, TaskCreate, TaskGet, TaskUpdate, TaskList, ToolSearch, AskUserQuestion, WebFetch, WebSearch, Agent, Task, SendMessage, ListAgents, ListPeers, Workflow, RemoteTrigger, EnterPlanMode, ExitPlanMode, SendUserMessage, Brief, ReportFindings, SendFeedback, ClaudeDesign, DesignSync, Projects, ShowOnboardingRolePicker, ReadNotifications, ProposeSkills, ProposeGoal, Artifact, PushNotification, ListMcpResourcesTool, ListMcpResources, ReadMcpResourceTool, ReadMcpResource, ReadMcpResourceDirTool, ReadMcpResourceDir, RefreshMcpTools
+  - Denied: Write, Edit, MultiEdit, NotebookEdit, EnterWorktree, ExitWorktree, Bash, TaskOutput, BashOutput, AgentOutput, BashOutputTool, AgentOutputTool, TaskStop, KillBash, KillShell, Monitor, REPL
+  - Available: TodoWrite, TaskCreate, TaskGet, TaskUpdate, TaskList, ToolSearch, AskUserQuestion, WebFetch, WebSearch, Agent, Task, SendMessage, ListAgents, ListPeers, EnterPlanMode, ExitPlanMode, ReportFindings, SendFeedback, ClaudeDesign, ShowOnboardingRolePicker, ReadNotifications, ProposeSkills, ProposeGoal, PushNotification, ListMcpResourcesTool, ListMcpResources, ReadMcpResourceTool, ReadMcpResource, ReadMcpResourceDirTool, ReadMcpResourceDir, RefreshMcpTools
 
 The MCP tools of this turn are already narrowed to what plan mode allows. One kind carries a condition:
   - Call only with planMode: true: (none mounted this turn). The delegated turn must run in plan mode; the server refuses any other call of these from this turn.
@@ -2333,7 +2333,7 @@ You do not know its content yet, and this block does not summarise it.
 </binding_skill>
 
 <tooling>
-  <builtin note="what this turn may call; other blocks may still forbid a call">TodoWrite, TaskCreate, TaskGet, TaskUpdate, TaskList, ToolSearch, AskUserQuestion, WebFetch, WebSearch, Agent, Task, SendMessage, ListAgents, ListPeers, Workflow, RemoteTrigger, EnterPlanMode, ExitPlanMode, SendUserMessage, Brief, ReportFindings, SendFeedback, ClaudeDesign, DesignSync, Projects, ShowOnboardingRolePicker, ReadNotifications, ProposeSkills, ProposeGoal, Artifact, PushNotification, ListMcpResourcesTool, ListMcpResources, ReadMcpResourceTool, ReadMcpResource, ReadMcpResourceDirTool, ReadMcpResourceDir, RefreshMcpTools</builtin>
+  <builtin note="what this turn may call; other blocks may still forbid a call">TodoWrite, TaskCreate, TaskGet, TaskUpdate, TaskList, ToolSearch, AskUserQuestion, WebFetch, WebSearch, Agent, Task, SendMessage, ListAgents, ListPeers, EnterPlanMode, ExitPlanMode, ReportFindings, SendFeedback, ClaudeDesign, ShowOnboardingRolePicker, ReadNotifications, ProposeSkills, ProposeGoal, PushNotification, ListMcpResourcesTool, ListMcpResources, ReadMcpResourceTool, ReadMcpResource, ReadMcpResourceDirTool, ReadMcpResourceDir, RefreshMcpTools</builtin>
   <mcp name="entity-tools">create_entities, get_entities, update_entities, delete_entities, list_entities</mcp>
   <mcp name="reference-tools">create_tag, tag_entity, find_references, check_consistency</mcp>
   <mcp name="page-tools">get_page, create_page, update_page, delete_page, update_sections</mcp>
@@ -2481,8 +2481,8 @@ Plan Mode is ACTIVE. Investigate and propose — do not modify.
 The plan you draft must conform to the skill named in <binding_skill/> — its rules constrain every line of the plan. If that skill has not been loaded in this thread yet, load it before drafting or updating the plan. If the user's request appears to violate its rules, surface the conflict in the plan rather than quietly working around it.
 
 The built-in file and shell tools are GATED OFF for this turn — not discouraged, unavailable:
-  - Denied: Write, Edit, MultiEdit, NotebookEdit, EnterWorktree, ExitWorktree, Bash, TaskOutput, BashOutput, AgentOutput, BashOutputTool, AgentOutputTool, TaskStop, KillBash, KillShell, Monitor, REPL, Skill
-  - Available: TodoWrite, TaskCreate, TaskGet, TaskUpdate, TaskList, ToolSearch, AskUserQuestion, WebFetch, WebSearch, Agent, Task, SendMessage, ListAgents, ListPeers, Workflow, RemoteTrigger, EnterPlanMode, ExitPlanMode, SendUserMessage, Brief, ReportFindings, SendFeedback, ClaudeDesign, DesignSync, Projects, ShowOnboardingRolePicker, ReadNotifications, ProposeSkills, ProposeGoal, Artifact, PushNotification, ListMcpResourcesTool, ListMcpResources, ReadMcpResourceTool, ReadMcpResource, ReadMcpResourceDirTool, ReadMcpResourceDir, RefreshMcpTools
+  - Denied: Write, Edit, MultiEdit, NotebookEdit, EnterWorktree, ExitWorktree, Bash, TaskOutput, BashOutput, AgentOutput, BashOutputTool, AgentOutputTool, TaskStop, KillBash, KillShell, Monitor, REPL
+  - Available: TodoWrite, TaskCreate, TaskGet, TaskUpdate, TaskList, ToolSearch, AskUserQuestion, WebFetch, WebSearch, Agent, Task, SendMessage, ListAgents, ListPeers, EnterPlanMode, ExitPlanMode, ReportFindings, SendFeedback, ClaudeDesign, ShowOnboardingRolePicker, ReadNotifications, ProposeSkills, ProposeGoal, PushNotification, ListMcpResourcesTool, ListMcpResources, ReadMcpResourceTool, ReadMcpResource, ReadMcpResourceDirTool, ReadMcpResourceDir, RefreshMcpTools
 
 The MCP tools of this turn are already narrowed to what plan mode allows. One kind carries a condition:
   - Call only with planMode: true: (none mounted this turn). The delegated turn must run in plan mode; the server refuses any other call of these from this turn.
@@ -2532,7 +2532,7 @@ You do not know its content yet, and this block does not summarise it.
 </binding_skill>
 
 <tooling>
-  <builtin note="what this turn may call; other blocks may still forbid a call">TodoWrite, TaskCreate, TaskGet, TaskUpdate, TaskList, ToolSearch, AskUserQuestion, WebFetch, WebSearch, Agent, Task, SendMessage, ListAgents, ListPeers, Workflow, RemoteTrigger, EnterPlanMode, ExitPlanMode, SendUserMessage, Brief, ReportFindings, SendFeedback, ClaudeDesign, DesignSync, Projects, ShowOnboardingRolePicker, ReadNotifications, ProposeSkills, ProposeGoal, Artifact, PushNotification, ListMcpResourcesTool, ListMcpResources, ReadMcpResourceTool, ReadMcpResource, ReadMcpResourceDirTool, ReadMcpResourceDir, RefreshMcpTools</builtin>
+  <builtin note="what this turn may call; other blocks may still forbid a call">TodoWrite, TaskCreate, TaskGet, TaskUpdate, TaskList, ToolSearch, AskUserQuestion, WebFetch, WebSearch, Agent, Task, SendMessage, ListAgents, ListPeers, EnterPlanMode, ExitPlanMode, ReportFindings, SendFeedback, ClaudeDesign, ShowOnboardingRolePicker, ReadNotifications, ProposeSkills, ProposeGoal, PushNotification, ListMcpResourcesTool, ListMcpResources, ReadMcpResourceTool, ReadMcpResource, ReadMcpResourceDirTool, ReadMcpResourceDir, RefreshMcpTools</builtin>
   <mcp name="entity-tools">create_entities, get_entities, update_entities, delete_entities, list_entities</mcp>
   <mcp name="reference-tools">create_tag, tag_entity, find_references, check_consistency</mcp>
   <mcp name="page-tools">get_page, create_page, update_page, delete_page, update_sections</mcp>
@@ -2685,8 +2685,8 @@ Plan Mode is ACTIVE. Investigate and propose — do not modify.
 The plan you draft must conform to the skill named in <binding_skill/> — its rules constrain every line of the plan. If that skill has not been loaded in this thread yet, load it before drafting or updating the plan. If the user's request appears to violate its rules, surface the conflict in the plan rather than quietly working around it.
 
 The built-in file and shell tools are GATED OFF for this turn — not discouraged, unavailable:
-  - Denied: Write, Edit, MultiEdit, NotebookEdit, EnterWorktree, ExitWorktree, Bash, TaskOutput, BashOutput, AgentOutput, BashOutputTool, AgentOutputTool, TaskStop, KillBash, KillShell, Monitor, REPL, Skill
-  - Available: TodoWrite, TaskCreate, TaskGet, TaskUpdate, TaskList, ToolSearch, AskUserQuestion, WebFetch, WebSearch, Agent, Task, SendMessage, ListAgents, ListPeers, Workflow, RemoteTrigger, EnterPlanMode, ExitPlanMode, SendUserMessage, Brief, ReportFindings, SendFeedback, ClaudeDesign, DesignSync, Projects, ShowOnboardingRolePicker, ReadNotifications, ProposeSkills, ProposeGoal, Artifact, PushNotification, ListMcpResourcesTool, ListMcpResources, ReadMcpResourceTool, ReadMcpResource, ReadMcpResourceDirTool, ReadMcpResourceDir, RefreshMcpTools
+  - Denied: Write, Edit, MultiEdit, NotebookEdit, EnterWorktree, ExitWorktree, Bash, TaskOutput, BashOutput, AgentOutput, BashOutputTool, AgentOutputTool, TaskStop, KillBash, KillShell, Monitor, REPL
+  - Available: TodoWrite, TaskCreate, TaskGet, TaskUpdate, TaskList, ToolSearch, AskUserQuestion, WebFetch, WebSearch, Agent, Task, SendMessage, ListAgents, ListPeers, EnterPlanMode, ExitPlanMode, ReportFindings, SendFeedback, ClaudeDesign, ShowOnboardingRolePicker, ReadNotifications, ProposeSkills, ProposeGoal, PushNotification, ListMcpResourcesTool, ListMcpResources, ReadMcpResourceTool, ReadMcpResource, ReadMcpResourceDirTool, ReadMcpResourceDir, RefreshMcpTools
 
 The MCP tools of this turn are already narrowed to what plan mode allows. One kind carries a condition:
   - Call only with planMode: true: (none mounted this turn). The delegated turn must run in plan mode; the server refuses any other call of these from this turn.
@@ -2721,7 +2721,7 @@ You are the agent of this Specification project: you answer for this specificati
 </available_skills>
 
 <tooling>
-  <builtin note="what this turn may call; other blocks may still forbid a call">TodoWrite, TaskCreate, TaskGet, TaskUpdate, TaskList, ToolSearch, AskUserQuestion, WebFetch, WebSearch, Agent, Task, SendMessage, ListAgents, ListPeers, Workflow, RemoteTrigger, EnterPlanMode, ExitPlanMode, SendUserMessage, Brief, ReportFindings, SendFeedback, ClaudeDesign, DesignSync, Projects, ShowOnboardingRolePicker, ReadNotifications, ProposeSkills, ProposeGoal, Artifact, PushNotification, ListMcpResourcesTool, ListMcpResources, ReadMcpResourceTool, ReadMcpResource, ReadMcpResourceDirTool, ReadMcpResourceDir, RefreshMcpTools</builtin>
+  <builtin note="what this turn may call; other blocks may still forbid a call">TodoWrite, TaskCreate, TaskGet, TaskUpdate, TaskList, ToolSearch, AskUserQuestion, WebFetch, WebSearch, Agent, Task, SendMessage, ListAgents, ListPeers, EnterPlanMode, ExitPlanMode, ReportFindings, SendFeedback, ClaudeDesign, ShowOnboardingRolePicker, ReadNotifications, ProposeSkills, ProposeGoal, PushNotification, ListMcpResourcesTool, ListMcpResources, ReadMcpResourceTool, ReadMcpResource, ReadMcpResourceDirTool, ReadMcpResourceDir, RefreshMcpTools</builtin>
   What each tool does is in the tool's own description.
 </tooling>
 
@@ -2848,7 +2848,7 @@ You do not know its content yet, and this block does not summarise it.
 </binding_skill>
 
 <tooling>
-  <builtin note="what this turn may call; other blocks may still forbid a call">TodoWrite, TaskCreate, TaskGet, TaskUpdate, TaskList, ToolSearch, AskUserQuestion, WebFetch, WebSearch, Agent, Task, SendMessage, ListAgents, ListPeers, Workflow, RemoteTrigger, EnterPlanMode, ExitPlanMode, SendUserMessage, Brief, ReportFindings, SendFeedback, ClaudeDesign, DesignSync, Projects, ShowOnboardingRolePicker, ReadNotifications, ProposeSkills, ProposeGoal, Artifact, PushNotification, ListMcpResourcesTool, ListMcpResources, ReadMcpResourceTool, ReadMcpResource, ReadMcpResourceDirTool, ReadMcpResourceDir, RefreshMcpTools</builtin>
+  <builtin note="what this turn may call; other blocks may still forbid a call">TodoWrite, TaskCreate, TaskGet, TaskUpdate, TaskList, ToolSearch, AskUserQuestion, WebFetch, WebSearch, Agent, Task, SendMessage, ListAgents, ListPeers, EnterPlanMode, ExitPlanMode, ReportFindings, SendFeedback, ClaudeDesign, ShowOnboardingRolePicker, ReadNotifications, ProposeSkills, ProposeGoal, PushNotification, ListMcpResourcesTool, ListMcpResources, ReadMcpResourceTool, ReadMcpResource, ReadMcpResourceDirTool, ReadMcpResourceDir, RefreshMcpTools</builtin>
   <mcp name="entity-tools">create_entities, get_entities, update_entities, delete_entities, list_entities</mcp>
   <mcp name="reference-tools">create_tag, tag_entity, find_references, check_consistency</mcp>
   <mcp name="page-tools">get_page, create_page, update_page, delete_page, update_sections</mcp>
@@ -2986,8 +2986,8 @@ Plan Mode is ACTIVE. Investigate and propose — do not modify.
 The plan you draft must conform to the skill named in <binding_skill/> — its rules constrain every line of the plan. If that skill has not been loaded in this thread yet, load it before drafting or updating the plan. If the user's request appears to violate its rules, surface the conflict in the plan rather than quietly working around it.
 
 The built-in file and shell tools are GATED OFF for this turn — not discouraged, unavailable:
-  - Denied: Write, Edit, MultiEdit, NotebookEdit, EnterWorktree, ExitWorktree, Bash, TaskOutput, BashOutput, AgentOutput, BashOutputTool, AgentOutputTool, TaskStop, KillBash, KillShell, Monitor, REPL, Skill
-  - Available: TodoWrite, TaskCreate, TaskGet, TaskUpdate, TaskList, ToolSearch, AskUserQuestion, WebFetch, WebSearch, Agent, Task, SendMessage, ListAgents, ListPeers, Workflow, RemoteTrigger, EnterPlanMode, ExitPlanMode, SendUserMessage, Brief, ReportFindings, SendFeedback, ClaudeDesign, DesignSync, Projects, ShowOnboardingRolePicker, ReadNotifications, ProposeSkills, ProposeGoal, Artifact, PushNotification, ListMcpResourcesTool, ListMcpResources, ReadMcpResourceTool, ReadMcpResource, ReadMcpResourceDirTool, ReadMcpResourceDir, RefreshMcpTools
+  - Denied: Write, Edit, MultiEdit, NotebookEdit, EnterWorktree, ExitWorktree, Bash, TaskOutput, BashOutput, AgentOutput, BashOutputTool, AgentOutputTool, TaskStop, KillBash, KillShell, Monitor, REPL
+  - Available: TodoWrite, TaskCreate, TaskGet, TaskUpdate, TaskList, ToolSearch, AskUserQuestion, WebFetch, WebSearch, Agent, Task, SendMessage, ListAgents, ListPeers, EnterPlanMode, ExitPlanMode, ReportFindings, SendFeedback, ClaudeDesign, ShowOnboardingRolePicker, ReadNotifications, ProposeSkills, ProposeGoal, PushNotification, ListMcpResourcesTool, ListMcpResources, ReadMcpResourceTool, ReadMcpResource, ReadMcpResourceDirTool, ReadMcpResourceDir, RefreshMcpTools
 
 The MCP tools of this turn are already narrowed to what plan mode allows. One kind carries a condition:
   - Call only with planMode: true: (none mounted this turn). The delegated turn must run in plan mode; the server refuses any other call of these from this turn.
@@ -3035,7 +3035,7 @@ You do not know its content yet, and this block does not summarise it.
 </binding_skill>
 
 <tooling>
-  <builtin note="what this turn may call; other blocks may still forbid a call">TodoWrite, TaskCreate, TaskGet, TaskUpdate, TaskList, ToolSearch, AskUserQuestion, WebFetch, WebSearch, Agent, Task, SendMessage, ListAgents, ListPeers, Workflow, RemoteTrigger, EnterPlanMode, ExitPlanMode, SendUserMessage, Brief, ReportFindings, SendFeedback, ClaudeDesign, DesignSync, Projects, ShowOnboardingRolePicker, ReadNotifications, ProposeSkills, ProposeGoal, Artifact, PushNotification, ListMcpResourcesTool, ListMcpResources, ReadMcpResourceTool, ReadMcpResource, ReadMcpResourceDirTool, ReadMcpResourceDir, RefreshMcpTools</builtin>
+  <builtin note="what this turn may call; other blocks may still forbid a call">TodoWrite, TaskCreate, TaskGet, TaskUpdate, TaskList, ToolSearch, AskUserQuestion, WebFetch, WebSearch, Agent, Task, SendMessage, ListAgents, ListPeers, EnterPlanMode, ExitPlanMode, ReportFindings, SendFeedback, ClaudeDesign, ShowOnboardingRolePicker, ReadNotifications, ProposeSkills, ProposeGoal, PushNotification, ListMcpResourcesTool, ListMcpResources, ReadMcpResourceTool, ReadMcpResource, ReadMcpResourceDirTool, ReadMcpResourceDir, RefreshMcpTools</builtin>
   <mcp name="entity-tools">create_entities, get_entities, update_entities, delete_entities, list_entities</mcp>
   <mcp name="reference-tools">create_tag, tag_entity, find_references, check_consistency</mcp>
   <mcp name="page-tools">get_page, create_page, update_page, delete_page, update_sections</mcp>
@@ -3183,8 +3183,8 @@ Plan Mode is ACTIVE. Investigate and propose — do not modify.
 The plan you draft must conform to the skill named in <binding_skill/> — its rules constrain every line of the plan. If that skill has not been loaded in this thread yet, load it before drafting or updating the plan. If the user's request appears to violate its rules, surface the conflict in the plan rather than quietly working around it.
 
 The built-in file and shell tools are GATED OFF for this turn — not discouraged, unavailable:
-  - Denied: Write, Edit, MultiEdit, NotebookEdit, EnterWorktree, ExitWorktree, Bash, TaskOutput, BashOutput, AgentOutput, BashOutputTool, AgentOutputTool, TaskStop, KillBash, KillShell, Monitor, REPL, Skill
-  - Available: TodoWrite, TaskCreate, TaskGet, TaskUpdate, TaskList, ToolSearch, AskUserQuestion, WebFetch, WebSearch, Agent, Task, SendMessage, ListAgents, ListPeers, Workflow, RemoteTrigger, EnterPlanMode, ExitPlanMode, SendUserMessage, Brief, ReportFindings, SendFeedback, ClaudeDesign, DesignSync, Projects, ShowOnboardingRolePicker, ReadNotifications, ProposeSkills, ProposeGoal, Artifact, PushNotification, ListMcpResourcesTool, ListMcpResources, ReadMcpResourceTool, ReadMcpResource, ReadMcpResourceDirTool, ReadMcpResourceDir, RefreshMcpTools
+  - Denied: Write, Edit, MultiEdit, NotebookEdit, EnterWorktree, ExitWorktree, Bash, TaskOutput, BashOutput, AgentOutput, BashOutputTool, AgentOutputTool, TaskStop, KillBash, KillShell, Monitor, REPL
+  - Available: TodoWrite, TaskCreate, TaskGet, TaskUpdate, TaskList, ToolSearch, AskUserQuestion, WebFetch, WebSearch, Agent, Task, SendMessage, ListAgents, ListPeers, EnterPlanMode, ExitPlanMode, ReportFindings, SendFeedback, ClaudeDesign, ShowOnboardingRolePicker, ReadNotifications, ProposeSkills, ProposeGoal, PushNotification, ListMcpResourcesTool, ListMcpResources, ReadMcpResourceTool, ReadMcpResource, ReadMcpResourceDirTool, ReadMcpResourceDir, RefreshMcpTools
 
 The MCP tools of this turn are already narrowed to what plan mode allows. One kind carries a condition:
   - Call only with planMode: true: (none mounted this turn). The delegated turn must run in plan mode; the server refuses any other call of these from this turn.
@@ -3234,7 +3234,7 @@ You do not know its content yet, and this block does not summarise it.
 </binding_skill>
 
 <tooling>
-  <builtin note="what this turn may call; other blocks may still forbid a call">TodoWrite, TaskCreate, TaskGet, TaskUpdate, TaskList, ToolSearch, AskUserQuestion, WebFetch, WebSearch, Agent, Task, SendMessage, ListAgents, ListPeers, Workflow, RemoteTrigger, EnterPlanMode, ExitPlanMode, SendUserMessage, Brief, ReportFindings, SendFeedback, ClaudeDesign, DesignSync, Projects, ShowOnboardingRolePicker, ReadNotifications, ProposeSkills, ProposeGoal, Artifact, PushNotification, ListMcpResourcesTool, ListMcpResources, ReadMcpResourceTool, ReadMcpResource, ReadMcpResourceDirTool, ReadMcpResourceDir, RefreshMcpTools</builtin>
+  <builtin note="what this turn may call; other blocks may still forbid a call">TodoWrite, TaskCreate, TaskGet, TaskUpdate, TaskList, ToolSearch, AskUserQuestion, WebFetch, WebSearch, Agent, Task, SendMessage, ListAgents, ListPeers, EnterPlanMode, ExitPlanMode, ReportFindings, SendFeedback, ClaudeDesign, ShowOnboardingRolePicker, ReadNotifications, ProposeSkills, ProposeGoal, PushNotification, ListMcpResourcesTool, ListMcpResources, ReadMcpResourceTool, ReadMcpResource, ReadMcpResourceDirTool, ReadMcpResourceDir, RefreshMcpTools</builtin>
   <mcp name="entity-tools">create_entities, get_entities, update_entities, delete_entities, list_entities</mcp>
   <mcp name="reference-tools">create_tag, tag_entity, find_references, check_consistency</mcp>
   <mcp name="page-tools">get_page, create_page, update_page, delete_page, update_sections</mcp>
@@ -3387,8 +3387,8 @@ Plan Mode is ACTIVE. Investigate and propose — do not modify.
 The plan you draft must conform to the skill named in <binding_skill/> — its rules constrain every line of the plan. If that skill has not been loaded in this thread yet, load it before drafting or updating the plan. If the user's request appears to violate its rules, surface the conflict in the plan rather than quietly working around it.
 
 The built-in file and shell tools are GATED OFF for this turn — not discouraged, unavailable:
-  - Denied: Write, Edit, MultiEdit, NotebookEdit, EnterWorktree, ExitWorktree, Bash, TaskOutput, BashOutput, AgentOutput, BashOutputTool, AgentOutputTool, TaskStop, KillBash, KillShell, Monitor, REPL, Skill
-  - Available: TodoWrite, TaskCreate, TaskGet, TaskUpdate, TaskList, ToolSearch, AskUserQuestion, WebFetch, WebSearch, Agent, Task, SendMessage, ListAgents, ListPeers, Workflow, RemoteTrigger, EnterPlanMode, ExitPlanMode, SendUserMessage, Brief, ReportFindings, SendFeedback, ClaudeDesign, DesignSync, Projects, ShowOnboardingRolePicker, ReadNotifications, ProposeSkills, ProposeGoal, Artifact, PushNotification, ListMcpResourcesTool, ListMcpResources, ReadMcpResourceTool, ReadMcpResource, ReadMcpResourceDirTool, ReadMcpResourceDir, RefreshMcpTools
+  - Denied: Write, Edit, MultiEdit, NotebookEdit, EnterWorktree, ExitWorktree, Bash, TaskOutput, BashOutput, AgentOutput, BashOutputTool, AgentOutputTool, TaskStop, KillBash, KillShell, Monitor, REPL
+  - Available: TodoWrite, TaskCreate, TaskGet, TaskUpdate, TaskList, ToolSearch, AskUserQuestion, WebFetch, WebSearch, Agent, Task, SendMessage, ListAgents, ListPeers, EnterPlanMode, ExitPlanMode, ReportFindings, SendFeedback, ClaudeDesign, ShowOnboardingRolePicker, ReadNotifications, ProposeSkills, ProposeGoal, PushNotification, ListMcpResourcesTool, ListMcpResources, ReadMcpResourceTool, ReadMcpResource, ReadMcpResourceDirTool, ReadMcpResourceDir, RefreshMcpTools
 
 The MCP tools of this turn are already narrowed to what plan mode allows. One kind carries a condition:
   - Call only with planMode: true: (none mounted this turn). The delegated turn must run in plan mode; the server refuses any other call of these from this turn.
@@ -3438,7 +3438,7 @@ You do not know its content yet, and this block does not summarise it.
 </binding_skill>
 
 <tooling>
-  <builtin note="what this turn may call; other blocks may still forbid a call">TodoWrite, TaskCreate, TaskGet, TaskUpdate, TaskList, ToolSearch, AskUserQuestion, WebFetch, WebSearch, Agent, Task, SendMessage, ListAgents, ListPeers, Workflow, RemoteTrigger, EnterPlanMode, ExitPlanMode, SendUserMessage, Brief, ReportFindings, SendFeedback, ClaudeDesign, DesignSync, Projects, ShowOnboardingRolePicker, ReadNotifications, ProposeSkills, ProposeGoal, Artifact, PushNotification, ListMcpResourcesTool, ListMcpResources, ReadMcpResourceTool, ReadMcpResource, ReadMcpResourceDirTool, ReadMcpResourceDir, RefreshMcpTools</builtin>
+  <builtin note="what this turn may call; other blocks may still forbid a call">TodoWrite, TaskCreate, TaskGet, TaskUpdate, TaskList, ToolSearch, AskUserQuestion, WebFetch, WebSearch, Agent, Task, SendMessage, ListAgents, ListPeers, EnterPlanMode, ExitPlanMode, ReportFindings, SendFeedback, ClaudeDesign, ShowOnboardingRolePicker, ReadNotifications, ProposeSkills, ProposeGoal, PushNotification, ListMcpResourcesTool, ListMcpResources, ReadMcpResourceTool, ReadMcpResource, ReadMcpResourceDirTool, ReadMcpResourceDir, RefreshMcpTools</builtin>
   <mcp name="entity-tools">create_entities, get_entities, update_entities, delete_entities, list_entities</mcp>
   <mcp name="reference-tools">create_tag, tag_entity, find_references, check_consistency</mcp>
   <mcp name="skill-tools">load_skill_file</mcp>
@@ -3589,8 +3589,8 @@ Plan Mode is ACTIVE. Investigate and propose — do not modify.
 The plan you draft must conform to the skill named in <binding_skill/> — its rules constrain every line of the plan. If that skill has not been loaded in this thread yet, load it before drafting or updating the plan. If the user's request appears to violate its rules, surface the conflict in the plan rather than quietly working around it.
 
 The built-in file and shell tools are GATED OFF for this turn — not discouraged, unavailable:
-  - Denied: Write, Edit, MultiEdit, NotebookEdit, EnterWorktree, ExitWorktree, Bash, TaskOutput, BashOutput, AgentOutput, BashOutputTool, AgentOutputTool, TaskStop, KillBash, KillShell, Monitor, REPL, Skill
-  - Available: TodoWrite, TaskCreate, TaskGet, TaskUpdate, TaskList, ToolSearch, AskUserQuestion, WebFetch, WebSearch, Agent, Task, SendMessage, ListAgents, ListPeers, Workflow, RemoteTrigger, EnterPlanMode, ExitPlanMode, SendUserMessage, Brief, ReportFindings, SendFeedback, ClaudeDesign, DesignSync, Projects, ShowOnboardingRolePicker, ReadNotifications, ProposeSkills, ProposeGoal, Artifact, PushNotification, ListMcpResourcesTool, ListMcpResources, ReadMcpResourceTool, ReadMcpResource, ReadMcpResourceDirTool, ReadMcpResourceDir, RefreshMcpTools
+  - Denied: Write, Edit, MultiEdit, NotebookEdit, EnterWorktree, ExitWorktree, Bash, TaskOutput, BashOutput, AgentOutput, BashOutputTool, AgentOutputTool, TaskStop, KillBash, KillShell, Monitor, REPL
+  - Available: TodoWrite, TaskCreate, TaskGet, TaskUpdate, TaskList, ToolSearch, AskUserQuestion, WebFetch, WebSearch, Agent, Task, SendMessage, ListAgents, ListPeers, EnterPlanMode, ExitPlanMode, ReportFindings, SendFeedback, ClaudeDesign, ShowOnboardingRolePicker, ReadNotifications, ProposeSkills, ProposeGoal, PushNotification, ListMcpResourcesTool, ListMcpResources, ReadMcpResourceTool, ReadMcpResource, ReadMcpResourceDirTool, ReadMcpResourceDir, RefreshMcpTools
 
 The MCP tools of this turn are already narrowed to what plan mode allows. One kind carries a condition:
   - Call only with planMode: true: (none mounted this turn). The delegated turn must run in plan mode; the server refuses any other call of these from this turn.
@@ -3640,7 +3640,7 @@ You do not know its content yet, and this block does not summarise it.
 </binding_skill>
 
 <tooling>
-  <builtin note="what this turn may call; other blocks may still forbid a call">TodoWrite, TaskCreate, TaskGet, TaskUpdate, TaskList, ToolSearch, AskUserQuestion, WebFetch, WebSearch, Agent, Task, SendMessage, ListAgents, ListPeers, Workflow, RemoteTrigger, EnterPlanMode, ExitPlanMode, SendUserMessage, Brief, ReportFindings, SendFeedback, ClaudeDesign, DesignSync, Projects, ShowOnboardingRolePicker, ReadNotifications, ProposeSkills, ProposeGoal, Artifact, PushNotification, ListMcpResourcesTool, ListMcpResources, ReadMcpResourceTool, ReadMcpResource, ReadMcpResourceDirTool, ReadMcpResourceDir, RefreshMcpTools</builtin>
+  <builtin note="what this turn may call; other blocks may still forbid a call">TodoWrite, TaskCreate, TaskGet, TaskUpdate, TaskList, ToolSearch, AskUserQuestion, WebFetch, WebSearch, Agent, Task, SendMessage, ListAgents, ListPeers, EnterPlanMode, ExitPlanMode, ReportFindings, SendFeedback, ClaudeDesign, ShowOnboardingRolePicker, ReadNotifications, ProposeSkills, ProposeGoal, PushNotification, ListMcpResourcesTool, ListMcpResources, ReadMcpResourceTool, ReadMcpResource, ReadMcpResourceDirTool, ReadMcpResourceDir, RefreshMcpTools</builtin>
   <mcp name="entity-tools">create_entities, get_entities, update_entities, delete_entities, list_entities</mcp>
   <mcp name="reference-tools">create_tag, tag_entity, find_references, check_consistency</mcp>
   <mcp name="page-tools">get_page, create_page, update_page, delete_page, update_sections</mcp>
@@ -3784,8 +3784,8 @@ Plan Mode is ACTIVE. Investigate and propose — do not modify.
 The plan you draft must conform to the skill named in <binding_skill/> — its rules constrain every line of the plan. If that skill has not been loaded in this thread yet, load it before drafting or updating the plan. If the user's request appears to violate its rules, surface the conflict in the plan rather than quietly working around it.
 
 The built-in file and shell tools are GATED OFF for this turn — not discouraged, unavailable:
-  - Denied: Write, Edit, MultiEdit, NotebookEdit, EnterWorktree, ExitWorktree, Bash, TaskOutput, BashOutput, AgentOutput, BashOutputTool, AgentOutputTool, TaskStop, KillBash, KillShell, Monitor, REPL, Skill
-  - Available: TodoWrite, TaskCreate, TaskGet, TaskUpdate, TaskList, ToolSearch, AskUserQuestion, WebFetch, WebSearch, Agent, Task, SendMessage, ListAgents, ListPeers, Workflow, RemoteTrigger, EnterPlanMode, ExitPlanMode, SendUserMessage, Brief, ReportFindings, SendFeedback, ClaudeDesign, DesignSync, Projects, ShowOnboardingRolePicker, ReadNotifications, ProposeSkills, ProposeGoal, Artifact, PushNotification, ListMcpResourcesTool, ListMcpResources, ReadMcpResourceTool, ReadMcpResource, ReadMcpResourceDirTool, ReadMcpResourceDir, RefreshMcpTools
+  - Denied: Write, Edit, MultiEdit, NotebookEdit, EnterWorktree, ExitWorktree, Bash, TaskOutput, BashOutput, AgentOutput, BashOutputTool, AgentOutputTool, TaskStop, KillBash, KillShell, Monitor, REPL
+  - Available: TodoWrite, TaskCreate, TaskGet, TaskUpdate, TaskList, ToolSearch, AskUserQuestion, WebFetch, WebSearch, Agent, Task, SendMessage, ListAgents, ListPeers, EnterPlanMode, ExitPlanMode, ReportFindings, SendFeedback, ClaudeDesign, ShowOnboardingRolePicker, ReadNotifications, ProposeSkills, ProposeGoal, PushNotification, ListMcpResourcesTool, ListMcpResources, ReadMcpResourceTool, ReadMcpResource, ReadMcpResourceDirTool, ReadMcpResourceDir, RefreshMcpTools
 
 The MCP tools of this turn are already narrowed to what plan mode allows. One kind carries a condition:
   - Call only with planMode: true: (none mounted this turn). The delegated turn must run in plan mode; the server refuses any other call of these from this turn.
@@ -3835,7 +3835,7 @@ You do not know its content yet, and this block does not summarise it.
 </binding_skill>
 
 <tooling>
-  <builtin note="what this turn may call; other blocks may still forbid a call">TodoWrite, TaskCreate, TaskGet, TaskUpdate, TaskList, ToolSearch, AskUserQuestion, WebFetch, WebSearch, Agent, Task, SendMessage, ListAgents, ListPeers, Workflow, RemoteTrigger, EnterPlanMode, ExitPlanMode, SendUserMessage, Brief, ReportFindings, SendFeedback, ClaudeDesign, DesignSync, Projects, ShowOnboardingRolePicker, ReadNotifications, ProposeSkills, ProposeGoal, Artifact, PushNotification, ListMcpResourcesTool, ListMcpResources, ReadMcpResourceTool, ReadMcpResource, ReadMcpResourceDirTool, ReadMcpResourceDir, RefreshMcpTools</builtin>
+  <builtin note="what this turn may call; other blocks may still forbid a call">TodoWrite, TaskCreate, TaskGet, TaskUpdate, TaskList, ToolSearch, AskUserQuestion, WebFetch, WebSearch, Agent, Task, SendMessage, ListAgents, ListPeers, EnterPlanMode, ExitPlanMode, ReportFindings, SendFeedback, ClaudeDesign, ShowOnboardingRolePicker, ReadNotifications, ProposeSkills, ProposeGoal, PushNotification, ListMcpResourcesTool, ListMcpResources, ReadMcpResourceTool, ReadMcpResource, ReadMcpResourceDirTool, ReadMcpResourceDir, RefreshMcpTools</builtin>
   <mcp name="entity-tools">create_entities, get_entities, update_entities, delete_entities, list_entities</mcp>
   <mcp name="reference-tools">create_tag, tag_entity, find_references, check_consistency</mcp>
   <mcp name="page-tools">get_page, create_page, update_page, delete_page, update_sections</mcp>
@@ -3982,8 +3982,8 @@ Plan Mode is ACTIVE. Investigate and propose — do not modify.
 The plan you draft must conform to the skill named in <binding_skill/> — its rules constrain every line of the plan. If that skill has not been loaded in this thread yet, load it before drafting or updating the plan. If the user's request appears to violate its rules, surface the conflict in the plan rather than quietly working around it.
 
 The built-in file and shell tools are GATED OFF for this turn — not discouraged, unavailable:
-  - Denied: Write, Edit, MultiEdit, NotebookEdit, EnterWorktree, ExitWorktree, Bash, TaskOutput, BashOutput, AgentOutput, BashOutputTool, AgentOutputTool, TaskStop, KillBash, KillShell, Monitor, REPL, Skill
-  - Available: TodoWrite, TaskCreate, TaskGet, TaskUpdate, TaskList, ToolSearch, AskUserQuestion, WebFetch, WebSearch, Agent, Task, SendMessage, ListAgents, ListPeers, Workflow, RemoteTrigger, EnterPlanMode, ExitPlanMode, SendUserMessage, Brief, ReportFindings, SendFeedback, ClaudeDesign, DesignSync, Projects, ShowOnboardingRolePicker, ReadNotifications, ProposeSkills, ProposeGoal, Artifact, PushNotification, ListMcpResourcesTool, ListMcpResources, ReadMcpResourceTool, ReadMcpResource, ReadMcpResourceDirTool, ReadMcpResourceDir, RefreshMcpTools
+  - Denied: Write, Edit, MultiEdit, NotebookEdit, EnterWorktree, ExitWorktree, Bash, TaskOutput, BashOutput, AgentOutput, BashOutputTool, AgentOutputTool, TaskStop, KillBash, KillShell, Monitor, REPL
+  - Available: TodoWrite, TaskCreate, TaskGet, TaskUpdate, TaskList, ToolSearch, AskUserQuestion, WebFetch, WebSearch, Agent, Task, SendMessage, ListAgents, ListPeers, EnterPlanMode, ExitPlanMode, ReportFindings, SendFeedback, ClaudeDesign, ShowOnboardingRolePicker, ReadNotifications, ProposeSkills, ProposeGoal, PushNotification, ListMcpResourcesTool, ListMcpResources, ReadMcpResourceTool, ReadMcpResource, ReadMcpResourceDirTool, ReadMcpResourceDir, RefreshMcpTools
 
 The MCP tools of this turn are already narrowed to what plan mode allows. One kind carries a condition:
   - Call only with planMode: true: (none mounted this turn). The delegated turn must run in plan mode; the server refuses any other call of these from this turn.
@@ -4022,7 +4022,7 @@ In this thread you work on this project with whoever writes to you: a person, or
 </available_skills>
 
 <tooling>
-  <builtin note="what this turn may call; other blocks may still forbid a call">TodoWrite, TaskCreate, TaskGet, TaskUpdate, TaskList, ToolSearch, AskUserQuestion, WebFetch, WebSearch, Agent, Task, SendMessage, ListAgents, ListPeers, Workflow, RemoteTrigger, EnterPlanMode, ExitPlanMode, SendUserMessage, Brief, ReportFindings, SendFeedback, ClaudeDesign, DesignSync, Projects, ShowOnboardingRolePicker, ReadNotifications, ProposeSkills, ProposeGoal, Artifact, PushNotification, ListMcpResourcesTool, ListMcpResources, ReadMcpResourceTool, ReadMcpResource, ReadMcpResourceDirTool, ReadMcpResourceDir, RefreshMcpTools</builtin>
+  <builtin note="what this turn may call; other blocks may still forbid a call">TodoWrite, TaskCreate, TaskGet, TaskUpdate, TaskList, ToolSearch, AskUserQuestion, WebFetch, WebSearch, Agent, Task, SendMessage, ListAgents, ListPeers, EnterPlanMode, ExitPlanMode, ReportFindings, SendFeedback, ClaudeDesign, ShowOnboardingRolePicker, ReadNotifications, ProposeSkills, ProposeGoal, PushNotification, ListMcpResourcesTool, ListMcpResources, ReadMcpResourceTool, ReadMcpResource, ReadMcpResourceDirTool, ReadMcpResourceDir, RefreshMcpTools</builtin>
   <mcp name="entity-tools">create_entities, get_entities, update_entities, delete_entities, list_entities</mcp>
   <mcp name="reference-tools">create_tag, tag_entity, find_references, check_consistency</mcp>
   <mcp name="page-tools">get_page, create_page, update_page, delete_page, update_sections</mcp>
@@ -4175,8 +4175,8 @@ Plan Mode is ACTIVE. Investigate and propose — do not modify.
 The plan you draft must conform to the skill named in <binding_skill/> — its rules constrain every line of the plan. If that skill has not been loaded in this thread yet, load it before drafting or updating the plan. If the user's request appears to violate its rules, surface the conflict in the plan rather than quietly working around it.
 
 The built-in file and shell tools are GATED OFF for this turn — not discouraged, unavailable:
-  - Denied: Write, Edit, MultiEdit, NotebookEdit, EnterWorktree, ExitWorktree, Bash, TaskOutput, BashOutput, AgentOutput, BashOutputTool, AgentOutputTool, TaskStop, KillBash, KillShell, Monitor, REPL, Skill
-  - Available: TodoWrite, TaskCreate, TaskGet, TaskUpdate, TaskList, ToolSearch, AskUserQuestion, WebFetch, WebSearch, Agent, Task, SendMessage, ListAgents, ListPeers, Workflow, RemoteTrigger, EnterPlanMode, ExitPlanMode, SendUserMessage, Brief, ReportFindings, SendFeedback, ClaudeDesign, DesignSync, Projects, ShowOnboardingRolePicker, ReadNotifications, ProposeSkills, ProposeGoal, Artifact, PushNotification, ListMcpResourcesTool, ListMcpResources, ReadMcpResourceTool, ReadMcpResource, ReadMcpResourceDirTool, ReadMcpResourceDir, RefreshMcpTools
+  - Denied: Write, Edit, MultiEdit, NotebookEdit, EnterWorktree, ExitWorktree, Bash, TaskOutput, BashOutput, AgentOutput, BashOutputTool, AgentOutputTool, TaskStop, KillBash, KillShell, Monitor, REPL
+  - Available: TodoWrite, TaskCreate, TaskGet, TaskUpdate, TaskList, ToolSearch, AskUserQuestion, WebFetch, WebSearch, Agent, Task, SendMessage, ListAgents, ListPeers, EnterPlanMode, ExitPlanMode, ReportFindings, SendFeedback, ClaudeDesign, ShowOnboardingRolePicker, ReadNotifications, ProposeSkills, ProposeGoal, PushNotification, ListMcpResourcesTool, ListMcpResources, ReadMcpResourceTool, ReadMcpResource, ReadMcpResourceDirTool, ReadMcpResourceDir, RefreshMcpTools
 
 The MCP tools of this turn are already narrowed to what plan mode allows. One kind carries a condition:
   - Call only with planMode: true: (none mounted this turn). The delegated turn must run in plan mode; the server refuses any other call of these from this turn.
@@ -4226,7 +4226,7 @@ You do not know its content yet, and this block does not summarise it.
 </binding_skill>
 
 <tooling>
-  <builtin note="what this turn may call; other blocks may still forbid a call">TodoWrite, TaskCreate, TaskGet, TaskUpdate, TaskList, ToolSearch, AskUserQuestion, WebFetch, WebSearch, Agent, Task, SendMessage, ListAgents, ListPeers, Workflow, RemoteTrigger, EnterPlanMode, ExitPlanMode, SendUserMessage, Brief, ReportFindings, SendFeedback, ClaudeDesign, DesignSync, Projects, ShowOnboardingRolePicker, ReadNotifications, ProposeSkills, ProposeGoal, Artifact, PushNotification, ListMcpResourcesTool, ListMcpResources, ReadMcpResourceTool, ReadMcpResource, ReadMcpResourceDirTool, ReadMcpResourceDir, RefreshMcpTools</builtin>
+  <builtin note="what this turn may call; other blocks may still forbid a call">TodoWrite, TaskCreate, TaskGet, TaskUpdate, TaskList, ToolSearch, AskUserQuestion, WebFetch, WebSearch, Agent, Task, SendMessage, ListAgents, ListPeers, EnterPlanMode, ExitPlanMode, ReportFindings, SendFeedback, ClaudeDesign, ShowOnboardingRolePicker, ReadNotifications, ProposeSkills, ProposeGoal, PushNotification, ListMcpResourcesTool, ListMcpResources, ReadMcpResourceTool, ReadMcpResource, ReadMcpResourceDirTool, ReadMcpResourceDir, RefreshMcpTools</builtin>
   <mcp name="entity-tools">create_entities, get_entities, update_entities, delete_entities, list_entities</mcp>
   <mcp name="reference-tools">create_tag, tag_entity, find_references, check_consistency</mcp>
   <mcp name="page-tools">get_page, create_page, update_page, delete_page, update_sections</mcp>
@@ -4379,8 +4379,8 @@ Plan Mode is ACTIVE. Investigate and propose — do not modify.
 The plan you draft must conform to the skill named in <binding_skill/> — its rules constrain every line of the plan. If that skill has not been loaded in this thread yet, load it before drafting or updating the plan. If the user's request appears to violate its rules, surface the conflict in the plan rather than quietly working around it.
 
 The built-in file and shell tools are GATED OFF for this turn — not discouraged, unavailable:
-  - Denied: Write, Edit, MultiEdit, NotebookEdit, EnterWorktree, ExitWorktree, Bash, TaskOutput, BashOutput, AgentOutput, BashOutputTool, AgentOutputTool, TaskStop, KillBash, KillShell, Monitor, REPL, Skill
-  - Available: TodoWrite, TaskCreate, TaskGet, TaskUpdate, TaskList, ToolSearch, AskUserQuestion, WebFetch, WebSearch, Agent, Task, SendMessage, ListAgents, ListPeers, Workflow, RemoteTrigger, EnterPlanMode, ExitPlanMode, SendUserMessage, Brief, ReportFindings, SendFeedback, ClaudeDesign, DesignSync, Projects, ShowOnboardingRolePicker, ReadNotifications, ProposeSkills, ProposeGoal, Artifact, PushNotification, ListMcpResourcesTool, ListMcpResources, ReadMcpResourceTool, ReadMcpResource, ReadMcpResourceDirTool, ReadMcpResourceDir, RefreshMcpTools
+  - Denied: Write, Edit, MultiEdit, NotebookEdit, EnterWorktree, ExitWorktree, Bash, TaskOutput, BashOutput, AgentOutput, BashOutputTool, AgentOutputTool, TaskStop, KillBash, KillShell, Monitor, REPL
+  - Available: TodoWrite, TaskCreate, TaskGet, TaskUpdate, TaskList, ToolSearch, AskUserQuestion, WebFetch, WebSearch, Agent, Task, SendMessage, ListAgents, ListPeers, EnterPlanMode, ExitPlanMode, ReportFindings, SendFeedback, ClaudeDesign, ShowOnboardingRolePicker, ReadNotifications, ProposeSkills, ProposeGoal, PushNotification, ListMcpResourcesTool, ListMcpResources, ReadMcpResourceTool, ReadMcpResource, ReadMcpResourceDirTool, ReadMcpResourceDir, RefreshMcpTools
 
 The MCP tools of this turn are already narrowed to what plan mode allows. One kind carries a condition:
   - Call only with planMode: true: (none mounted this turn). The delegated turn must run in plan mode; the server refuses any other call of these from this turn.
@@ -4430,7 +4430,7 @@ You do not know its content yet, and this block does not summarise it.
 </binding_skill>
 
 <tooling>
-  <builtin note="what this turn may call; other blocks may still forbid a call">TodoWrite, TaskCreate, TaskGet, TaskUpdate, TaskList, ToolSearch, AskUserQuestion, WebFetch, WebSearch, Agent, Task, SendMessage, ListAgents, ListPeers, Workflow, RemoteTrigger, EnterPlanMode, ExitPlanMode, SendUserMessage, Brief, ReportFindings, SendFeedback, ClaudeDesign, DesignSync, Projects, ShowOnboardingRolePicker, ReadNotifications, ProposeSkills, ProposeGoal, Artifact, PushNotification, ListMcpResourcesTool, ListMcpResources, ReadMcpResourceTool, ReadMcpResource, ReadMcpResourceDirTool, ReadMcpResourceDir, RefreshMcpTools</builtin>
+  <builtin note="what this turn may call; other blocks may still forbid a call">TodoWrite, TaskCreate, TaskGet, TaskUpdate, TaskList, ToolSearch, AskUserQuestion, WebFetch, WebSearch, Agent, Task, SendMessage, ListAgents, ListPeers, EnterPlanMode, ExitPlanMode, ReportFindings, SendFeedback, ClaudeDesign, ShowOnboardingRolePicker, ReadNotifications, ProposeSkills, ProposeGoal, PushNotification, ListMcpResourcesTool, ListMcpResources, ReadMcpResourceTool, ReadMcpResource, ReadMcpResourceDirTool, ReadMcpResourceDir, RefreshMcpTools</builtin>
   <mcp name="entity-tools">create_entities, get_entities, update_entities, delete_entities, list_entities</mcp>
   <mcp name="reference-tools">create_tag, tag_entity, find_references, check_consistency</mcp>
   <mcp name="page-tools">get_page, create_page, update_page, delete_page, update_sections</mcp>
@@ -4583,8 +4583,8 @@ Plan Mode is ACTIVE. Investigate and propose — do not modify.
 The plan you draft must conform to the skill named in <binding_skill/> — its rules constrain every line of the plan. If that skill has not been loaded in this thread yet, load it before drafting or updating the plan. If the user's request appears to violate its rules, surface the conflict in the plan rather than quietly working around it.
 
 The built-in file and shell tools are GATED OFF for this turn — not discouraged, unavailable:
-  - Denied: Write, Edit, MultiEdit, NotebookEdit, EnterWorktree, ExitWorktree, Bash, TaskOutput, BashOutput, AgentOutput, BashOutputTool, AgentOutputTool, TaskStop, KillBash, KillShell, Monitor, REPL, Skill
-  - Available: TodoWrite, TaskCreate, TaskGet, TaskUpdate, TaskList, ToolSearch, AskUserQuestion, WebFetch, WebSearch, Agent, Task, SendMessage, ListAgents, ListPeers, Workflow, RemoteTrigger, EnterPlanMode, ExitPlanMode, SendUserMessage, Brief, ReportFindings, SendFeedback, ClaudeDesign, DesignSync, Projects, ShowOnboardingRolePicker, ReadNotifications, ProposeSkills, ProposeGoal, Artifact, PushNotification, ListMcpResourcesTool, ListMcpResources, ReadMcpResourceTool, ReadMcpResource, ReadMcpResourceDirTool, ReadMcpResourceDir, RefreshMcpTools
+  - Denied: Write, Edit, MultiEdit, NotebookEdit, EnterWorktree, ExitWorktree, Bash, TaskOutput, BashOutput, AgentOutput, BashOutputTool, AgentOutputTool, TaskStop, KillBash, KillShell, Monitor, REPL
+  - Available: TodoWrite, TaskCreate, TaskGet, TaskUpdate, TaskList, ToolSearch, AskUserQuestion, WebFetch, WebSearch, Agent, Task, SendMessage, ListAgents, ListPeers, EnterPlanMode, ExitPlanMode, ReportFindings, SendFeedback, ClaudeDesign, ShowOnboardingRolePicker, ReadNotifications, ProposeSkills, ProposeGoal, PushNotification, ListMcpResourcesTool, ListMcpResources, ReadMcpResourceTool, ReadMcpResource, ReadMcpResourceDirTool, ReadMcpResourceDir, RefreshMcpTools
 
 The MCP tools of this turn are already narrowed to what plan mode allows. One kind carries a condition:
   - Call only with planMode: true: (none mounted this turn). The delegated turn must run in plan mode; the server refuses any other call of these from this turn.
@@ -4634,7 +4634,7 @@ You do not know its content yet, and this block does not summarise it.
 </binding_skill>
 
 <tooling>
-  <builtin note="what this turn may call; other blocks may still forbid a call">TodoWrite, TaskCreate, TaskGet, TaskUpdate, TaskList, ToolSearch, AskUserQuestion, WebFetch, WebSearch, Agent, Task, SendMessage, ListAgents, ListPeers, Workflow, RemoteTrigger, EnterPlanMode, ExitPlanMode, SendUserMessage, Brief, ReportFindings, SendFeedback, ClaudeDesign, DesignSync, Projects, ShowOnboardingRolePicker, ReadNotifications, ProposeSkills, ProposeGoal, Artifact, PushNotification, ListMcpResourcesTool, ListMcpResources, ReadMcpResourceTool, ReadMcpResource, ReadMcpResourceDirTool, ReadMcpResourceDir, RefreshMcpTools</builtin>
+  <builtin note="what this turn may call; other blocks may still forbid a call">TodoWrite, TaskCreate, TaskGet, TaskUpdate, TaskList, ToolSearch, AskUserQuestion, WebFetch, WebSearch, Agent, Task, SendMessage, ListAgents, ListPeers, EnterPlanMode, ExitPlanMode, ReportFindings, SendFeedback, ClaudeDesign, ShowOnboardingRolePicker, ReadNotifications, ProposeSkills, ProposeGoal, PushNotification, ListMcpResourcesTool, ListMcpResources, ReadMcpResourceTool, ReadMcpResource, ReadMcpResourceDirTool, ReadMcpResourceDir, RefreshMcpTools</builtin>
   <mcp name="entity-tools">create_entities, get_entities, update_entities, delete_entities, list_entities</mcp>
   <mcp name="reference-tools">create_tag, tag_entity, find_references, check_consistency</mcp>
   <mcp name="page-tools">get_page, create_page, update_page, delete_page, update_sections</mcp>
@@ -4787,8 +4787,8 @@ Plan Mode is ACTIVE. Investigate and propose — do not modify.
 The plan you draft must conform to the skill named in <binding_skill/> — its rules constrain every line of the plan. If that skill has not been loaded in this thread yet, load it before drafting or updating the plan. If the user's request appears to violate its rules, surface the conflict in the plan rather than quietly working around it.
 
 The built-in file and shell tools are GATED OFF for this turn — not discouraged, unavailable:
-  - Denied: Write, Edit, MultiEdit, NotebookEdit, EnterWorktree, ExitWorktree, Bash, TaskOutput, BashOutput, AgentOutput, BashOutputTool, AgentOutputTool, TaskStop, KillBash, KillShell, Monitor, REPL, Skill
-  - Available: TodoWrite, TaskCreate, TaskGet, TaskUpdate, TaskList, ToolSearch, AskUserQuestion, WebFetch, WebSearch, Agent, Task, SendMessage, ListAgents, ListPeers, Workflow, RemoteTrigger, EnterPlanMode, ExitPlanMode, SendUserMessage, Brief, ReportFindings, SendFeedback, ClaudeDesign, DesignSync, Projects, ShowOnboardingRolePicker, ReadNotifications, ProposeSkills, ProposeGoal, Artifact, PushNotification, ListMcpResourcesTool, ListMcpResources, ReadMcpResourceTool, ReadMcpResource, ReadMcpResourceDirTool, ReadMcpResourceDir, RefreshMcpTools
+  - Denied: Write, Edit, MultiEdit, NotebookEdit, EnterWorktree, ExitWorktree, Bash, TaskOutput, BashOutput, AgentOutput, BashOutputTool, AgentOutputTool, TaskStop, KillBash, KillShell, Monitor, REPL
+  - Available: TodoWrite, TaskCreate, TaskGet, TaskUpdate, TaskList, ToolSearch, AskUserQuestion, WebFetch, WebSearch, Agent, Task, SendMessage, ListAgents, ListPeers, EnterPlanMode, ExitPlanMode, ReportFindings, SendFeedback, ClaudeDesign, ShowOnboardingRolePicker, ReadNotifications, ProposeSkills, ProposeGoal, PushNotification, ListMcpResourcesTool, ListMcpResources, ReadMcpResourceTool, ReadMcpResource, ReadMcpResourceDirTool, ReadMcpResourceDir, RefreshMcpTools
 
 The MCP tools of this turn are already narrowed to what plan mode allows. One kind carries a condition:
   - Call only with planMode: true: (none mounted this turn). The delegated turn must run in plan mode; the server refuses any other call of these from this turn.
@@ -4838,7 +4838,7 @@ You do not know its content yet, and this block does not summarise it.
 </binding_skill>
 
 <tooling>
-  <builtin note="what this turn may call; other blocks may still forbid a call">TodoWrite, TaskCreate, TaskGet, TaskUpdate, TaskList, ToolSearch, AskUserQuestion, WebFetch, WebSearch, Agent, Task, SendMessage, ListAgents, ListPeers, Workflow, RemoteTrigger, EnterPlanMode, ExitPlanMode, SendUserMessage, Brief, ReportFindings, SendFeedback, ClaudeDesign, DesignSync, Projects, ShowOnboardingRolePicker, ReadNotifications, ProposeSkills, ProposeGoal, Artifact, PushNotification, ListMcpResourcesTool, ListMcpResources, ReadMcpResourceTool, ReadMcpResource, ReadMcpResourceDirTool, ReadMcpResourceDir, RefreshMcpTools</builtin>
+  <builtin note="what this turn may call; other blocks may still forbid a call">TodoWrite, TaskCreate, TaskGet, TaskUpdate, TaskList, ToolSearch, AskUserQuestion, WebFetch, WebSearch, Agent, Task, SendMessage, ListAgents, ListPeers, EnterPlanMode, ExitPlanMode, ReportFindings, SendFeedback, ClaudeDesign, ShowOnboardingRolePicker, ReadNotifications, ProposeSkills, ProposeGoal, PushNotification, ListMcpResourcesTool, ListMcpResources, ReadMcpResourceTool, ReadMcpResource, ReadMcpResourceDirTool, ReadMcpResourceDir, RefreshMcpTools</builtin>
   <mcp name="entity-tools">create_entities, get_entities, update_entities, delete_entities, list_entities</mcp>
   <mcp name="reference-tools">create_tag, tag_entity, find_references, check_consistency</mcp>
   <mcp name="page-tools">get_page, create_page, update_page, delete_page, update_sections</mcp>
@@ -4991,8 +4991,8 @@ Plan Mode is ACTIVE. Investigate and propose — do not modify.
 The plan you draft must conform to the skill named in <binding_skill/> — its rules constrain every line of the plan. If that skill has not been loaded in this thread yet, load it before drafting or updating the plan. If the user's request appears to violate its rules, surface the conflict in the plan rather than quietly working around it.
 
 The built-in file and shell tools are GATED OFF for this turn — not discouraged, unavailable:
-  - Denied: Write, Edit, MultiEdit, NotebookEdit, EnterWorktree, ExitWorktree, Bash, TaskOutput, BashOutput, AgentOutput, BashOutputTool, AgentOutputTool, TaskStop, KillBash, KillShell, Monitor, REPL, Skill
-  - Available: TodoWrite, TaskCreate, TaskGet, TaskUpdate, TaskList, ToolSearch, AskUserQuestion, WebFetch, WebSearch, Agent, Task, SendMessage, ListAgents, ListPeers, Workflow, RemoteTrigger, EnterPlanMode, ExitPlanMode, SendUserMessage, Brief, ReportFindings, SendFeedback, ClaudeDesign, DesignSync, Projects, ShowOnboardingRolePicker, ReadNotifications, ProposeSkills, ProposeGoal, Artifact, PushNotification, ListMcpResourcesTool, ListMcpResources, ReadMcpResourceTool, ReadMcpResource, ReadMcpResourceDirTool, ReadMcpResourceDir, RefreshMcpTools
+  - Denied: Write, Edit, MultiEdit, NotebookEdit, EnterWorktree, ExitWorktree, Bash, TaskOutput, BashOutput, AgentOutput, BashOutputTool, AgentOutputTool, TaskStop, KillBash, KillShell, Monitor, REPL
+  - Available: TodoWrite, TaskCreate, TaskGet, TaskUpdate, TaskList, ToolSearch, AskUserQuestion, WebFetch, WebSearch, Agent, Task, SendMessage, ListAgents, ListPeers, EnterPlanMode, ExitPlanMode, ReportFindings, SendFeedback, ClaudeDesign, ShowOnboardingRolePicker, ReadNotifications, ProposeSkills, ProposeGoal, PushNotification, ListMcpResourcesTool, ListMcpResources, ReadMcpResourceTool, ReadMcpResource, ReadMcpResourceDirTool, ReadMcpResourceDir, RefreshMcpTools
 
 The MCP tools of this turn are already narrowed to what plan mode allows. One kind carries a condition:
   - Call only with planMode: true: (none mounted this turn). The delegated turn must run in plan mode; the server refuses any other call of these from this turn.
@@ -5042,7 +5042,7 @@ You do not know its content yet, and this block does not summarise it.
 </binding_skill>
 
 <tooling>
-  <builtin note="what this turn may call; other blocks may still forbid a call">TodoWrite, TaskCreate, TaskGet, TaskUpdate, TaskList, ToolSearch, AskUserQuestion, WebFetch, WebSearch, Agent, Task, SendMessage, ListAgents, ListPeers, Workflow, RemoteTrigger, EnterPlanMode, ExitPlanMode, SendUserMessage, Brief, ReportFindings, SendFeedback, ClaudeDesign, DesignSync, Projects, ShowOnboardingRolePicker, ReadNotifications, ProposeSkills, ProposeGoal, Artifact, PushNotification, ListMcpResourcesTool, ListMcpResources, ReadMcpResourceTool, ReadMcpResource, ReadMcpResourceDirTool, ReadMcpResourceDir, RefreshMcpTools</builtin>
+  <builtin note="what this turn may call; other blocks may still forbid a call">TodoWrite, TaskCreate, TaskGet, TaskUpdate, TaskList, ToolSearch, AskUserQuestion, WebFetch, WebSearch, Agent, Task, SendMessage, ListAgents, ListPeers, EnterPlanMode, ExitPlanMode, ReportFindings, SendFeedback, ClaudeDesign, ShowOnboardingRolePicker, ReadNotifications, ProposeSkills, ProposeGoal, PushNotification, ListMcpResourcesTool, ListMcpResources, ReadMcpResourceTool, ReadMcpResource, ReadMcpResourceDirTool, ReadMcpResourceDir, RefreshMcpTools</builtin>
   <mcp name="entity-tools">create_entities, get_entities, update_entities, delete_entities, list_entities</mcp>
   <mcp name="reference-tools">create_tag, tag_entity, find_references, check_consistency</mcp>
   <mcp name="page-tools">get_page, create_page, update_page, delete_page, update_sections</mcp>
@@ -5195,8 +5195,8 @@ Plan Mode is ACTIVE. Investigate and propose — do not modify.
 The plan you draft must conform to the skill named in <binding_skill/> — its rules constrain every line of the plan. If that skill has not been loaded in this thread yet, load it before drafting or updating the plan. If the user's request appears to violate its rules, surface the conflict in the plan rather than quietly working around it.
 
 The built-in file and shell tools are GATED OFF for this turn — not discouraged, unavailable:
-  - Denied: Write, Edit, MultiEdit, NotebookEdit, EnterWorktree, ExitWorktree, Bash, TaskOutput, BashOutput, AgentOutput, BashOutputTool, AgentOutputTool, TaskStop, KillBash, KillShell, Monitor, REPL, Skill
-  - Available: TodoWrite, TaskCreate, TaskGet, TaskUpdate, TaskList, ToolSearch, AskUserQuestion, WebFetch, WebSearch, Agent, Task, SendMessage, ListAgents, ListPeers, Workflow, RemoteTrigger, EnterPlanMode, ExitPlanMode, SendUserMessage, Brief, ReportFindings, SendFeedback, ClaudeDesign, DesignSync, Projects, ShowOnboardingRolePicker, ReadNotifications, ProposeSkills, ProposeGoal, Artifact, PushNotification, ListMcpResourcesTool, ListMcpResources, ReadMcpResourceTool, ReadMcpResource, ReadMcpResourceDirTool, ReadMcpResourceDir, RefreshMcpTools
+  - Denied: Write, Edit, MultiEdit, NotebookEdit, EnterWorktree, ExitWorktree, Bash, TaskOutput, BashOutput, AgentOutput, BashOutputTool, AgentOutputTool, TaskStop, KillBash, KillShell, Monitor, REPL
+  - Available: TodoWrite, TaskCreate, TaskGet, TaskUpdate, TaskList, ToolSearch, AskUserQuestion, WebFetch, WebSearch, Agent, Task, SendMessage, ListAgents, ListPeers, EnterPlanMode, ExitPlanMode, ReportFindings, SendFeedback, ClaudeDesign, ShowOnboardingRolePicker, ReadNotifications, ProposeSkills, ProposeGoal, PushNotification, ListMcpResourcesTool, ListMcpResources, ReadMcpResourceTool, ReadMcpResource, ReadMcpResourceDirTool, ReadMcpResourceDir, RefreshMcpTools
 
 The MCP tools of this turn are already narrowed to what plan mode allows. One kind carries a condition:
   - Call only with planMode: true: (none mounted this turn). The delegated turn must run in plan mode; the server refuses any other call of these from this turn.
@@ -5246,7 +5246,7 @@ You do not know its content yet, and this block does not summarise it.
 </binding_skill>
 
 <tooling>
-  <builtin note="what this turn may call; other blocks may still forbid a call">TodoWrite, TaskCreate, TaskGet, TaskUpdate, TaskList, ToolSearch, AskUserQuestion, WebFetch, WebSearch, Agent, Task, SendMessage, ListAgents, ListPeers, Workflow, RemoteTrigger, EnterPlanMode, ExitPlanMode, SendUserMessage, Brief, ReportFindings, SendFeedback, ClaudeDesign, DesignSync, Projects, ShowOnboardingRolePicker, ReadNotifications, ProposeSkills, ProposeGoal, Artifact, PushNotification, ListMcpResourcesTool, ListMcpResources, ReadMcpResourceTool, ReadMcpResource, ReadMcpResourceDirTool, ReadMcpResourceDir, RefreshMcpTools</builtin>
+  <builtin note="what this turn may call; other blocks may still forbid a call">TodoWrite, TaskCreate, TaskGet, TaskUpdate, TaskList, ToolSearch, AskUserQuestion, WebFetch, WebSearch, Agent, Task, SendMessage, ListAgents, ListPeers, EnterPlanMode, ExitPlanMode, ReportFindings, SendFeedback, ClaudeDesign, ShowOnboardingRolePicker, ReadNotifications, ProposeSkills, ProposeGoal, PushNotification, ListMcpResourcesTool, ListMcpResources, ReadMcpResourceTool, ReadMcpResource, ReadMcpResourceDirTool, ReadMcpResourceDir, RefreshMcpTools</builtin>
   <mcp name="entity-tools">create_entities, get_entities, update_entities, delete_entities, list_entities</mcp>
   <mcp name="reference-tools">create_tag, tag_entity, find_references, check_consistency</mcp>
   <mcp name="page-tools">get_page, create_page, update_page, delete_page, update_sections</mcp>
@@ -5399,8 +5399,8 @@ Plan Mode is ACTIVE. Investigate and propose — do not modify.
 The plan you draft must conform to the skill named in <binding_skill/> — its rules constrain every line of the plan. If that skill has not been loaded in this thread yet, load it before drafting or updating the plan. If the user's request appears to violate its rules, surface the conflict in the plan rather than quietly working around it.
 
 The built-in file and shell tools are GATED OFF for this turn — not discouraged, unavailable:
-  - Denied: Write, Edit, MultiEdit, NotebookEdit, EnterWorktree, ExitWorktree, Bash, TaskOutput, BashOutput, AgentOutput, BashOutputTool, AgentOutputTool, TaskStop, KillBash, KillShell, Monitor, REPL, Skill
-  - Available: TodoWrite, TaskCreate, TaskGet, TaskUpdate, TaskList, ToolSearch, AskUserQuestion, WebFetch, WebSearch, Agent, Task, SendMessage, ListAgents, ListPeers, Workflow, RemoteTrigger, EnterPlanMode, ExitPlanMode, SendUserMessage, Brief, ReportFindings, SendFeedback, ClaudeDesign, DesignSync, Projects, ShowOnboardingRolePicker, ReadNotifications, ProposeSkills, ProposeGoal, Artifact, PushNotification, ListMcpResourcesTool, ListMcpResources, ReadMcpResourceTool, ReadMcpResource, ReadMcpResourceDirTool, ReadMcpResourceDir, RefreshMcpTools
+  - Denied: Write, Edit, MultiEdit, NotebookEdit, EnterWorktree, ExitWorktree, Bash, TaskOutput, BashOutput, AgentOutput, BashOutputTool, AgentOutputTool, TaskStop, KillBash, KillShell, Monitor, REPL
+  - Available: TodoWrite, TaskCreate, TaskGet, TaskUpdate, TaskList, ToolSearch, AskUserQuestion, WebFetch, WebSearch, Agent, Task, SendMessage, ListAgents, ListPeers, EnterPlanMode, ExitPlanMode, ReportFindings, SendFeedback, ClaudeDesign, ShowOnboardingRolePicker, ReadNotifications, ProposeSkills, ProposeGoal, PushNotification, ListMcpResourcesTool, ListMcpResources, ReadMcpResourceTool, ReadMcpResource, ReadMcpResourceDirTool, ReadMcpResourceDir, RefreshMcpTools
 
 The MCP tools of this turn are already narrowed to what plan mode allows. One kind carries a condition:
   - Call only with planMode: true: (none mounted this turn). The delegated turn must run in plan mode; the server refuses any other call of these from this turn.
@@ -5450,7 +5450,7 @@ You do not know its content yet, and this block does not summarise it.
 </binding_skill>
 
 <tooling>
-  <builtin note="what this turn may call; other blocks may still forbid a call">TodoWrite, TaskCreate, TaskGet, TaskUpdate, TaskList, ToolSearch, AskUserQuestion, WebFetch, WebSearch, Agent, Task, SendMessage, ListAgents, ListPeers, Workflow, RemoteTrigger, EnterPlanMode, ExitPlanMode, SendUserMessage, Brief, ReportFindings, SendFeedback, ClaudeDesign, DesignSync, Projects, ShowOnboardingRolePicker, ReadNotifications, ProposeSkills, ProposeGoal, Artifact, PushNotification, ListMcpResourcesTool, ListMcpResources, ReadMcpResourceTool, ReadMcpResource, ReadMcpResourceDirTool, ReadMcpResourceDir, RefreshMcpTools</builtin>
+  <builtin note="what this turn may call; other blocks may still forbid a call">TodoWrite, TaskCreate, TaskGet, TaskUpdate, TaskList, ToolSearch, AskUserQuestion, WebFetch, WebSearch, Agent, Task, SendMessage, ListAgents, ListPeers, EnterPlanMode, ExitPlanMode, ReportFindings, SendFeedback, ClaudeDesign, ShowOnboardingRolePicker, ReadNotifications, ProposeSkills, ProposeGoal, PushNotification, ListMcpResourcesTool, ListMcpResources, ReadMcpResourceTool, ReadMcpResource, ReadMcpResourceDirTool, ReadMcpResourceDir, RefreshMcpTools</builtin>
   <mcp name="entity-tools">create_entities, get_entities, update_entities, delete_entities, list_entities</mcp>
   <mcp name="reference-tools">create_tag, tag_entity, find_references, check_consistency</mcp>
   <mcp name="page-tools">get_page, create_page, update_page, delete_page, update_sections</mcp>
@@ -5603,8 +5603,8 @@ Plan Mode is ACTIVE. Investigate and propose — do not modify.
 The plan you draft must conform to the skill named in <binding_skill/> — its rules constrain every line of the plan. If that skill has not been loaded in this thread yet, load it before drafting or updating the plan. If the user's request appears to violate its rules, surface the conflict in the plan rather than quietly working around it.
 
 The built-in file and shell tools are GATED OFF for this turn — not discouraged, unavailable:
-  - Denied: Write, Edit, MultiEdit, NotebookEdit, EnterWorktree, ExitWorktree, Bash, TaskOutput, BashOutput, AgentOutput, BashOutputTool, AgentOutputTool, TaskStop, KillBash, KillShell, Monitor, REPL, Skill
-  - Available: TodoWrite, TaskCreate, TaskGet, TaskUpdate, TaskList, ToolSearch, AskUserQuestion, WebFetch, WebSearch, Agent, Task, SendMessage, ListAgents, ListPeers, Workflow, RemoteTrigger, EnterPlanMode, ExitPlanMode, SendUserMessage, Brief, ReportFindings, SendFeedback, ClaudeDesign, DesignSync, Projects, ShowOnboardingRolePicker, ReadNotifications, ProposeSkills, ProposeGoal, Artifact, PushNotification, ListMcpResourcesTool, ListMcpResources, ReadMcpResourceTool, ReadMcpResource, ReadMcpResourceDirTool, ReadMcpResourceDir, RefreshMcpTools
+  - Denied: Write, Edit, MultiEdit, NotebookEdit, EnterWorktree, ExitWorktree, Bash, TaskOutput, BashOutput, AgentOutput, BashOutputTool, AgentOutputTool, TaskStop, KillBash, KillShell, Monitor, REPL
+  - Available: TodoWrite, TaskCreate, TaskGet, TaskUpdate, TaskList, ToolSearch, AskUserQuestion, WebFetch, WebSearch, Agent, Task, SendMessage, ListAgents, ListPeers, EnterPlanMode, ExitPlanMode, ReportFindings, SendFeedback, ClaudeDesign, ShowOnboardingRolePicker, ReadNotifications, ProposeSkills, ProposeGoal, PushNotification, ListMcpResourcesTool, ListMcpResources, ReadMcpResourceTool, ReadMcpResource, ReadMcpResourceDirTool, ReadMcpResourceDir, RefreshMcpTools
 
 The MCP tools of this turn are already narrowed to what plan mode allows. One kind carries a condition:
   - Call only with planMode: true: (none mounted this turn). The delegated turn must run in plan mode; the server refuses any other call of these from this turn.
@@ -5654,7 +5654,7 @@ You do not know its content yet, and this block does not summarise it.
 </binding_skill>
 
 <tooling>
-  <builtin note="what this turn may call; other blocks may still forbid a call">TodoWrite, TaskCreate, TaskGet, TaskUpdate, TaskList, ToolSearch, AskUserQuestion, WebFetch, WebSearch, Agent, Task, SendMessage, ListAgents, ListPeers, Workflow, RemoteTrigger, EnterPlanMode, ExitPlanMode, SendUserMessage, Brief, ReportFindings, SendFeedback, ClaudeDesign, DesignSync, Projects, ShowOnboardingRolePicker, ReadNotifications, ProposeSkills, ProposeGoal, Artifact, PushNotification, ListMcpResourcesTool, ListMcpResources, ReadMcpResourceTool, ReadMcpResource, ReadMcpResourceDirTool, ReadMcpResourceDir, RefreshMcpTools</builtin>
+  <builtin note="what this turn may call; other blocks may still forbid a call">TodoWrite, TaskCreate, TaskGet, TaskUpdate, TaskList, ToolSearch, AskUserQuestion, WebFetch, WebSearch, Agent, Task, SendMessage, ListAgents, ListPeers, EnterPlanMode, ExitPlanMode, ReportFindings, SendFeedback, ClaudeDesign, ShowOnboardingRolePicker, ReadNotifications, ProposeSkills, ProposeGoal, PushNotification, ListMcpResourcesTool, ListMcpResources, ReadMcpResourceTool, ReadMcpResource, ReadMcpResourceDirTool, ReadMcpResourceDir, RefreshMcpTools</builtin>
   <mcp name="entity-tools">create_entities, get_entities, update_entities, delete_entities, list_entities</mcp>
   <mcp name="reference-tools">create_tag, tag_entity, find_references, check_consistency</mcp>
   <mcp name="page-tools">get_page, create_page, update_page, delete_page, update_sections</mcp>
@@ -5800,8 +5800,8 @@ Plan Mode is ACTIVE. Investigate and propose — do not modify.
 The plan you draft must conform to the skill named in <binding_skill/> — its rules constrain every line of the plan. If that skill has not been loaded in this thread yet, load it before drafting or updating the plan. If the user's request appears to violate its rules, surface the conflict in the plan rather than quietly working around it.
 
 The built-in file and shell tools are GATED OFF for this turn — not discouraged, unavailable:
-  - Denied: Write, Edit, MultiEdit, NotebookEdit, EnterWorktree, ExitWorktree, Bash, TaskOutput, BashOutput, AgentOutput, BashOutputTool, AgentOutputTool, TaskStop, KillBash, KillShell, Monitor, REPL, Skill
-  - Available: TodoWrite, TaskCreate, TaskGet, TaskUpdate, TaskList, ToolSearch, AskUserQuestion, WebFetch, WebSearch, Agent, Task, SendMessage, ListAgents, ListPeers, Workflow, RemoteTrigger, EnterPlanMode, ExitPlanMode, SendUserMessage, Brief, ReportFindings, SendFeedback, ClaudeDesign, DesignSync, Projects, ShowOnboardingRolePicker, ReadNotifications, ProposeSkills, ProposeGoal, Artifact, PushNotification, ListMcpResourcesTool, ListMcpResources, ReadMcpResourceTool, ReadMcpResource, ReadMcpResourceDirTool, ReadMcpResourceDir, RefreshMcpTools
+  - Denied: Write, Edit, MultiEdit, NotebookEdit, EnterWorktree, ExitWorktree, Bash, TaskOutput, BashOutput, AgentOutput, BashOutputTool, AgentOutputTool, TaskStop, KillBash, KillShell, Monitor, REPL
+  - Available: TodoWrite, TaskCreate, TaskGet, TaskUpdate, TaskList, ToolSearch, AskUserQuestion, WebFetch, WebSearch, Agent, Task, SendMessage, ListAgents, ListPeers, EnterPlanMode, ExitPlanMode, ReportFindings, SendFeedback, ClaudeDesign, ShowOnboardingRolePicker, ReadNotifications, ProposeSkills, ProposeGoal, PushNotification, ListMcpResourcesTool, ListMcpResources, ReadMcpResourceTool, ReadMcpResource, ReadMcpResourceDirTool, ReadMcpResourceDir, RefreshMcpTools
 
 The MCP tools of this turn are already narrowed to what plan mode allows. One kind carries a condition:
   - Call only with planMode: true: (none mounted this turn). The delegated turn must run in plan mode; the server refuses any other call of these from this turn.
@@ -5851,7 +5851,7 @@ You do not know its content yet, and this block does not summarise it.
 </binding_skill>
 
 <tooling>
-  <builtin note="what this turn may call; other blocks may still forbid a call">TodoWrite, TaskCreate, TaskGet, TaskUpdate, TaskList, ToolSearch, AskUserQuestion, WebFetch, WebSearch, Agent, Task, SendMessage, ListAgents, ListPeers, Workflow, RemoteTrigger, EnterPlanMode, ExitPlanMode, SendUserMessage, Brief, ReportFindings, SendFeedback, ClaudeDesign, DesignSync, Projects, ShowOnboardingRolePicker, ReadNotifications, ProposeSkills, ProposeGoal, Artifact, PushNotification, ListMcpResourcesTool, ListMcpResources, ReadMcpResourceTool, ReadMcpResource, ReadMcpResourceDirTool, ReadMcpResourceDir, RefreshMcpTools</builtin>
+  <builtin note="what this turn may call; other blocks may still forbid a call">TodoWrite, TaskCreate, TaskGet, TaskUpdate, TaskList, ToolSearch, AskUserQuestion, WebFetch, WebSearch, Agent, Task, SendMessage, ListAgents, ListPeers, EnterPlanMode, ExitPlanMode, ReportFindings, SendFeedback, ClaudeDesign, ShowOnboardingRolePicker, ReadNotifications, ProposeSkills, ProposeGoal, PushNotification, ListMcpResourcesTool, ListMcpResources, ReadMcpResourceTool, ReadMcpResource, ReadMcpResourceDirTool, ReadMcpResourceDir, RefreshMcpTools</builtin>
   <mcp name="entity-tools">create_entities, get_entities, update_entities, delete_entities, list_entities</mcp>
   <mcp name="reference-tools">create_tag, tag_entity, find_references, check_consistency</mcp>
   <mcp name="page-tools">get_page, create_page, update_page, delete_page, update_sections</mcp>
@@ -6004,8 +6004,8 @@ Plan Mode is ACTIVE. Investigate and propose — do not modify.
 The plan you draft must conform to the skill named in <binding_skill/> — its rules constrain every line of the plan. If that skill has not been loaded in this thread yet, load it before drafting or updating the plan. If the user's request appears to violate its rules, surface the conflict in the plan rather than quietly working around it.
 
 The built-in file and shell tools are GATED OFF for this turn — not discouraged, unavailable:
-  - Denied: Write, Edit, MultiEdit, NotebookEdit, EnterWorktree, ExitWorktree, Bash, TaskOutput, BashOutput, AgentOutput, BashOutputTool, AgentOutputTool, TaskStop, KillBash, KillShell, Monitor, REPL, Skill
-  - Available: TodoWrite, TaskCreate, TaskGet, TaskUpdate, TaskList, ToolSearch, AskUserQuestion, WebFetch, WebSearch, Agent, Task, SendMessage, ListAgents, ListPeers, Workflow, RemoteTrigger, EnterPlanMode, ExitPlanMode, SendUserMessage, Brief, ReportFindings, SendFeedback, ClaudeDesign, DesignSync, Projects, ShowOnboardingRolePicker, ReadNotifications, ProposeSkills, ProposeGoal, Artifact, PushNotification, ListMcpResourcesTool, ListMcpResources, ReadMcpResourceTool, ReadMcpResource, ReadMcpResourceDirTool, ReadMcpResourceDir, RefreshMcpTools
+  - Denied: Write, Edit, MultiEdit, NotebookEdit, EnterWorktree, ExitWorktree, Bash, TaskOutput, BashOutput, AgentOutput, BashOutputTool, AgentOutputTool, TaskStop, KillBash, KillShell, Monitor, REPL
+  - Available: TodoWrite, TaskCreate, TaskGet, TaskUpdate, TaskList, ToolSearch, AskUserQuestion, WebFetch, WebSearch, Agent, Task, SendMessage, ListAgents, ListPeers, EnterPlanMode, ExitPlanMode, ReportFindings, SendFeedback, ClaudeDesign, ShowOnboardingRolePicker, ReadNotifications, ProposeSkills, ProposeGoal, PushNotification, ListMcpResourcesTool, ListMcpResources, ReadMcpResourceTool, ReadMcpResource, ReadMcpResourceDirTool, ReadMcpResourceDir, RefreshMcpTools
 
 The MCP tools of this turn are already narrowed to what plan mode allows. One kind carries a condition:
   - Call only with planMode: true: (none mounted this turn). The delegated turn must run in plan mode; the server refuses any other call of these from this turn.
@@ -6055,7 +6055,7 @@ You do not know its content yet, and this block does not summarise it.
 </binding_skill>
 
 <tooling>
-  <builtin note="what this turn may call; other blocks may still forbid a call">TodoWrite, TaskCreate, TaskGet, TaskUpdate, TaskList, ToolSearch, AskUserQuestion, WebFetch, WebSearch, Agent, Task, SendMessage, ListAgents, ListPeers, Workflow, RemoteTrigger, EnterPlanMode, ExitPlanMode, SendUserMessage, Brief, ReportFindings, SendFeedback, ClaudeDesign, DesignSync, Projects, ShowOnboardingRolePicker, ReadNotifications, ProposeSkills, ProposeGoal, Artifact, PushNotification, ListMcpResourcesTool, ListMcpResources, ReadMcpResourceTool, ReadMcpResource, ReadMcpResourceDirTool, ReadMcpResourceDir, RefreshMcpTools</builtin>
+  <builtin note="what this turn may call; other blocks may still forbid a call">TodoWrite, TaskCreate, TaskGet, TaskUpdate, TaskList, ToolSearch, AskUserQuestion, WebFetch, WebSearch, Agent, Task, SendMessage, ListAgents, ListPeers, EnterPlanMode, ExitPlanMode, ReportFindings, SendFeedback, ClaudeDesign, ShowOnboardingRolePicker, ReadNotifications, ProposeSkills, ProposeGoal, PushNotification, ListMcpResourcesTool, ListMcpResources, ReadMcpResourceTool, ReadMcpResource, ReadMcpResourceDirTool, ReadMcpResourceDir, RefreshMcpTools</builtin>
   <mcp name="entity-tools">create_entities, get_entities, update_entities, delete_entities, list_entities</mcp>
   <mcp name="reference-tools">create_tag, tag_entity, find_references, check_consistency</mcp>
   <mcp name="page-tools">get_page, create_page, update_page, delete_page, update_sections</mcp>
@@ -6208,8 +6208,8 @@ Plan Mode is ACTIVE. Investigate and propose — do not modify.
 The plan you draft must conform to the skill named in <binding_skill/> — its rules constrain every line of the plan. If that skill has not been loaded in this thread yet, load it before drafting or updating the plan. If the user's request appears to violate its rules, surface the conflict in the plan rather than quietly working around it.
 
 The built-in file and shell tools are GATED OFF for this turn — not discouraged, unavailable:
-  - Denied: Write, Edit, MultiEdit, NotebookEdit, EnterWorktree, ExitWorktree, Bash, TaskOutput, BashOutput, AgentOutput, BashOutputTool, AgentOutputTool, TaskStop, KillBash, KillShell, Monitor, REPL, Skill
-  - Available: TodoWrite, TaskCreate, TaskGet, TaskUpdate, TaskList, ToolSearch, AskUserQuestion, WebFetch, WebSearch, Agent, Task, SendMessage, ListAgents, ListPeers, Workflow, RemoteTrigger, EnterPlanMode, ExitPlanMode, SendUserMessage, Brief, ReportFindings, SendFeedback, ClaudeDesign, DesignSync, Projects, ShowOnboardingRolePicker, ReadNotifications, ProposeSkills, ProposeGoal, Artifact, PushNotification, ListMcpResourcesTool, ListMcpResources, ReadMcpResourceTool, ReadMcpResource, ReadMcpResourceDirTool, ReadMcpResourceDir, RefreshMcpTools
+  - Denied: Write, Edit, MultiEdit, NotebookEdit, EnterWorktree, ExitWorktree, Bash, TaskOutput, BashOutput, AgentOutput, BashOutputTool, AgentOutputTool, TaskStop, KillBash, KillShell, Monitor, REPL
+  - Available: TodoWrite, TaskCreate, TaskGet, TaskUpdate, TaskList, ToolSearch, AskUserQuestion, WebFetch, WebSearch, Agent, Task, SendMessage, ListAgents, ListPeers, EnterPlanMode, ExitPlanMode, ReportFindings, SendFeedback, ClaudeDesign, ShowOnboardingRolePicker, ReadNotifications, ProposeSkills, ProposeGoal, PushNotification, ListMcpResourcesTool, ListMcpResources, ReadMcpResourceTool, ReadMcpResource, ReadMcpResourceDirTool, ReadMcpResourceDir, RefreshMcpTools
 
 The MCP tools of this turn are already narrowed to what plan mode allows. One kind carries a condition:
   - Call only with planMode: true: (none mounted this turn). The delegated turn must run in plan mode; the server refuses any other call of these from this turn.
@@ -6259,7 +6259,7 @@ You do not know its content yet, and this block does not summarise it.
 </binding_skill>
 
 <tooling>
-  <builtin note="what this turn may call; other blocks may still forbid a call">TodoWrite, TaskCreate, TaskGet, TaskUpdate, TaskList, ToolSearch, AskUserQuestion, WebFetch, WebSearch, Agent, Task, SendMessage, ListAgents, ListPeers, Workflow, RemoteTrigger, EnterPlanMode, ExitPlanMode, SendUserMessage, Brief, ReportFindings, SendFeedback, ClaudeDesign, DesignSync, Projects, ShowOnboardingRolePicker, ReadNotifications, ProposeSkills, ProposeGoal, Artifact, PushNotification, ListMcpResourcesTool, ListMcpResources, ReadMcpResourceTool, ReadMcpResource, ReadMcpResourceDirTool, ReadMcpResourceDir, RefreshMcpTools</builtin>
+  <builtin note="what this turn may call; other blocks may still forbid a call">TodoWrite, TaskCreate, TaskGet, TaskUpdate, TaskList, ToolSearch, AskUserQuestion, WebFetch, WebSearch, Agent, Task, SendMessage, ListAgents, ListPeers, EnterPlanMode, ExitPlanMode, ReportFindings, SendFeedback, ClaudeDesign, ShowOnboardingRolePicker, ReadNotifications, ProposeSkills, ProposeGoal, PushNotification, ListMcpResourcesTool, ListMcpResources, ReadMcpResourceTool, ReadMcpResource, ReadMcpResourceDirTool, ReadMcpResourceDir, RefreshMcpTools</builtin>
   <mcp name="entity-tools">create_entities, get_entities, update_entities, delete_entities, list_entities</mcp>
   <mcp name="reference-tools">create_tag, tag_entity, find_references, check_consistency</mcp>
   <mcp name="page-tools">get_page, create_page, update_page, delete_page, update_sections</mcp>
@@ -6448,7 +6448,7 @@ You do not know its content yet, and this block does not summarise it.
 </binding_skill>
 
 <tooling>
-  <builtin note="what this turn may call; other blocks may still forbid a call">TodoWrite, TaskCreate, TaskGet, TaskUpdate, TaskList, ToolSearch, AskUserQuestion, WebFetch, WebSearch, Agent, Task, SendMessage, ListAgents, ListPeers, Workflow, RemoteTrigger, EnterPlanMode, ExitPlanMode, SendUserMessage, Brief, ReportFindings, SendFeedback, ClaudeDesign, DesignSync, Projects, ShowOnboardingRolePicker, ReadNotifications, ProposeSkills, ProposeGoal, Artifact, PushNotification, ListMcpResourcesTool, ListMcpResources, ReadMcpResourceTool, ReadMcpResource, ReadMcpResourceDirTool, ReadMcpResourceDir, RefreshMcpTools</builtin>
+  <builtin note="what this turn may call; other blocks may still forbid a call">TodoWrite, TaskCreate, TaskGet, TaskUpdate, TaskList, ToolSearch, AskUserQuestion, WebFetch, WebSearch, Agent, Task, SendMessage, ListAgents, ListPeers, EnterPlanMode, ExitPlanMode, ReportFindings, SendFeedback, ClaudeDesign, ShowOnboardingRolePicker, ReadNotifications, ProposeSkills, ProposeGoal, PushNotification, ListMcpResourcesTool, ListMcpResources, ReadMcpResourceTool, ReadMcpResource, ReadMcpResourceDirTool, ReadMcpResourceDir, RefreshMcpTools</builtin>
   <mcp name="entity-tools">create_entities, get_entities, update_entities, delete_entities, list_entities</mcp>
   <mcp name="reference-tools">create_tag, tag_entity, find_references, check_consistency</mcp>
   <mcp name="page-tools">get_page, create_page, update_page, delete_page, update_sections</mcp>
@@ -6597,8 +6597,8 @@ Plan Mode is ACTIVE. Investigate and propose — do not modify.
 The plan you draft must conform to the skill named in <binding_skill/> — its rules constrain every line of the plan. If that skill has not been loaded in this thread yet, load it before drafting or updating the plan. If the user's request appears to violate its rules, surface the conflict in the plan rather than quietly working around it.
 
 The built-in file and shell tools are GATED OFF for this turn — not discouraged, unavailable:
-  - Denied: Write, Edit, MultiEdit, NotebookEdit, EnterWorktree, ExitWorktree, Bash, TaskOutput, BashOutput, AgentOutput, BashOutputTool, AgentOutputTool, TaskStop, KillBash, KillShell, Monitor, REPL, Skill
-  - Available: TodoWrite, TaskCreate, TaskGet, TaskUpdate, TaskList, ToolSearch, AskUserQuestion, WebFetch, WebSearch, Agent, Task, SendMessage, ListAgents, ListPeers, Workflow, RemoteTrigger, EnterPlanMode, ExitPlanMode, SendUserMessage, Brief, ReportFindings, SendFeedback, ClaudeDesign, DesignSync, Projects, ShowOnboardingRolePicker, ReadNotifications, ProposeSkills, ProposeGoal, Artifact, PushNotification, ListMcpResourcesTool, ListMcpResources, ReadMcpResourceTool, ReadMcpResource, ReadMcpResourceDirTool, ReadMcpResourceDir, RefreshMcpTools
+  - Denied: Write, Edit, MultiEdit, NotebookEdit, EnterWorktree, ExitWorktree, Bash, TaskOutput, BashOutput, AgentOutput, BashOutputTool, AgentOutputTool, TaskStop, KillBash, KillShell, Monitor, REPL
+  - Available: TodoWrite, TaskCreate, TaskGet, TaskUpdate, TaskList, ToolSearch, AskUserQuestion, WebFetch, WebSearch, Agent, Task, SendMessage, ListAgents, ListPeers, EnterPlanMode, ExitPlanMode, ReportFindings, SendFeedback, ClaudeDesign, ShowOnboardingRolePicker, ReadNotifications, ProposeSkills, ProposeGoal, PushNotification, ListMcpResourcesTool, ListMcpResources, ReadMcpResourceTool, ReadMcpResource, ReadMcpResourceDirTool, ReadMcpResourceDir, RefreshMcpTools
 
 The MCP tools of this turn are already narrowed to what plan mode allows. One kind carries a condition:
   - Call only with planMode: true: (none mounted this turn). The delegated turn must run in plan mode; the server refuses any other call of these from this turn.
@@ -6648,7 +6648,7 @@ You do not know its content yet, and this block does not summarise it.
 </binding_skill>
 
 <tooling>
-  <builtin note="what this turn may call; other blocks may still forbid a call">TodoWrite, TaskCreate, TaskGet, TaskUpdate, TaskList, ToolSearch, AskUserQuestion, WebFetch, WebSearch, Agent, Task, SendMessage, ListAgents, ListPeers, Workflow, RemoteTrigger, EnterPlanMode, ExitPlanMode, SendUserMessage, Brief, ReportFindings, SendFeedback, ClaudeDesign, DesignSync, Projects, ShowOnboardingRolePicker, ReadNotifications, ProposeSkills, ProposeGoal, Artifact, PushNotification, ListMcpResourcesTool, ListMcpResources, ReadMcpResourceTool, ReadMcpResource, ReadMcpResourceDirTool, ReadMcpResourceDir, RefreshMcpTools</builtin>
+  <builtin note="what this turn may call; other blocks may still forbid a call">TodoWrite, TaskCreate, TaskGet, TaskUpdate, TaskList, ToolSearch, AskUserQuestion, WebFetch, WebSearch, Agent, Task, SendMessage, ListAgents, ListPeers, EnterPlanMode, ExitPlanMode, ReportFindings, SendFeedback, ClaudeDesign, ShowOnboardingRolePicker, ReadNotifications, ProposeSkills, ProposeGoal, PushNotification, ListMcpResourcesTool, ListMcpResources, ReadMcpResourceTool, ReadMcpResource, ReadMcpResourceDirTool, ReadMcpResourceDir, RefreshMcpTools</builtin>
   <mcp name="entity-tools">create_entities, get_entities, update_entities, delete_entities, list_entities</mcp>
   <mcp name="reference-tools">create_tag, tag_entity, find_references, check_consistency</mcp>
   <mcp name="page-tools">get_page, create_page, update_page, delete_page, update_sections</mcp>
@@ -6801,8 +6801,8 @@ Plan Mode is ACTIVE. Investigate and propose — do not modify.
 The plan you draft must conform to the skill named in <binding_skill/> — its rules constrain every line of the plan. If that skill has not been loaded in this thread yet, load it before drafting or updating the plan. If the user's request appears to violate its rules, surface the conflict in the plan rather than quietly working around it.
 
 The built-in file and shell tools are GATED OFF for this turn — not discouraged, unavailable:
-  - Denied: Write, Edit, MultiEdit, NotebookEdit, EnterWorktree, ExitWorktree, Bash, TaskOutput, BashOutput, AgentOutput, BashOutputTool, AgentOutputTool, TaskStop, KillBash, KillShell, Monitor, REPL, Skill
-  - Available: TodoWrite, TaskCreate, TaskGet, TaskUpdate, TaskList, ToolSearch, AskUserQuestion, WebFetch, WebSearch, Agent, Task, SendMessage, ListAgents, ListPeers, Workflow, RemoteTrigger, EnterPlanMode, ExitPlanMode, SendUserMessage, Brief, ReportFindings, SendFeedback, ClaudeDesign, DesignSync, Projects, ShowOnboardingRolePicker, ReadNotifications, ProposeSkills, ProposeGoal, Artifact, PushNotification, ListMcpResourcesTool, ListMcpResources, ReadMcpResourceTool, ReadMcpResource, ReadMcpResourceDirTool, ReadMcpResourceDir, RefreshMcpTools
+  - Denied: Write, Edit, MultiEdit, NotebookEdit, EnterWorktree, ExitWorktree, Bash, TaskOutput, BashOutput, AgentOutput, BashOutputTool, AgentOutputTool, TaskStop, KillBash, KillShell, Monitor, REPL
+  - Available: TodoWrite, TaskCreate, TaskGet, TaskUpdate, TaskList, ToolSearch, AskUserQuestion, WebFetch, WebSearch, Agent, Task, SendMessage, ListAgents, ListPeers, EnterPlanMode, ExitPlanMode, ReportFindings, SendFeedback, ClaudeDesign, ShowOnboardingRolePicker, ReadNotifications, ProposeSkills, ProposeGoal, PushNotification, ListMcpResourcesTool, ListMcpResources, ReadMcpResourceTool, ReadMcpResource, ReadMcpResourceDirTool, ReadMcpResourceDir, RefreshMcpTools
 
 The MCP tools of this turn are already narrowed to what plan mode allows. One kind carries a condition:
   - Call only with planMode: true: (none mounted this turn). The delegated turn must run in plan mode; the server refuses any other call of these from this turn.
@@ -6839,7 +6839,7 @@ You are the agent of this Specification project: you answer for this specificati
 </available_skills>
 
 <tooling>
-  <builtin note="what this turn may call; other blocks may still forbid a call">TodoWrite, TaskCreate, TaskGet, TaskUpdate, TaskList, ToolSearch, AskUserQuestion, WebFetch, WebSearch, Agent, Task, SendMessage, ListAgents, ListPeers, Workflow, RemoteTrigger, EnterPlanMode, ExitPlanMode, SendUserMessage, Brief, ReportFindings, SendFeedback, ClaudeDesign, DesignSync, Projects, ShowOnboardingRolePicker, ReadNotifications, ProposeSkills, ProposeGoal, Artifact, PushNotification, ListMcpResourcesTool, ListMcpResources, ReadMcpResourceTool, ReadMcpResource, ReadMcpResourceDirTool, ReadMcpResourceDir, RefreshMcpTools</builtin>
+  <builtin note="what this turn may call; other blocks may still forbid a call">TodoWrite, TaskCreate, TaskGet, TaskUpdate, TaskList, ToolSearch, AskUserQuestion, WebFetch, WebSearch, Agent, Task, SendMessage, ListAgents, ListPeers, EnterPlanMode, ExitPlanMode, ReportFindings, SendFeedback, ClaudeDesign, ShowOnboardingRolePicker, ReadNotifications, ProposeSkills, ProposeGoal, PushNotification, ListMcpResourcesTool, ListMcpResources, ReadMcpResourceTool, ReadMcpResource, ReadMcpResourceDirTool, ReadMcpResourceDir, RefreshMcpTools</builtin>
   <mcp name="entity-tools">create_entities, get_entities, update_entities, delete_entities, list_entities</mcp>
   <mcp name="reference-tools">create_tag, tag_entity, find_references, check_consistency</mcp>
   <mcp name="page-tools">get_page, create_page, update_page, delete_page, update_sections</mcp>
@@ -6995,7 +6995,7 @@ You do not know its content yet, and this block does not summarise it.
 </binding_skill>
 
 <tooling>
-  <builtin note="what this turn may call; other blocks may still forbid a call">TodoWrite, TaskCreate, TaskGet, TaskUpdate, TaskList, ToolSearch, AskUserQuestion, WebFetch, WebSearch, Agent, Task, SendMessage, ListAgents, ListPeers, Workflow, RemoteTrigger, EnterPlanMode, ExitPlanMode, SendUserMessage, Brief, ReportFindings, SendFeedback, ClaudeDesign, DesignSync, Projects, ShowOnboardingRolePicker, ReadNotifications, ProposeSkills, ProposeGoal, Artifact, PushNotification, ListMcpResourcesTool, ListMcpResources, ReadMcpResourceTool, ReadMcpResource, ReadMcpResourceDirTool, ReadMcpResourceDir, RefreshMcpTools</builtin>
+  <builtin note="what this turn may call; other blocks may still forbid a call">TodoWrite, TaskCreate, TaskGet, TaskUpdate, TaskList, ToolSearch, AskUserQuestion, WebFetch, WebSearch, Agent, Task, SendMessage, ListAgents, ListPeers, EnterPlanMode, ExitPlanMode, ReportFindings, SendFeedback, ClaudeDesign, ShowOnboardingRolePicker, ReadNotifications, ProposeSkills, ProposeGoal, PushNotification, ListMcpResourcesTool, ListMcpResources, ReadMcpResourceTool, ReadMcpResource, ReadMcpResourceDirTool, ReadMcpResourceDir, RefreshMcpTools</builtin>
   <mcp name="entity-tools">create_entities, get_entities, update_entities, delete_entities, list_entities</mcp>
   <mcp name="reference-tools">create_tag, tag_entity, find_references, check_consistency</mcp>
   <mcp name="page-tools">get_page, create_page, update_page, delete_page, update_sections</mcp>
@@ -7142,8 +7142,8 @@ Plan Mode is ACTIVE. Investigate and propose — do not modify.
 The plan you draft must conform to the skill named in <binding_skill/> — its rules constrain every line of the plan. If that skill has not been loaded in this thread yet, load it before drafting or updating the plan. If the user's request appears to violate its rules, surface the conflict in the plan rather than quietly working around it.
 
 The built-in file and shell tools are GATED OFF for this turn — not discouraged, unavailable:
-  - Denied: Write, Edit, MultiEdit, NotebookEdit, EnterWorktree, ExitWorktree, Bash, TaskOutput, BashOutput, AgentOutput, BashOutputTool, AgentOutputTool, TaskStop, KillBash, KillShell, Monitor, REPL, Skill
-  - Available: TodoWrite, TaskCreate, TaskGet, TaskUpdate, TaskList, ToolSearch, AskUserQuestion, WebFetch, WebSearch, Agent, Task, SendMessage, ListAgents, ListPeers, Workflow, RemoteTrigger, EnterPlanMode, ExitPlanMode, SendUserMessage, Brief, ReportFindings, SendFeedback, ClaudeDesign, DesignSync, Projects, ShowOnboardingRolePicker, ReadNotifications, ProposeSkills, ProposeGoal, Artifact, PushNotification, ListMcpResourcesTool, ListMcpResources, ReadMcpResourceTool, ReadMcpResource, ReadMcpResourceDirTool, ReadMcpResourceDir, RefreshMcpTools
+  - Denied: Write, Edit, MultiEdit, NotebookEdit, EnterWorktree, ExitWorktree, Bash, TaskOutput, BashOutput, AgentOutput, BashOutputTool, AgentOutputTool, TaskStop, KillBash, KillShell, Monitor, REPL
+  - Available: TodoWrite, TaskCreate, TaskGet, TaskUpdate, TaskList, ToolSearch, AskUserQuestion, WebFetch, WebSearch, Agent, Task, SendMessage, ListAgents, ListPeers, EnterPlanMode, ExitPlanMode, ReportFindings, SendFeedback, ClaudeDesign, ShowOnboardingRolePicker, ReadNotifications, ProposeSkills, ProposeGoal, PushNotification, ListMcpResourcesTool, ListMcpResources, ReadMcpResourceTool, ReadMcpResource, ReadMcpResourceDirTool, ReadMcpResourceDir, RefreshMcpTools
 
 The MCP tools of this turn are already narrowed to what plan mode allows. One kind carries a condition:
   - Call only with planMode: true: (none mounted this turn). The delegated turn must run in plan mode; the server refuses any other call of these from this turn.
@@ -7178,7 +7178,7 @@ You are the agent of this Specification project: you answer for this specificati
 </available_skills>
 
 <tooling>
-  <builtin note="what this turn may call; other blocks may still forbid a call">TodoWrite, TaskCreate, TaskGet, TaskUpdate, TaskList, ToolSearch, AskUserQuestion, WebFetch, WebSearch, Agent, Task, SendMessage, ListAgents, ListPeers, Workflow, RemoteTrigger, EnterPlanMode, ExitPlanMode, SendUserMessage, Brief, ReportFindings, SendFeedback, ClaudeDesign, DesignSync, Projects, ShowOnboardingRolePicker, ReadNotifications, ProposeSkills, ProposeGoal, Artifact, PushNotification, ListMcpResourcesTool, ListMcpResources, ReadMcpResourceTool, ReadMcpResource, ReadMcpResourceDirTool, ReadMcpResourceDir, RefreshMcpTools</builtin>
+  <builtin note="what this turn may call; other blocks may still forbid a call">TodoWrite, TaskCreate, TaskGet, TaskUpdate, TaskList, ToolSearch, AskUserQuestion, WebFetch, WebSearch, Agent, Task, SendMessage, ListAgents, ListPeers, EnterPlanMode, ExitPlanMode, ReportFindings, SendFeedback, ClaudeDesign, ShowOnboardingRolePicker, ReadNotifications, ProposeSkills, ProposeGoal, PushNotification, ListMcpResourcesTool, ListMcpResources, ReadMcpResourceTool, ReadMcpResource, ReadMcpResourceDirTool, ReadMcpResourceDir, RefreshMcpTools</builtin>
   What each tool does is in the tool's own description.
 </tooling>
 
@@ -7323,7 +7323,7 @@ You do not know its content yet, and this block does not summarise it.
 </binding_skill>
 
 <tooling>
-  <builtin note="what this turn may call; other blocks may still forbid a call">TodoWrite, TaskCreate, TaskGet, TaskUpdate, TaskList, ToolSearch, AskUserQuestion, WebFetch, WebSearch, Agent, Task, SendMessage, ListAgents, ListPeers, Workflow, RemoteTrigger, EnterPlanMode, ExitPlanMode, SendUserMessage, Brief, ReportFindings, SendFeedback, ClaudeDesign, DesignSync, Projects, ShowOnboardingRolePicker, ReadNotifications, ProposeSkills, ProposeGoal, Artifact, PushNotification, ListMcpResourcesTool, ListMcpResources, ReadMcpResourceTool, ReadMcpResource, ReadMcpResourceDirTool, ReadMcpResourceDir, RefreshMcpTools</builtin>
+  <builtin note="what this turn may call; other blocks may still forbid a call">TodoWrite, TaskCreate, TaskGet, TaskUpdate, TaskList, ToolSearch, AskUserQuestion, WebFetch, WebSearch, Agent, Task, SendMessage, ListAgents, ListPeers, EnterPlanMode, ExitPlanMode, ReportFindings, SendFeedback, ClaudeDesign, ShowOnboardingRolePicker, ReadNotifications, ProposeSkills, ProposeGoal, PushNotification, ListMcpResourcesTool, ListMcpResources, ReadMcpResourceTool, ReadMcpResource, ReadMcpResourceDirTool, ReadMcpResourceDir, RefreshMcpTools</builtin>
   <mcp name="entity-tools">create_entities, get_entities, update_entities, delete_entities, list_entities</mcp>
   <mcp name="reference-tools">create_tag, tag_entity, find_references, check_consistency</mcp>
   <mcp name="page-tools">get_page, create_page, update_page, delete_page, update_sections</mcp>
@@ -7488,8 +7488,8 @@ Plan Mode is ACTIVE. Investigate and propose — do not modify.
 The plan you draft must conform to the skill named in <binding_skill/> — its rules constrain every line of the plan. If that skill has not been loaded in this thread yet, load it before drafting or updating the plan. If the user's request appears to violate its rules, surface the conflict in the plan rather than quietly working around it.
 
 The built-in file and shell tools are GATED OFF for this turn — not discouraged, unavailable:
-  - Denied: Write, Edit, MultiEdit, NotebookEdit, EnterWorktree, ExitWorktree, Bash, TaskOutput, BashOutput, AgentOutput, BashOutputTool, AgentOutputTool, TaskStop, KillBash, KillShell, Monitor, REPL, Skill
-  - Available: TodoWrite, TaskCreate, TaskGet, TaskUpdate, TaskList, ToolSearch, AskUserQuestion, WebFetch, WebSearch, Agent, Task, SendMessage, ListAgents, ListPeers, Workflow, RemoteTrigger, EnterPlanMode, ExitPlanMode, SendUserMessage, Brief, ReportFindings, SendFeedback, ClaudeDesign, DesignSync, Projects, ShowOnboardingRolePicker, ReadNotifications, ProposeSkills, ProposeGoal, Artifact, PushNotification, ListMcpResourcesTool, ListMcpResources, ReadMcpResourceTool, ReadMcpResource, ReadMcpResourceDirTool, ReadMcpResourceDir, RefreshMcpTools
+  - Denied: Write, Edit, MultiEdit, NotebookEdit, EnterWorktree, ExitWorktree, Bash, TaskOutput, BashOutput, AgentOutput, BashOutputTool, AgentOutputTool, TaskStop, KillBash, KillShell, Monitor, REPL
+  - Available: TodoWrite, TaskCreate, TaskGet, TaskUpdate, TaskList, ToolSearch, AskUserQuestion, WebFetch, WebSearch, Agent, Task, SendMessage, ListAgents, ListPeers, EnterPlanMode, ExitPlanMode, ReportFindings, SendFeedback, ClaudeDesign, ShowOnboardingRolePicker, ReadNotifications, ProposeSkills, ProposeGoal, PushNotification, ListMcpResourcesTool, ListMcpResources, ReadMcpResourceTool, ReadMcpResource, ReadMcpResourceDirTool, ReadMcpResourceDir, RefreshMcpTools
 
 The MCP tools of this turn are already narrowed to what plan mode allows. One kind carries a condition:
   - Call only with planMode: true: (none mounted this turn). The delegated turn must run in plan mode; the server refuses any other call of these from this turn.
@@ -7524,7 +7524,7 @@ You are the agent of this Specification project: you answer for this specificati
 </available_skills>
 
 <tooling>
-  <builtin note="what this turn may call; other blocks may still forbid a call">TodoWrite, TaskCreate, TaskGet, TaskUpdate, TaskList, ToolSearch, AskUserQuestion, WebFetch, WebSearch, Agent, Task, SendMessage, ListAgents, ListPeers, Workflow, RemoteTrigger, EnterPlanMode, ExitPlanMode, SendUserMessage, Brief, ReportFindings, SendFeedback, ClaudeDesign, DesignSync, Projects, ShowOnboardingRolePicker, ReadNotifications, ProposeSkills, ProposeGoal, Artifact, PushNotification, ListMcpResourcesTool, ListMcpResources, ReadMcpResourceTool, ReadMcpResource, ReadMcpResourceDirTool, ReadMcpResourceDir, RefreshMcpTools</builtin>
+  <builtin note="what this turn may call; other blocks may still forbid a call">TodoWrite, TaskCreate, TaskGet, TaskUpdate, TaskList, ToolSearch, AskUserQuestion, WebFetch, WebSearch, Agent, Task, SendMessage, ListAgents, ListPeers, EnterPlanMode, ExitPlanMode, ReportFindings, SendFeedback, ClaudeDesign, ShowOnboardingRolePicker, ReadNotifications, ProposeSkills, ProposeGoal, PushNotification, ListMcpResourcesTool, ListMcpResources, ReadMcpResourceTool, ReadMcpResource, ReadMcpResourceDirTool, ReadMcpResourceDir, RefreshMcpTools</builtin>
   What each tool does is in the tool's own description.
 </tooling>
 
@@ -7669,7 +7669,7 @@ You do not know its content yet, and this block does not summarise it.
 </binding_skill>
 
 <tooling>
-  <builtin note="what this turn may call; other blocks may still forbid a call">TodoWrite, TaskCreate, TaskGet, TaskUpdate, TaskList, ToolSearch, AskUserQuestion, WebFetch, WebSearch, Agent, Task, SendMessage, ListAgents, ListPeers, Workflow, RemoteTrigger, EnterPlanMode, ExitPlanMode, SendUserMessage, Brief, ReportFindings, SendFeedback, ClaudeDesign, DesignSync, Projects, ShowOnboardingRolePicker, ReadNotifications, ProposeSkills, ProposeGoal, Artifact, PushNotification, ListMcpResourcesTool, ListMcpResources, ReadMcpResourceTool, ReadMcpResource, ReadMcpResourceDirTool, ReadMcpResourceDir, RefreshMcpTools</builtin>
+  <builtin note="what this turn may call; other blocks may still forbid a call">TodoWrite, TaskCreate, TaskGet, TaskUpdate, TaskList, ToolSearch, AskUserQuestion, WebFetch, WebSearch, Agent, Task, SendMessage, ListAgents, ListPeers, EnterPlanMode, ExitPlanMode, ReportFindings, SendFeedback, ClaudeDesign, ShowOnboardingRolePicker, ReadNotifications, ProposeSkills, ProposeGoal, PushNotification, ListMcpResourcesTool, ListMcpResources, ReadMcpResourceTool, ReadMcpResource, ReadMcpResourceDirTool, ReadMcpResourceDir, RefreshMcpTools</builtin>
   <mcp name="entity-tools">create_entities, get_entities, update_entities, delete_entities, list_entities</mcp>
   <mcp name="reference-tools">create_tag, tag_entity, find_references, check_consistency</mcp>
   <mcp name="page-tools">get_page, create_page, update_page, delete_page, update_sections</mcp>
@@ -7823,8 +7823,8 @@ Plan Mode is ACTIVE. Investigate and propose — do not modify.
 The plan you draft must conform to the skill named in <binding_skill/> — its rules constrain every line of the plan. If that skill has not been loaded in this thread yet, load it before drafting or updating the plan. If the user's request appears to violate its rules, surface the conflict in the plan rather than quietly working around it.
 
 The built-in file and shell tools are GATED OFF for this turn — not discouraged, unavailable:
-  - Denied: Write, Edit, MultiEdit, NotebookEdit, EnterWorktree, ExitWorktree, Bash, TaskOutput, BashOutput, AgentOutput, BashOutputTool, AgentOutputTool, TaskStop, KillBash, KillShell, Monitor, REPL, Skill
-  - Available: TodoWrite, TaskCreate, TaskGet, TaskUpdate, TaskList, ToolSearch, AskUserQuestion, WebFetch, WebSearch, Agent, Task, SendMessage, ListAgents, ListPeers, Workflow, RemoteTrigger, EnterPlanMode, ExitPlanMode, SendUserMessage, Brief, ReportFindings, SendFeedback, ClaudeDesign, DesignSync, Projects, ShowOnboardingRolePicker, ReadNotifications, ProposeSkills, ProposeGoal, Artifact, PushNotification, ListMcpResourcesTool, ListMcpResources, ReadMcpResourceTool, ReadMcpResource, ReadMcpResourceDirTool, ReadMcpResourceDir, RefreshMcpTools
+  - Denied: Write, Edit, MultiEdit, NotebookEdit, EnterWorktree, ExitWorktree, Bash, TaskOutput, BashOutput, AgentOutput, BashOutputTool, AgentOutputTool, TaskStop, KillBash, KillShell, Monitor, REPL
+  - Available: TodoWrite, TaskCreate, TaskGet, TaskUpdate, TaskList, ToolSearch, AskUserQuestion, WebFetch, WebSearch, Agent, Task, SendMessage, ListAgents, ListPeers, EnterPlanMode, ExitPlanMode, ReportFindings, SendFeedback, ClaudeDesign, ShowOnboardingRolePicker, ReadNotifications, ProposeSkills, ProposeGoal, PushNotification, ListMcpResourcesTool, ListMcpResources, ReadMcpResourceTool, ReadMcpResource, ReadMcpResourceDirTool, ReadMcpResourceDir, RefreshMcpTools
 
 The MCP tools of this turn are already narrowed to what plan mode allows. One kind carries a condition:
   - Call only with planMode: true: (none mounted this turn). The delegated turn must run in plan mode; the server refuses any other call of these from this turn.
@@ -7892,7 +7892,7 @@ You do not know its content yet, and this block does not summarise it.
 </binding_skill>
 
 <tooling>
-  <builtin note="what this turn may call; other blocks may still forbid a call">TodoWrite, TaskCreate, TaskGet, TaskUpdate, TaskList, ToolSearch, AskUserQuestion, WebFetch, WebSearch, Agent, Task, SendMessage, ListAgents, ListPeers, Workflow, RemoteTrigger, EnterPlanMode, ExitPlanMode, SendUserMessage, Brief, ReportFindings, SendFeedback, ClaudeDesign, DesignSync, Projects, ShowOnboardingRolePicker, ReadNotifications, ProposeSkills, ProposeGoal, Artifact, PushNotification, ListMcpResourcesTool, ListMcpResources, ReadMcpResourceTool, ReadMcpResource, ReadMcpResourceDirTool, ReadMcpResourceDir, RefreshMcpTools</builtin>
+  <builtin note="what this turn may call; other blocks may still forbid a call">TodoWrite, TaskCreate, TaskGet, TaskUpdate, TaskList, ToolSearch, AskUserQuestion, WebFetch, WebSearch, Agent, Task, SendMessage, ListAgents, ListPeers, EnterPlanMode, ExitPlanMode, ReportFindings, SendFeedback, ClaudeDesign, ShowOnboardingRolePicker, ReadNotifications, ProposeSkills, ProposeGoal, PushNotification, ListMcpResourcesTool, ListMcpResources, ReadMcpResourceTool, ReadMcpResource, ReadMcpResourceDirTool, ReadMcpResourceDir, RefreshMcpTools</builtin>
   <mcp name="entity-tools">create_entities, get_entities, update_entities, delete_entities, list_entities</mcp>
   <mcp name="reference-tools">create_tag, tag_entity, find_references, check_consistency</mcp>
   <mcp name="page-tools">get_page, create_page, update_page, delete_page, update_sections</mcp>
@@ -8057,8 +8057,8 @@ Plan Mode is ACTIVE. Investigate and propose — do not modify.
 The plan you draft must conform to the skill named in <binding_skill/> — its rules constrain every line of the plan. If that skill has not been loaded in this thread yet, load it before drafting or updating the plan. If the user's request appears to violate its rules, surface the conflict in the plan rather than quietly working around it.
 
 The built-in file and shell tools are GATED OFF for this turn — not discouraged, unavailable:
-  - Denied: Write, Edit, MultiEdit, NotebookEdit, EnterWorktree, ExitWorktree, Bash, TaskOutput, BashOutput, AgentOutput, BashOutputTool, AgentOutputTool, TaskStop, KillBash, KillShell, Monitor, REPL, Skill
-  - Available: TodoWrite, TaskCreate, TaskGet, TaskUpdate, TaskList, ToolSearch, AskUserQuestion, WebFetch, WebSearch, Agent, Task, SendMessage, ListAgents, ListPeers, Workflow, RemoteTrigger, EnterPlanMode, ExitPlanMode, SendUserMessage, Brief, ReportFindings, SendFeedback, ClaudeDesign, DesignSync, Projects, ShowOnboardingRolePicker, ReadNotifications, ProposeSkills, ProposeGoal, Artifact, PushNotification, ListMcpResourcesTool, ListMcpResources, ReadMcpResourceTool, ReadMcpResource, ReadMcpResourceDirTool, ReadMcpResourceDir, RefreshMcpTools
+  - Denied: Write, Edit, MultiEdit, NotebookEdit, EnterWorktree, ExitWorktree, Bash, TaskOutput, BashOutput, AgentOutput, BashOutputTool, AgentOutputTool, TaskStop, KillBash, KillShell, Monitor, REPL
+  - Available: TodoWrite, TaskCreate, TaskGet, TaskUpdate, TaskList, ToolSearch, AskUserQuestion, WebFetch, WebSearch, Agent, Task, SendMessage, ListAgents, ListPeers, EnterPlanMode, ExitPlanMode, ReportFindings, SendFeedback, ClaudeDesign, ShowOnboardingRolePicker, ReadNotifications, ProposeSkills, ProposeGoal, PushNotification, ListMcpResourcesTool, ListMcpResources, ReadMcpResourceTool, ReadMcpResource, ReadMcpResourceDirTool, ReadMcpResourceDir, RefreshMcpTools
 
 The MCP tools of this turn are already narrowed to what plan mode allows. One kind carries a condition:
   - Call only with planMode: true: (none mounted this turn). The delegated turn must run in plan mode; the server refuses any other call of these from this turn.
@@ -8106,7 +8106,7 @@ You do not know its content yet, and this block does not summarise it.
 </binding_skill>
 
 <tooling>
-  <builtin note="what this turn may call; other blocks may still forbid a call">TodoWrite, TaskCreate, TaskGet, TaskUpdate, TaskList, ToolSearch, AskUserQuestion, WebFetch, WebSearch, Agent, Task, SendMessage, ListAgents, ListPeers, Workflow, RemoteTrigger, EnterPlanMode, ExitPlanMode, SendUserMessage, Brief, ReportFindings, SendFeedback, ClaudeDesign, DesignSync, Projects, ShowOnboardingRolePicker, ReadNotifications, ProposeSkills, ProposeGoal, Artifact, PushNotification, ListMcpResourcesTool, ListMcpResources, ReadMcpResourceTool, ReadMcpResource, ReadMcpResourceDirTool, ReadMcpResourceDir, RefreshMcpTools</builtin>
+  <builtin note="what this turn may call; other blocks may still forbid a call">TodoWrite, TaskCreate, TaskGet, TaskUpdate, TaskList, ToolSearch, AskUserQuestion, WebFetch, WebSearch, Agent, Task, SendMessage, ListAgents, ListPeers, EnterPlanMode, ExitPlanMode, ReportFindings, SendFeedback, ClaudeDesign, ShowOnboardingRolePicker, ReadNotifications, ProposeSkills, ProposeGoal, PushNotification, ListMcpResourcesTool, ListMcpResources, ReadMcpResourceTool, ReadMcpResource, ReadMcpResourceDirTool, ReadMcpResourceDir, RefreshMcpTools</builtin>
   <mcp name="entity-tools">create_entities, get_entities, update_entities, delete_entities, list_entities</mcp>
   <mcp name="reference-tools">create_tag, tag_entity, find_references, check_consistency</mcp>
   <mcp name="page-tools">get_page, create_page, update_page, delete_page, update_sections</mcp>
@@ -8271,8 +8271,8 @@ Plan Mode is ACTIVE. Investigate and propose — do not modify.
 The plan you draft must conform to the skill named in <binding_skill/> — its rules constrain every line of the plan. If that skill has not been loaded in this thread yet, load it before drafting or updating the plan. If the user's request appears to violate its rules, surface the conflict in the plan rather than quietly working around it.
 
 The built-in file and shell tools are GATED OFF for this turn — not discouraged, unavailable:
-  - Denied: Write, Edit, MultiEdit, NotebookEdit, EnterWorktree, ExitWorktree, Bash, TaskOutput, BashOutput, AgentOutput, BashOutputTool, AgentOutputTool, TaskStop, KillBash, KillShell, Monitor, REPL, Skill
-  - Available: TodoWrite, TaskCreate, TaskGet, TaskUpdate, TaskList, ToolSearch, AskUserQuestion, WebFetch, WebSearch, Agent, Task, SendMessage, ListAgents, ListPeers, Workflow, RemoteTrigger, EnterPlanMode, ExitPlanMode, SendUserMessage, Brief, ReportFindings, SendFeedback, ClaudeDesign, DesignSync, Projects, ShowOnboardingRolePicker, ReadNotifications, ProposeSkills, ProposeGoal, Artifact, PushNotification, ListMcpResourcesTool, ListMcpResources, ReadMcpResourceTool, ReadMcpResource, ReadMcpResourceDirTool, ReadMcpResourceDir, RefreshMcpTools
+  - Denied: Write, Edit, MultiEdit, NotebookEdit, EnterWorktree, ExitWorktree, Bash, TaskOutput, BashOutput, AgentOutput, BashOutputTool, AgentOutputTool, TaskStop, KillBash, KillShell, Monitor, REPL
+  - Available: TodoWrite, TaskCreate, TaskGet, TaskUpdate, TaskList, ToolSearch, AskUserQuestion, WebFetch, WebSearch, Agent, Task, SendMessage, ListAgents, ListPeers, EnterPlanMode, ExitPlanMode, ReportFindings, SendFeedback, ClaudeDesign, ShowOnboardingRolePicker, ReadNotifications, ProposeSkills, ProposeGoal, PushNotification, ListMcpResourcesTool, ListMcpResources, ReadMcpResourceTool, ReadMcpResource, ReadMcpResourceDirTool, ReadMcpResourceDir, RefreshMcpTools
 
 The MCP tools of this turn are already narrowed to what plan mode allows. One kind carries a condition:
   - Call only with planMode: true: (none mounted this turn). The delegated turn must run in plan mode; the server refuses any other call of these from this turn.

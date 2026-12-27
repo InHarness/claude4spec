@@ -3,9 +3,15 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { ALL_TOOL_GROUPS, type ToolGroup } from '@inharness-ai/agent-adapters';
-import { DIRECT_FILESYSTEM_DENY_GROUPS, resolveAgentToolPolicy } from './agent-tool-posture.js';
+import {
+  DIRECT_FILESYSTEM_DENY_GROUPS,
+  resolveAgentToolPolicy,
+  toolGroupsRemovedBy,
+  turnCallableBuiltins,
+} from './agent-tool-posture.js';
 import { resolveAgentExecutionScope } from './agent-execution-scope.js';
-import { CONTEXT_TYPE_REGISTRY, rowKeptGroups } from './context-types/registry.js';
+import { CONTEXT_TYPE_REGISTRY, rowKeptGroups, rowRestoredTools } from './context-types/registry.js';
+import { libraryGroupCatalog } from './context-types/group-catalog.js';
 import type { ContextTypeRow } from './context-types/row.js';
 
 /**
@@ -20,7 +26,13 @@ describe('resolveAgentToolPolicy', () => {
   };
 
   const policyFor = (row: ContextTypeRow, planMode = false) =>
-    resolveAgentToolPolicy({ cwd, rowKeptGroups: rowKeptGroups(row), planMode, rowHasSubagent: row.subagent !== null });
+    resolveAgentToolPolicy({
+      cwd,
+      rowKeptGroups: rowKeptGroups(row),
+      rowRestoredTools: rowRestoredTools(row),
+      planMode,
+      rowHasSubagent: row.subagent !== null,
+    });
 
   const rows = Object.values(CONTEXT_TYPE_REGISTRY);
 
@@ -136,5 +148,135 @@ describe('resolveAgentToolPolicy', () => {
     expect(policyFor(CONTEXT_TYPE_REGISTRY.chat).keepToolGroups).toContain('file-read');
     writeConfig({ agent: { disableDirectFilesystemAccess: true } });
     expect(policyFor(CONTEXT_TYPE_REGISTRY.chat).keepToolGroups).not.toContain('file-read');
+  });
+
+  it('2.2.41 (M05 `ucq47pqq`): carries the row\'s restorations unchanged, whatever the file-access flag or plan mode', () => {
+    for (const flag of [false, true]) {
+      writeConfig({ agent: { disableDirectFilesystemAccess: flag } });
+      for (const planMode of [false, true]) {
+        for (const row of rows) {
+          expect(policyFor(row, planMode).restoredTools, `${row.value} flag=${flag} plan=${planMode}`).toEqual(rowRestoredTools(row));
+        }
+        expect(policyFor(CONTEXT_TYPE_REGISTRY.chat, planMode).restoredTools).toEqual(['Bash']);
+      }
+    }
+    // Omitted = none.
+    expect(resolveAgentToolPolicy({ cwd, rowKeptGroups: [], planMode: false, rowHasSubagent: false }).restoredTools).toEqual([]);
+  });
+});
+
+/**
+ * 2.2.41 (M05 `qf9ef1jb`, `tpyeltwu`, M37 `dwz4slxh`) — the turn's catalog under the
+ * soft file scope: removal (`odebranie`), hiding (`ukrycie`), restoration (`przywrócenie`).
+ */
+describe('turnCallableBuiltins — removal, hiding and restoration', () => {
+  let cwd: string;
+
+  const writeConfig = (cfg: Record<string, unknown>) => {
+    fs.mkdirSync(path.join(cwd, '.claude4spec'), { recursive: true });
+    fs.writeFileSync(path.join(cwd, '.claude4spec', 'config.json'), JSON.stringify(cfg));
+  };
+
+  const catalogFor = (row: ContextTypeRow, opts: { flag: boolean; planMode: boolean }) => {
+    writeConfig({ agent: { disableDirectFilesystemAccess: opts.flag } });
+    const policy = resolveAgentToolPolicy({
+      cwd,
+      rowKeptGroups: rowKeptGroups(row),
+      rowRestoredTools: rowRestoredTools(row),
+      planMode: opts.planMode,
+      rowHasSubagent: row.subagent !== null,
+    });
+    return { policy, catalog: turnCallableBuiltins(policy) };
+  };
+
+  const shellMembers = libraryGroupCatalog().membersOf('shell');
+  const rows = Object.values(CONTEXT_TYPE_REGISTRY);
+
+  beforeEach(() => {
+    cwd = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'c4s-turn-catalog-')));
+  });
+  afterEach(() => {
+    fs.rmSync(cwd, { recursive: true, force: true });
+  });
+
+  it('[ac:ac-przy-odblokowanym-dostepie-do-plikow] with file access unlocked and plan mode off, the chat catalog holds Bash and no other shell member', () => {
+    expect(shellMembers).toContain('Bash');
+    const { catalog } = catalogFor(CONTEXT_TYPE_REGISTRY.chat, { flag: false, planMode: false });
+    expect(catalog).toContain('Bash');
+    for (const t of shellMembers.filter((m) => m !== 'Bash')) expect(catalog, t).not.toContain(t);
+  });
+
+  it('[ac:ac-przy-odblokowanym-dostepie-do-plikow-2] with file access unlocked, Monitor is absent from the chat catalog', () => {
+    for (const planMode of [false, true]) {
+      expect(catalogFor(CONTEXT_TYPE_REGISTRY.chat, { flag: false, planMode }).catalog).not.toContain('Monitor');
+    }
+  });
+
+  it('[ac:ac-przy-odblokowanym-dostepie-do-plikow-4] with file access unlocked and plan mode on, Bash is absent from the chat catalog', () => {
+    const { catalog } = catalogFor(CONTEXT_TYPE_REGISTRY.chat, { flag: false, planMode: true });
+    expect(catalog).not.toContain('Bash');
+  });
+
+  it('[ac:ac-bash-jest-nieobecny-w-katalogu-narzed] Bash is absent from the patch catalog', () => {
+    for (const flag of [false, true]) {
+      for (const planMode of [false, true]) {
+        expect(catalogFor(CONTEXT_TYPE_REGISTRY.patch, { flag, planMode }).catalog, `flag=${flag} plan=${planMode}`).not.toContain('Bash');
+      }
+    }
+  });
+
+  it('[ac:ac-poza-trybem-planu-narzedzie-skill-jes] outside plan mode the native Skill tool is absent from every turn\'s catalog', () => {
+    for (const row of rows) {
+      for (const flag of [false, true]) {
+        expect(catalogFor(row, { flag, planMode: false }).catalog, `${row.value} flag=${flag}`).not.toContain('Skill');
+      }
+    }
+  });
+
+  it('[ac:ac-pod-plan-mode-narzedzie-skill-jest-ni-2] under plan mode the native Skill tool is absent from every turn\'s catalog', () => {
+    for (const row of rows) {
+      for (const flag of [false, true]) {
+        expect(catalogFor(row, { flag, planMode: true }).catalog, `${row.value} flag=${flag}`).not.toContain('Skill');
+      }
+    }
+  });
+
+  it('[ac:ac-narzedzie-zdenied-przez-gating-grupow] a tool of a removed group is absent from the catalog', () => {
+    const catalogOfLibrary = libraryGroupCatalog();
+    for (const row of rows) {
+      for (const flag of [false, true]) {
+        for (const planMode of [false, true]) {
+          const { policy, catalog } = catalogFor(row, { flag, planMode });
+          for (const g of toolGroupsRemovedBy(policy)) {
+            for (const t of catalogOfLibrary.membersOf(g)) {
+              expect(catalog, `${row.value} flag=${flag} plan=${planMode} ${g}/${t}`).not.toContain(t);
+            }
+          }
+        }
+      }
+    }
+    // E.g. the project setting removes file-read: Read is gone from the chat catalog.
+    expect(catalogFor(CONTEXT_TYPE_REGISTRY.chat, { flag: true, planMode: false }).catalog).not.toContain('Read');
+  });
+
+  it('[ac:ac-pole-autoapprovetools-nie-poszerza-po] a restoration never brings back a removed group: not under disableDirectFilesystemAccess, not under the planMode preset', () => {
+    // The row restores Bash in every case — only removal decides.
+    const flagOn = catalogFor(CONTEXT_TYPE_REGISTRY.chat, { flag: true, planMode: false });
+    expect(flagOn.policy.restoredTools).toEqual(['Bash']);
+    expect(flagOn.catalog).not.toContain('Bash');
+    const plan = catalogFor(CONTEXT_TYPE_REGISTRY.chat, { flag: false, planMode: true });
+    expect(plan.policy.restoredTools).toEqual(['Bash']);
+    expect(plan.catalog).not.toContain('Bash');
+    // A restoration next to a group the row does not keep returns nothing either.
+    expect(turnCallableBuiltins({ keepToolGroups: ['file-read'], planMode: false, restoredTools: ['Bash'] })).not.toContain('Bash');
+    // A name outside every hidden group is not added by a restoration.
+    const base = turnCallableBuiltins({ keepToolGroups: ['delegation'], planMode: false });
+    expect(turnCallableBuiltins({ keepToolGroups: ['delegation'], planMode: false, restoredTools: ['Read', 'Bash'] })).toEqual(base);
+  });
+
+  it('without restorations a kept hidden group leaves the catalog whole', () => {
+    const catalog = turnCallableBuiltins({ keepToolGroups: ['shell', 'file-read'], planMode: false });
+    for (const t of shellMembers) expect(catalog, t).not.toContain(t);
+    expect(catalog).toContain('Read');
   });
 });

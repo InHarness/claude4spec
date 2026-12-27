@@ -5,6 +5,7 @@ import {
   claudeCodeKnownBuiltins,
 } from '@inharness-ai/agent-adapters/claude-code';
 import { readConfig } from '../config.js';
+import { libraryGroupCatalog } from './context-types/group-catalog.js';
 
 /**
  * 0.2.53 (M18 II): the built-in tool posture of a turn, in one place.
@@ -16,9 +17,11 @@ import { readConfig } from '../config.js';
  *  - the PER-TURN PRESET — `planMode` desugars, inside the library, to
  *    `PLAN_MODE_DENY_GROUPS` (`file-write` + `shell`).
  *
- * The result is a SUM, never a weakening: a project that leaves the flag off does
- * not thereby soften plan mode, and plan mode does not widen access. Both are
- * deny-only, so union is the only composition that can be correct.
+ * The result is a SUM of removals (`odebranie`), never a weakening: a project
+ * that leaves the flag off does not thereby soften plan mode, and plan mode does
+ * not widen access. Both remove only, so union is the only composition that can
+ * be correct. A restoration (`przywrócenie`) undoes hiding (`ukrycie`) by the
+ * file scope, never a removal.
  *
  * This function is the single builder every `adapter.execute` call-site uses.
  * No call-site is allowed its own branch — that is the whole point of it living
@@ -47,6 +50,13 @@ export const DIRECT_FILESYSTEM_DENY_GROUPS: readonly ToolGroup[] = ['file-read',
  *    the keep-list unchanged.
  *  - `subagentsExclusive` — `true` only when the row brings a subagent: the
  *    spawn tool then admits this turn's definitions only.
+ *  - `restoredTools` — 2.2.41 (M05 `ucq47pqq`, `qf9ef1jb`): the row's
+ *    restorations (`przywrócenia`, `rowRestoredTools(row)`), the identifiers it
+ *    names next to a kept group the file scope hides (`ukrycie`). Carried
+ *    unchanged whatever the file-access flag or plan mode: the host does not
+ *    strip them. Whether one returns is the library's answer — a restoration
+ *    undoes hiding only, never a removal (`odebranie`) by the row, the project
+ *    setting or the plan preset. They ride to the adapter in `autoApproveTools`.
  *
  * There is no turn without a policy: the keep-list is always present (possibly
  * empty), so no turn gets the SDK's full built-in catalogue.
@@ -55,12 +65,22 @@ export interface AgentToolPolicy {
   keepToolGroups: ToolGroup[];
   planMode: boolean;
   subagentsExclusive: boolean;
+  restoredTools: readonly string[];
 }
 
 export interface ResolveAgentToolPolicyInput {
   cwd: string;
-  /** The groups the thread's row keeps (`rowKeptGroups(row)`). A row never restores a group the project setting takes. */
+  /**
+   * The groups the thread's row keeps (`rowKeptGroups(row)`). A row never brings
+   * back a group the project setting removes (`odebranie`).
+   */
   rowKeptGroups: readonly ToolGroup[];
+  /**
+   * 2.2.41 (M05 `ucq47pqq`): the row's restorations (`rowRestoredTools(row)`) —
+   * identifiers it brings back from a kept group the file scope hides (`ukrycie`).
+   * Passed through unchanged. Omitted = none.
+   */
+  rowRestoredTools?: readonly string[];
   /** The turn's effective plan-mode flag (`effectivePlanMode(row, thread.planMode)`). */
   planMode: boolean;
   /** Whether the thread's row brings a subagent (`row.subagent !== null`). */
@@ -74,6 +94,10 @@ export interface ResolveAgentToolPolicyInput {
  * `agent.allowedPaths`: widening the directory scope widens no tool catalogue
  * (`qf9ef1jb`), and the path scope — the hard sandbox included — is resolved
  * separately by `resolveAgentExecutionScope`, unaffected by this policy.
+ *
+ * The row's restorations pass through unchanged, whatever the flag or plan mode
+ * (M05 `ucq47pqq`): the host does not condition or strip them; that a
+ * restoration of a removed group does not return is the library's rule.
  */
 export function resolveAgentToolPolicy(input: ResolveAgentToolPolicyInput): AgentToolPolicy {
   const cfg = readConfig(input.cwd);
@@ -83,6 +107,7 @@ export function resolveAgentToolPolicy(input: ResolveAgentToolPolicyInput): Agen
     keepToolGroups,
     planMode: input.planMode,
     subagentsExclusive: input.rowHasSubagent,
+    restoredTools: [...(input.rowRestoredTools ?? [])],
   };
 }
 
@@ -94,8 +119,8 @@ export interface ResolveAgentToolGroupsInput {
    * 2.1.88 (M44 `3f5ej79s`, L15 `Grupy wbudowane`): the groups the thread's
    * registry row ADDITIONALLY denies — since 2.1.128 every library group the row
    * does not keep (`rowKeptGroups`). Added to the sum, never
-   * subtracted: a row cannot restore a group the project setting or plan mode
-   * took. Omitted = none, so call-sites without a thread (AC audit) are unchanged.
+   * subtracted: a row cannot bring back a group the project setting or plan mode
+   * removes (`odebranie`). Omitted = none, so call-sites without a thread (AC audit) are unchanged.
    */
   rowGroups?: readonly ToolGroup[];
 }
@@ -124,14 +149,14 @@ export function resolveAgentToolGroups(input: ResolveAgentToolGroupsInput): Tool
 }
 
 /**
- * 2.1.128 (M05 `tpyeltwu`, `xkyowcpq`) — the groups a turn's policy takes away:
+ * 2.1.128 (M05 `tpyeltwu`, `xkyowcpq`) — the groups a turn's policy removes (`odebranie`):
  * every group of the RUNNING library's `ALL_TOOL_GROUPS` outside
  * `keepToolGroups`, plus the plan preset's groups when plan mode is on (the
  * preset is never weakened by the keep-list). Groups the library adds by
  * implication (`orchestration` on `claude-code`) are not listed here — the
  * probe reports them on its own.
  */
-export function toolGroupsRemovedBy(policy: AgentToolPolicy): ToolGroup[] {
+export function toolGroupsRemovedBy(policy: Pick<AgentToolPolicy, 'keepToolGroups' | 'planMode'>): ToolGroup[] {
   const kept = new Set<ToolGroup>(policy.keepToolGroups);
   return [
     ...new Set<ToolGroup>([
@@ -142,33 +167,69 @@ export function toolGroupsRemovedBy(policy: AgentToolPolicy): ToolGroup[] {
 }
 
 /**
- * 2.1.128 (M48 `kaasgyj8`, M05 `tpyeltwu`) — the built-ins ONE turn may call:
- * the library's core plus the members of the groups the turn keeps, minus the
- * groups the plan preset takes away.
+ * 2.1.128, 2.2.41 (M48 `kaasgyj8`, M05 `tpyeltwu`, `qf9ef1jb`) — the built-ins
+ * ONE turn may call, mirroring the catalog the model gets under the soft file
+ * scope every turn runs with:
  *
- * Derived, never listed by hand: the groups the policy removes
- * ({@link toolGroupsRemovedBy}) go through `buildClaudeCodeToolPolicy` — the
- * same function the adapter calls to turn them into the SDK's allow-list — so
- * the set is the catalog the model actually gets for the main turn. Only when
- * nothing is removed (no real turn: every turn withholds at least the groups no
- * row keeps) does the library return no policy; the full catalog then stands,
- * minus the harness tools the adapter always suppresses.
+ *  1. removal (`odebranie`): the groups the policy removes
+ *     ({@link toolGroupsRemovedBy} — outside `keepToolGroups`, which already
+ *     lacks the groups the project setting removes, plus the plan preset) go
+ *     through `buildClaudeCodeToolPolicy`, the same function the adapter calls
+ *     to turn them into the SDK's allow-list (implied removals included);
+ *  2. hiding (`ukrycie`): the members of every remaining group the file scope
+ *     hides leave the set — which groups those are is the library's answer
+ *     (`libraryGroupCatalog`), not a name here;
+ *  3. restoration (`przywrócenie`): of `restoredTools`, only an identifier that
+ *     belongs to such a hidden, kept and not removed group comes back. A
+ *     restoration of a removed group never appears.
+ *
+ * Only when nothing is removed (no real turn: every turn withholds at least the
+ * groups no row keeps) does the library return no policy; the full catalog then
+ * stands, minus the harness tools the adapter always suppresses, and steps 2–3
+ * still apply.
  *
  * The prompt's `<builtin>` line, plan mode's "Available" line and the
- * plugin-subagent surface all read this one set.
+ * plugin-subagent surface all read this one set. `restoredTools` is optional so
+ * a caller that does not carry restorations yet sees the hidden group gone.
  */
-export function turnCallableBuiltins(policy: Pick<AgentToolPolicy, 'keepToolGroups' | 'planMode'>): string[] {
-  const removed = toolGroupsRemovedBy({ ...policy, subagentsExclusive: false });
+export function turnCallableBuiltins(
+  policy: Pick<AgentToolPolicy, 'keepToolGroups' | 'planMode'> & Partial<Pick<AgentToolPolicy, 'restoredTools'>>,
+): string[] {
+  const removed = toolGroupsRemovedBy(policy);
   const toolPolicy = removed.length > 0 ? buildClaudeCodeToolPolicy(removed) : undefined;
-  if (toolPolicy) return [...toolPolicy.allow];
-  return claudeCodeKnownBuiltins().filter((t) => !CLAUDE_CODE_SUPPRESSED_HARNESS_TOOLS.includes(t));
+  const afterRemoval = toolPolicy
+    ? [...toolPolicy.allow]
+    : claudeCodeKnownBuiltins().filter((t) => !CLAUDE_CODE_SUPPRESSED_HARNESS_TOOLS.includes(t));
+  const catalog = libraryGroupCatalog();
+  const removedSet = new Set<ToolGroup>(removed);
+  const hiddenMembers = new Set<string>(
+    ALL_TOOL_GROUPS.filter((g) => !removedSet.has(g) && catalog.hiddenByFileScope(g)).flatMap((g) => [...catalog.membersOf(g)]),
+  );
+  // A restored identifier still in `afterRemoval` belongs to no removed group,
+  // implied removals included; being a hidden member, its group is kept.
+  const restored = new Set<string>((policy.restoredTools ?? []).filter((t) => hiddenMembers.has(t)));
+  return afterRemoval.filter((t) => !hiddenMembers.has(t) || restored.has(t));
+}
+
+type ProbeOptions = NonNullable<Parameters<typeof probeToolGating>[2]>;
+
+/** The path lists whose presence makes the turn's file scope active, as the probe names them. */
+const SCOPE_PATH_FIELDS = ['allowedPaths', 'disallowedPaths'] as const satisfies NonNullable<ProbeOptions['pathFields']>;
+
+/** 2.2.41 (M05 `bm9htlri`): what the probe needs from the turn beside its policy. */
+export interface UnenforceableToolGroupsTurn {
+  /** The turn's resolved path lists (`resolveAgentExecutionScope`). */
+  allowedPaths?: readonly string[];
+  disallowedPaths?: readonly string[];
+  /** The turn's `autoApproveTools`, restorations included. */
+  autoApproveTools?: readonly string[];
 }
 
 /**
  * The groups this architecture CANNOT enforce for the turn's policy, asked
  * synchronously BEFORE dispatch (M05 `tpyeltwu`, `xkyowcpq`).
  *
- * The probe is asked about EVERY group the turn takes away —
+ * The probe is asked about EVERY group the turn removes (`odebranie`) —
  * `(ALL_TOOL_GROUPS \ keepToolGroups) ∪ (planMode ? PLAN_MODE_DENY_GROUPS : [])` —
  * so a group removed only because the thread's row does not keep it is probed
  * like one the project setting or plan mode removes. The library adds the
@@ -176,14 +237,31 @@ export function turnCallableBuiltins(policy: Pick<AgentToolPolicy, 'keepToolGrou
  * goes along, so the probe sees the same policy the adapter gets and reports no
  * delegation escape surface for it.
  *
+ * 2.2.41 (M05 `bm9htlri`): the probe also knows the scope and the restorations —
+ * the scope strength (always `soft` here), the turn's path fields (the names of
+ * the non-empty path lists) and its `autoApproveTools` — so its report carries
+ * the groups the scope hides (`impliedBy`) and the restorations (`restoredBy`).
+ * Its record is the library's contract; the refusal follows the library's
+ * signal, not a host computation.
+ *
  * A non-empty result must refuse the turn: degradation is a refusal here, not a
  * silently ignored policy. On `claude-code` every group is enforceable (at
  * `soft` strength), so this is defensive — it is what makes the contract real
  * on any other architecture.
  */
-export function unenforceableToolGroups(architecture: string, policy: AgentToolPolicy): ToolGroup[] {
+export function unenforceableToolGroups(
+  architecture: string,
+  policy: Pick<AgentToolPolicy, 'keepToolGroups' | 'planMode' | 'subagentsExclusive'>,
+  turn: UnenforceableToolGroupsTurn = {},
+): ToolGroup[] {
   const removed = toolGroupsRemovedBy(policy);
-  if (removed.length === 0 && !policy.subagentsExclusive) return [];
-  const reports = probeToolGating(architecture, removed, { subagentsExclusive: policy.subagentsExclusive });
+  const pathFields = SCOPE_PATH_FIELDS.filter((field) => (turn[field]?.length ?? 0) > 0);
+  if (removed.length === 0 && !policy.subagentsExclusive && pathFields.length === 0) return [];
+  const reports = probeToolGating(architecture, removed, {
+    pathScope: 'soft',
+    pathFields,
+    autoApproveTools: [...(turn.autoApproveTools ?? [])],
+    subagentsExclusive: policy.subagentsExclusive,
+  });
   return [...new Set(reports.filter((report) => !report.enforceable).map((report) => report.group))];
 }
