@@ -131,7 +131,9 @@ export interface GitErrorRecovery {
   reason: string;
   /** Raw stderr from the failed git invocation (for the modal's expandable detail block). */
   gitStderr: string;
-  /** Pre-composed prompt for `startSeededThread(recovery.intentPrompt, { autoSubmit: true })`. */
+  /** Pre-composed prompt for `startSeededThread(recovery.intentPrompt, { autoSubmit: true, planMode: false })`.
+   *  2.2.41 (M28 zmlqminb): the repair thread starts with plan mode off — in plan mode the
+   *  preset removes `shell`, so `Bash` would not come back. */
   intentPrompt: string;
   /**
    * Additive — narrows WHY an operation failed, orthogonal to `operation`

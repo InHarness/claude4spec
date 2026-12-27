@@ -182,7 +182,7 @@ export function GitSyncRecover({ request, onClose }: ModalFormProps<'git-sync-re
             <button
               data-git-recover-agent
               onClick={() => {
-                startSeededThread(recovery.intentPrompt, { autoSubmit: true });
+                startSeededThread(recovery.intentPrompt, { autoSubmit: true, planMode: false });
                 onClose(null);
               }}
               style={{

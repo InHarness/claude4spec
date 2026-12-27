@@ -184,7 +184,16 @@ describe('git-sync-recover window (M28 u5vl07ch)', () => {
     await render(plainPushFailure);
     await click(q('[data-git-recover-agent]'));
     expect(seeded.prompts).toEqual([plainPushFailure.intentPrompt]);
-    expect(seeded.opts).toEqual([{ autoSubmit: true }]);
+    expect(seeded.opts).toEqual([{ autoSubmit: true, planMode: false }]);
+  });
+
+  it('[ac:ac-watek-zasiany-przez-fix-it-with-agent] the thread seeded by "Fix it with Agent" starts with plan mode off — the seed passes planMode: false instead of inheriting the popover choice', async () => {
+    await render(plainPushFailure);
+    await click(q('[data-git-recover-agent]'));
+    expect(seeded.opts).toHaveLength(1);
+    expect((seeded.opts[0] as { planMode?: boolean }).planMode).toBe(false);
+    // intentPrompt is handed over unchanged.
+    expect(seeded.prompts).toEqual([plainPushFailure.intentPrompt]);
   });
 
   it('[ac:ac-gdy-gitsync-status-error-operacje] with recovery.kind "non-fast-forward" the window offers [Sync] instead of [Fix it with Agent], next to [Dismiss]', async () => {
