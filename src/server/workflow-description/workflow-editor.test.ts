@@ -56,8 +56,9 @@ const WORKFLOW = projectCapabilitySet(['workflow']);
 
 /**
  * `szablon-interaction-context-workflow-editor` (2.2.26: "In this thread…" opening, no "no pages" sentence).
- * 2.2.38: the `Release:` section and the `Scope:` release bullet are the brief's proposal (§5), written
- * from the Polish M70 section `bn30plik`; the snippet record in 2.2.38 still carries the older wording.
+ * 2.2.38: the `Scope:` release bullet is the brief's proposal (§5), written from the Polish M70 section `bn30plik`.
+ * 2.2.39 (M70): the `Release:` section is the 2.2.39 snippet verbatim (brief 2.2.38 → 2.2.39 §2); the 2.2.38
+ * prose-derived wording is superseded.
  */
 const SNIPPET_RULES = [
   'In this thread a person asks you to create or change the workflow description, a file in the `c4s-workflow/1` format, and sees it as a read-only graph.',
@@ -74,13 +75,13 @@ const SNIPPET_RULES = [
   '  - Content that is not valid JSON is refused. Content that breaks the registry rules is saved and comes back with errors; the person sees them on the graph. Fix them before you end the turn, or name the ones you leave and why.',
   '',
   'Release:',
-  '  - When you wrote the description in this turn, left no rule errors and did not release on consent quoted in the instruction that dispatched this thread, end your answer by asking whether to release this project.',
-  '  - In that question, propose a release name and a release description; the description covers the whole unreleased change of the description, not only this turn. The consent may leave the name and the description to you.',
-  '  - When you leave rule errors, do not ask about a release and do not release even with consent: report the errors and say that releasing a description with errors makes the workflow unavailable in other projects. In a turn without a write, take the rule errors from get_workflow_overview.',
-  "  - Call release_create or release_update only after the person's explicit consent, given after your last write of the description or quoted in the instruction that dispatched this thread.",
+  '  - When you wrote the description in this turn, left no rule errors and did not release on a consent quoted in the message that commissioned this turn, end your answer by asking whether to release this project.',
+  "  - In that question, propose a release name and a release description; the description covers the whole unreleased change of the description, not only this turn. A consent may leave the name and description to you; the tool's description says how.",
+  '  - When you leave rule errors, do not ask about a release and do not release even with consent; report those errors and say that releasing a description with errors makes the workflow unavailable in other projects. In a turn without a write, take them from get_workflow_overview.',
+  "  - Call release_create or release_update only after the person's explicit consent, given after your last write of the description or quoted in the message that commissioned this turn.",
   '  - A write of the description after the consent needs a new question.',
-  '  - A new name or a new description after a release validation refusal needs a new question only when the consent named it.',
-  "  - On RELEASE_WORKFLOW_RUNNING, follow the tool's description and do not retry the release.",
+  '  - A new name or a new description after a release validation refusal needs a new question only when the consent named that name or that description.',
+  "  - On RELEASE_WORKFLOW_RUNNING, follow the tool's description.",
   '',
   'Turn invariant:',
   '  - The output of this turn is the description and an answer. You do not run the workflow or change any other project.',
@@ -256,16 +257,17 @@ describe('M70 — the release with the person\'s consent, in the rendered rules 
   };
 
   const ASK =
-    'When you wrote the description in this turn, left no rule errors and did not release on consent quoted in the instruction that dispatched this thread, end your answer by asking whether to release this project.';
+    'When you wrote the description in this turn, left no rule errors and did not release on a consent quoted in the message that commissioned this turn, end your answer by asking whether to release this project.';
   const PROPOSE =
-    'In that question, propose a release name and a release description; the description covers the whole unreleased change of the description, not only this turn. The consent may leave the name and the description to you.';
+    "In that question, propose a release name and a release description; the description covers the whole unreleased change of the description, not only this turn. A consent may leave the name and description to you; the tool's description says how.";
   const ERRORS =
-    'When you leave rule errors, do not ask about a release and do not release even with consent: report the errors and say that releasing a description with errors makes the workflow unavailable in other projects. In a turn without a write, take the rule errors from get_workflow_overview.';
+    'When you leave rule errors, do not ask about a release and do not release even with consent; report those errors and say that releasing a description with errors makes the workflow unavailable in other projects. In a turn without a write, take them from get_workflow_overview.';
   const CONSENT =
-    "Call release_create or release_update only after the person's explicit consent, given after your last write of the description or quoted in the instruction that dispatched this thread.";
+    "Call release_create or release_update only after the person's explicit consent, given after your last write of the description or quoted in the message that commissioned this turn.";
   const NEW_QUESTION = 'A write of the description after the consent needs a new question.';
-  const REFUSAL = 'A new name or a new description after a release validation refusal needs a new question only when the consent named it.';
-  const RUNNING = "On RELEASE_WORKFLOW_RUNNING, follow the tool's description and do not retry the release.";
+  const REFUSAL =
+    'A new name or a new description after a release validation refusal needs a new question only when the consent named that name or that description.';
+  const RUNNING = "On RELEASE_WORKFLOW_RUNNING, follow the tool's description.";
 
   it('[section:bn30plik] the block carries a Release: section between Editing: and Turn invariant:, and the Scope: names release_create with consent', () => {
     const sections = renderedSections();
@@ -278,10 +280,10 @@ describe('M70 — the release with the person\'s consent, in the rendered rules 
     expect(sections['Turn invariant']).toContain('The output of this turn is the description and an answer. You do not run the workflow or change any other project.');
   });
 
-  it('[ac:ac-tura-workflow-editor-w-ktorej-agent-z] a turn that wrote the description, left no rule errors and did not release on consent quoted in the instruction ends with the question whether to release the project: the first Release: bullet', () => {
+  it('[ac:ac-tura-workflow-editor-w-ktorej-agent-z] a turn that wrote the description, left no rule errors and did not release on a consent quoted in the commission ends with the question whether to release the project: the first Release: bullet', () => {
     const release = renderedSections().Release!;
     expect(release[0]).toBe(ASK);
-    expect(ASK).toContain('left no rule errors and did not release on consent quoted in the instruction that dispatched this thread');
+    expect(ASK).toContain('left no rule errors and did not release on a consent quoted in the message that commissioned this turn');
     expect(ASK).toContain('end your answer by asking whether to release this project');
   });
 
@@ -295,16 +297,16 @@ describe('M70 — the release with the person\'s consent, in the rendered rules 
   it('[ac:ac-po-wyraznej-zgodzie-czlowieka-agent-w] the rules say the consent may leave the release name and description to the agent', () => {
     const sections = renderedSections();
     expect(sections.Release).toContain(PROPOSE);
-    expect(PROPOSE).toContain('The consent may leave the name and the description to you.');
+    expect(PROPOSE).toContain("A consent may leave the name and description to you; the tool's description says how.");
     expect(sections.Release!.join('\n')).not.toContain('with the name and description the person accepted');
     expect(sections.Scope!.some((l) => l.includes('release_create'))).toBe(true);
   });
 
-  it('[ac:ac-agent-workflow-editor-nie-wola-releas] the rules say release_create is called only on consent given after the last write of the description or quoted in the instruction', () => {
+  it('[ac:ac-agent-workflow-editor-nie-wola-releas] the rules say release_create is called only on consent given after the last write of the description or quoted in the commission', () => {
     const release = renderedSections().Release!;
     expect(release).toContain(CONSENT);
     expect(CONSENT).toContain('release_create');
-    expect(CONSENT).toContain('given after your last write of the description or quoted in the instruction that dispatched this thread');
+    expect(CONSENT).toContain('given after your last write of the description or quoted in the message that commissioned this turn');
     // A write after the consent voids it.
     expect(release).toContain(NEW_QUESTION);
   });
@@ -331,34 +333,90 @@ describe('M70 — the release with the person\'s consent, in the rendered rules 
   it('[ac:ac-reguly-trybu-workflow-editor-mowia-ze] the rules say that with rule errors the agent does not release even with consent', () => {
     const release = renderedSections().Release!;
     expect(release).toContain(ERRORS);
-    expect(ERRORS).toContain('do not ask about a release and do not release even with consent: report the errors');
+    expect(ERRORS).toContain('do not ask about a release and do not release even with consent; report those errors');
   });
 
   it('[ac:ac-reguly-trybu-workflow-editor-mowia-ze-2] the rules say that in a turn without a write the agent takes the rule errors from get_workflow_overview', () => {
     const release = renderedSections().Release!;
     expect(release).toContain(ERRORS);
-    expect(ERRORS).toContain('In a turn without a write, take the rule errors from get_workflow_overview.');
+    expect(ERRORS).toContain('In a turn without a write, take them from get_workflow_overview.');
   });
 
   it('[ac:ac-po-odmowie-release-name-conflict-agen] the rules say a new name after a release validation refusal needs a new consent only when the consent named it', () => {
     const release = renderedSections().Release!;
     // A name refusal (RELEASE_NAME_CONFLICT) is a release validation refusal.
     expect(release).toContain(REFUSAL);
-    expect(REFUSAL).toContain('needs a new question only when the consent named it');
+    expect(REFUSAL).toContain('needs a new question only when the consent named that name or that description');
     expect(NEW_QUESTION).not.toContain('new name');
   });
 
-  it('[ac:ac-na-release-workflow-running-agent-wor] the rules say that on RELEASE_WORKFLOW_RUNNING the agent follows the tool\'s description and does not retry the release', () => {
+  it('[ac:ac-na-release-workflow-running-agent-wor] the rules say that on RELEASE_WORKFLOW_RUNNING the agent follows the tool\'s description (2.2.39: the tool\'s description carries the no-retry rule)', () => {
     const release = renderedSections().Release!;
     expect(release).toContain(RUNNING);
     expect(release.filter((l) => l.includes('RELEASE_WORKFLOW_RUNNING'))).toEqual([RUNNING]);
-    expect(RUNNING).toContain('do not retry the release');
+    expect(RUNNING).toContain("follow the tool's description");
   });
 
   it('[section:bn30plik] when a change takes effect: with the next release until released, in effect in the named release once released', () => {
     expect(renderedSections()['Turn invariant']).toContain(
       'What runs elsewhere is the last release of this project, never your working edit. When the person asks when a change takes effect: until it is released, it takes effect with the next release; once released, it is in effect, in the release of the given name.',
     );
+  });
+});
+
+/**
+ * 2.2.39 (M70) — the template carries the release rules verbatim (brief 2.2.38 → 2.2.39 §2). Criteria 11–17
+ * and 20 of the window, checked on the mode-rule body `INTERACTION_RULES.workflow_editor`.
+ */
+describe('M70 — the Release: section of the workflow_editor template (2.2.39)', () => {
+  const rules = INTERACTION_RULES.workflow_editor;
+  const releaseLines = (): string[] => {
+    const lines = rules.split('\n');
+    const start = lines.indexOf('Release:');
+    const end = lines.indexOf('Turn invariant:');
+    return lines.slice(start + 1, end).filter((l) => l.startsWith('  - ')).map((l) => l.slice(4));
+  };
+
+  it('[ac:ac-blok-interaction-context-type-workflo] the block says the agent does not ask about a release when it released on a consent quoted in the commission', () => {
+    const ask = releaseLines().find((l) => l.includes('asking whether to release this project'));
+    expect(ask).toContain('did not release on a consent quoted in the message that commissioned this turn, end your answer by asking whether to release this project');
+  });
+
+  it('[ac:ac-blok-interaction-context-type-workflo-2] the block says a consent may leave the release name and description to the agent', () => {
+    expect(releaseLines().some((l) => l.includes("A consent may leave the name and description to you; the tool's description says how."))).toBe(true);
+  });
+
+  it('[ac:ac-blok-interaction-context-type-workflo-3] the block says release_create may be called on a consent quoted in the commission', () => {
+    const consent = releaseLines().find((l) => l.startsWith('Call release_create'));
+    expect(consent).toBe(
+      "Call release_create or release_update only after the person's explicit consent, given after your last write of the description or quoted in the message that commissioned this turn.",
+    );
+  });
+
+  it('[ac:ac-blok-interaction-context-type-workflo-4] the block says that with rule errors left the agent does not release despite consent', () => {
+    expect(releaseLines().some((l) => l.startsWith('When you leave rule errors, do not ask about a release and do not release even with consent;'))).toBe(true);
+  });
+
+  it('[ac:ac-blok-interaction-context-type-workflo-5] the block says that with rule errors left the agent reports those errors', () => {
+    const errors = releaseLines().find((l) => l.startsWith('When you leave rule errors'));
+    expect(errors).toContain('report those errors');
+  });
+
+  it('[ac:ac-blok-interaction-context-type-workflo-6] the block says that in a turn without a write the agent takes the rule errors from get_workflow_overview', () => {
+    const errors = releaseLines().find((l) => l.startsWith('When you leave rule errors'));
+    expect(errors).toContain('In a turn without a write, take them from get_workflow_overview.');
+  });
+
+  it('[ac:ac-blok-interaction-context-type-workflo-7] the block says a new name or description after a validation refusal needs a new question only when the consent named it', () => {
+    expect(releaseLines()).toContain(
+      'A new name or a new description after a release validation refusal needs a new question only when the consent named that name or that description.',
+    );
+    expect(releaseLines()).toContain('A write of the description after the consent needs a new question.');
+  });
+
+  it('[ac:ac-reguly-trybu-workflow-editor-mowia-ze-3] the workflow_editor mode rules say that with rule errors left the agent reports those errors', () => {
+    expect(rules).toContain('When you leave rule errors, do not ask about a release and do not release even with consent; report those errors');
+    expect(CONTEXT_TYPE_REGISTRY.workflow_editor.interactionRules).toBe(rules);
   });
 });
 
