@@ -131,6 +131,14 @@ const membersOf = (group: string): readonly string[] =>
     : [];
 
 /**
+ * Every path-list field name the probe can report as a hiding origin. Hiding is
+ * detected against this FIXED set, not against the scope's own `pathFields`, so
+ * that a library still hiding a group under an empty scope is caught, not
+ * filtered out by the test itself.
+ */
+const PATH_FIELD_NAMES = new Set<string>(['allowedPaths', 'disallowedPaths']);
+
+/**
  * The built-in catalog of ONE turn, read off the real library for a path scope:
  *
  *  - the three-argument probe record (`pathScope: 'soft'`, the scope's path
@@ -153,8 +161,7 @@ const turnCatalogOf = (policy: AgentToolPolicy, scope: PathScope) => {
   });
   const toolPolicy = buildClaudeCodeToolPolicy(removed);
   const afterRemoval = (toolPolicy?.allow ?? []).filter((t): t is string => typeof t === 'string');
-  const fields = new Set<string>(scope.pathFields);
-  const hiddenReports = reports.filter((r) => (r.impliedBy ?? []).some((origin) => fields.has(origin)));
+  const hiddenReports = reports.filter((r) => (r.impliedBy ?? []).some((origin) => PATH_FIELD_NAMES.has(origin)));
   const hidden = new Set<string>(hiddenReports.flatMap((r) => [...membersOf(r.group)]));
   const restored = new Set<string>(hiddenReports.flatMap((r) => [...(r.restoredBy?.tools ?? [])]));
   const catalog = afterRemoval.filter((t) => !hidden.has(t) || restored.has(t));
@@ -328,9 +335,17 @@ describe('agent-adapters 0.21.0 — turn catalog matrix under both path scopes (
           expect(shellReport?.impliedBy).toContain('disallowedPaths');
           expect(shellReport?.restoredBy).toEqual({ field: 'autoApproveTools', tools: ['Bash'] });
           for (const t of SHELL_MEMBERS.filter((m) => m !== 'Bash')) expect(catalog, t).not.toContain(t);
-          expect(catalog).not.toContain('Monitor');
+        } else {
+          // Empty scope (inharness `o6q60z0m`): the library is a no-op — no group is
+          // hidden by a path field, so the kept `shell` keeps ALL its members
+          // (Monitor included) and a restoration has nothing to undo (`restoredBy`
+          // is not asserted). This is why "no other shell member" is asserted only
+          // in the non-empty scope (brief 9.2, "Expected, empty scope" column).
+          expect(
+            reports.filter((r) => (r.impliedBy ?? []).some((o) => PATH_FIELD_NAMES.has(o))).map((r) => r.group),
+          ).toEqual([]);
+          expect(catalog).toEqual(expect.arrayContaining([...SHELL_MEMBERS]));
         }
-        // Empty scope: nothing is hidden, so a restoration has nothing to undo — `restoredBy` is not asserted.
       });
 
       it('chat, unlocked, plan on, autoApproveTools containing Bash: Bash absent, no refusal (the plan preset removes shell)', () => {
