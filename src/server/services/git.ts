@@ -1258,14 +1258,22 @@ export class GitService {
   /**
    * Run `git <args>` in `dir`. Throws on non-zero exit or a missing binary.
    * Optional `env` override (e.g. the non-interactive network environment).
+   * Optional `maxBuffer` for bulk reads whose output may exceed Node's 1 MiB
+   * default (e.g. `listChanges`' full status).
    */
   private async git(
     args: string[],
     dir: string,
     env?: NodeJS.ProcessEnv,
     timeoutMs?: number,
+    maxBuffer?: number,
   ): Promise<{ stdout: string; stderr: string }> {
-    return pexec('git', args, { cwd: dir, ...(env ? { env } : {}), ...(timeoutMs ? { timeout: timeoutMs } : {}) });
+    return pexec('git', args, {
+      cwd: dir,
+      ...(env ? { env } : {}),
+      ...(timeoutMs ? { timeout: timeoutMs } : {}),
+      ...(maxBuffer ? { maxBuffer } : {}),
+    });
   }
 
   /**
@@ -3037,6 +3045,11 @@ export class GitService {
       const { stdout } = await this.git(
         ['--no-optional-locks', 'status', '--porcelain=v2', '-z', '--untracked-files=all'],
         root,
+        undefined,
+        undefined,
+        // A large status (tens of thousands of entries) exceeds Node's 1 MiB
+        // default; the 1000-entry cut with total/truncated must still answer.
+        GIT_CHANGES_STATUS_MAX_BUFFER,
       );
       const all = parsePorcelainV2Changes(stdout).sort((a, b) =>
         a.path < b.path ? -1 : a.path > b.path ? 1 : 0,
@@ -4846,6 +4859,9 @@ function splitNul(stdout: string): string[] {
 
 /** 2.2.40 (M28 b53lglev): the most entries `listChanges` returns. */
 export const GIT_CHANGES_MAX = 1000;
+
+/** Output buffer of `listChanges`' status read (the bulk-read size used across this module). */
+const GIT_CHANGES_STATUS_MAX_BUFFER = 64 * 1024 * 1024;
 
 /** Fallback `listChanges` error text when git's message is empty (the result's `message` is never empty). */
 const GIT_CHANGES_READ_FAILED = 'Could not read the repository status.';

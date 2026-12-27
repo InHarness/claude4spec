@@ -56,7 +56,15 @@ function ok(result: GitChangesResult | null): Extract<GitChangesResult, { status
   return result as Extract<GitChangesResult, { status: 'ok' }>;
 }
 
-type GitSpyTarget = { git: (args: string[], dir: string) => Promise<{ stdout: string; stderr: string }> };
+type GitSpyTarget = {
+  git: (
+    args: string[],
+    dir: string,
+    env?: NodeJS.ProcessEnv,
+    timeoutMs?: number,
+    maxBuffer?: number,
+  ) => Promise<{ stdout: string; stderr: string }>;
+};
 
 describe('GitService.listChanges (2.2.40)', () => {
   let tmp: string;
@@ -174,13 +182,40 @@ describe('GitService.listChanges (2.2.40)', () => {
     const svc = new GitService(dir, [dir]);
     const target = svc as unknown as GitSpyTarget;
     const original = target.git.bind(svc);
-    const spy = vi.spyOn(target, 'git').mockImplementation((args, d) => original(args, d));
+    const spy = vi.spyOn(target, 'git').mockImplementation((...a) => original(...a));
     write(dir, 'pages/other.md', '# other v2\n');
     ok(await svc.listChanges(dir));
     const statusCalls = spy.mock.calls.filter(([args]) => args.includes('status'));
     expect(statusCalls).toHaveLength(1);
     expect(statusCalls[0]![0]).toEqual(['--no-optional-locks', 'status', '--porcelain=v2', '-z', '--untracked-files=all']);
+    // The status of a large repository exceeds Node's 1 MiB default buffer.
+    expect(statusCalls[0]![4]).toBeGreaterThanOrEqual(64 * 1024 * 1024);
     expect(fs.existsSync(path.join(dir, '.git', 'index.lock'))).toBe(false);
+  });
+
+  it('[ac:ac-odpowiedz-gitchangesresponse-przy-uci] a status output larger than 1 MiB still answers ok with truncated, total and 1000 entries', async () => {
+    const svc = new GitService(dir, [dir]);
+    const target = svc as unknown as GitSpyTarget;
+    const original = target.git.bind(svc);
+    const count = 30_000;
+    const records: string[] = [];
+    for (let i = 0; i < count; i++) records.push(`? untracked/some-longer-directory-name/file-${String(i).padStart(6, '0')}.txt`);
+    const stdout = records.join('\0') + '\0';
+    expect(stdout.length).toBeGreaterThan(1024 * 1024);
+    vi.spyOn(target, 'git').mockImplementation((...a) => {
+      if (a[0].includes('status')) return Promise.resolve({ stdout, stderr: '' });
+      return original(...a);
+    });
+    const result = ok(await svc.listChanges(dir));
+    expect(result.truncated).toBe(true);
+    expect(result.total).toBe(count);
+    expect(result.outsideProjects).toHaveLength(GIT_CHANGES_MAX);
+    expect(result.outsideProjects[0]).toEqual({
+      path: 'untracked/some-longer-directory-name/file-000000.txt',
+      index: 'unmodified',
+      worktree: 'untracked',
+    });
+    expect(result.outsideProjects[GIT_CHANGES_MAX - 1]!.path).toBe('untracked/some-longer-directory-name/file-000999.txt');
   });
 
   it('answers while the repository lock is held', async () => {
@@ -211,19 +246,19 @@ describe('GitService.listChanges (2.2.40)', () => {
     const svc = new GitService(dir, [dir]);
     const target = svc as unknown as GitSpyTarget;
     const original = target.git.bind(svc);
-    vi.spyOn(target, 'git').mockImplementation((args, d) => {
-      if (args.includes('status')) {
+    vi.spyOn(target, 'git').mockImplementation((...a) => {
+      if (a[0].includes('status')) {
         return Promise.reject(Object.assign(new Error('Command failed'), { stderr: 'fatal: index file corrupt\n' }));
       }
-      return original(args, d);
+      return original(...a);
     });
     const failed = await svc.listChanges(dir);
     expect(failed).toEqual({ status: 'error', message: expect.stringContaining('index file corrupt') });
 
     vi.restoreAllMocks();
-    vi.spyOn(target, 'git').mockImplementation((args, d) => {
-      if (args.includes('status')) return Promise.reject(Object.assign(new Error(''), { stderr: '' }));
-      return original(args, d);
+    vi.spyOn(target, 'git').mockImplementation((...a) => {
+      if (a[0].includes('status')) return Promise.reject(Object.assign(new Error(''), { stderr: '' }));
+      return original(...a);
     });
     const empty = await svc.listChanges(dir);
     expect(empty?.status).toBe('error');
