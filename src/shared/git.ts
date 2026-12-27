@@ -318,6 +318,53 @@ export interface GitLogResponse {
   commits: GitCommitSummary[];
 }
 
+/**
+ * 2.2.40 (M28 3xgx7q48, code-snippet `git-changes-result`): the state of an
+ * uncommitted entry, separately for the index and the working tree, as in
+ * `git status`. A type change is `modified`; a copy is `added`; every merge
+ * conflict pair is `unmerged` on both sides.
+ */
+export type GitChangeState = 'unmodified' | 'modified' | 'added' | 'deleted' | 'renamed' | 'unmerged';
+
+/** 2.2.40 (M28 bvjfzs53): one uncommitted entry of `listChanges` / `GET /api/git/changes`. */
+export interface GitChangedFile {
+  /** Relative to the repository root, `/`-separated; for a rename the target path. */
+  path: string;
+  index: GitChangeState;
+  worktree: GitChangeState | 'untracked';
+  /** The source path — only on an entry with `renamed`. */
+  origPath?: string;
+}
+
+/** 2.2.40 (M28 dlxy98m9): the uncommitted entries lying in one project's directory, ascending by path. */
+export interface GitChangesGroup {
+  projectId: string;
+  projectName: string;
+  files: GitChangedFile[];
+}
+
+/**
+ * 2.2.40 (dto `git-changes-response`) — `GET /api/git/changes`: the
+ * uncommitted files of the repository grouped by its projects' directories.
+ * Flat, without a `status`. `detected: false` → empty arrays, `error: null`,
+ * `total: 0`, `truncated: false`; a failed status read → non-empty `error`
+ * with empty arrays. Paths only, never file content; not persisted.
+ */
+export interface GitChangesResponse {
+  /** `true` when the repository passed the gate. */
+  detected: boolean;
+  /** Git's message when reading the status of a detected repository failed; `null` otherwise. */
+  error: string | null;
+  /** Only projects with ≥1 file, ascending by `projectName`, then `projectId`. */
+  groups: GitChangesGroup[];
+  /** Entries outside the repository's project directories, ascending by path. */
+  outsideProjects: GitChangedFile[];
+  /** All uncommitted entries, also those cut by the limit. */
+  total: number;
+  /** `true` when the result was cut to the entry limit (1000). */
+  truncated: boolean;
+}
+
 /** One changed file of a history read (`R` keeps the new path). */
 export type GitHistoryFile = { path: string; status: 'A' | 'M' | 'D' | 'R' };
 
@@ -443,6 +490,24 @@ export type GitPendingChangesResult =
   | GitMergePrimitiveRefusal
   | { status: 'clean' }
   | { status: 'dirty'; paths: string[] }
+  | { status: 'error'; message: string };
+
+/**
+ * 2.2.40 (M28 3xgx7q48, code-snippet `git-changes-result`): result of
+ * `gitService.listChanges(repoRoot)`; `null` outside this union = the gate is
+ * not met. `error` — reading the status failed after the gate.
+ */
+export type GitChangesResult =
+  | {
+      status: 'ok';
+      /** Only projects with ≥1 file. */
+      groups: GitChangesGroup[];
+      outsideProjects: GitChangedFile[];
+      /** All entries, also those cut by the limit. */
+      total: number;
+      /** The 1000-entry limit cut the result. */
+      truncated: boolean;
+    }
   | { status: 'error'; message: string };
 
 /**

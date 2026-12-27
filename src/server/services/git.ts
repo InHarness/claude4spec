@@ -37,6 +37,9 @@ import type {
   GitMergeIntoIndexResult,
   GitMergePrimitiveRefusal,
   GitPendingChangesResult,
+  GitChangedFile,
+  GitChangeState,
+  GitChangesResult,
   GitAheadBehindStatus,
   GitCommitResult,
   GitErrorRecovery,
@@ -3017,6 +3020,37 @@ export class GitService {
   }
 
   /**
+   * 2.2.40 (M28 3xgx7q48, code-snippet `git-changes-result`): the uncommitted
+   * files of the repository at `repoRoot` — behind the GIT page's gate
+   * (`gitPageRoot`), else `null`. One status read (porcelain v2, NUL-separated,
+   * every untracked file listed, renames detected, ignored files absent),
+   * without the repository lock and without git's optional locks (M28
+   * ezudoqef), so it answers while a release commit, sync or shadow
+   * acceptance holds the lock. Entries ascending by path (UTF-16), cut to
+   * {@link GIT_CHANGES_MAX}; `total` counts all of them. A failed read after
+   * the gate → `error` with git's message. Read-only; never throws.
+   */
+  async listChanges(repoRoot: string): Promise<GitChangesResult | null> {
+    const root = await this.gitPageRoot(repoRoot);
+    if (!root) return null;
+    try {
+      const { stdout } = await this.git(
+        ['--no-optional-locks', 'status', '--porcelain=v2', '-z', '--untracked-files=all'],
+        root,
+      );
+      const all = parsePorcelainV2Changes(stdout).sort((a, b) =>
+        a.path < b.path ? -1 : a.path > b.path ? 1 : 0,
+      );
+      const total = all.length;
+      const kept = all.slice(0, GIT_CHANGES_MAX);
+      // No project source yet: every entry lies outside the repository's projects.
+      return { status: 'ok', groups: [], outsideProjects: kept, total, truncated: total > GIT_CHANGES_MAX };
+    } catch (err) {
+      return { status: 'error', message: errMessage(err).trim() || GIT_CHANGES_READ_FAILED };
+    }
+  }
+
+  /**
    * 2.1.10 (M28 5eyq89gb, endpoint `post-api-git-fetch`): fetch the refs of
    * the remote the current branch tracks, without touching HEAD or the
    * working tree. Guard chain, first match wins:
@@ -4808,6 +4842,91 @@ export function unmergedIndexFiles(stdout: string): GitConflictFile[] {
 /** Entries of a `-z` (NUL-terminated) git listing. */
 function splitNul(stdout: string): string[] {
   return stdout.split('\0').filter((s) => s.length > 0);
+}
+
+/** 2.2.40 (M28 b53lglev): the most entries `listChanges` returns. */
+export const GIT_CHANGES_MAX = 1000;
+
+/** Fallback `listChanges` error text when git's message is empty (the result's `message` is never empty). */
+const GIT_CHANGES_READ_FAILED = 'Could not read the repository status.';
+
+/**
+ * 2.2.40 (M28 bvjfzs53): one status code of `git status` (index or working
+ * tree) as a `GitChangeState`. A type change is `modified`; a copy is
+ * `added` (its source stays in place).
+ */
+function changeStateOf(code: string): GitChangeState {
+  switch (code) {
+    case 'M':
+    case 'T':
+      return 'modified';
+    case 'A':
+    case 'C':
+      return 'added';
+    case 'D':
+      return 'deleted';
+    case 'R':
+      return 'renamed';
+    case 'U':
+      return 'unmerged';
+    default:
+      return 'unmodified';
+  }
+}
+
+/** The path of a porcelain v2 record: everything after its first `fields` space-separated fields (a path may hold spaces). */
+function porcelainV2Path(record: string, fields: number): string {
+  let at = 0;
+  for (let i = 0; i < fields; i++) {
+    at = record.indexOf(' ', at);
+    if (at < 0) return '';
+    at += 1;
+  }
+  return record.slice(at);
+}
+
+/**
+ * 2.2.40 (M28 3xgx7q48): the entries of `git status --porcelain=v2 -z`.
+ * Record kinds: `1` ordinary change, `2` rename/copy (its source path in the
+ * next NUL field), `u` merge conflict (`unmerged` on both sides, whatever
+ * the conflict pair), `?` untracked; headers (`#`) and ignored (`!`) records
+ * are skipped. `origPath` only on a `renamed` entry.
+ */
+export function parsePorcelainV2Changes(stdout: string): GitChangedFile[] {
+  const fields = stdout.split('\0');
+  const out: GitChangedFile[] = [];
+  for (let i = 0; i < fields.length; i++) {
+    const record = fields[i]!;
+    if (record.length === 0) continue;
+    const kind = record[0];
+    if (kind === '?') {
+      out.push({ path: record.slice(2), index: 'unmodified', worktree: 'untracked' });
+      continue;
+    }
+    if (kind === 'u') {
+      const p = porcelainV2Path(record, 10);
+      if (p) out.push({ path: p, index: 'unmerged', worktree: 'unmerged' });
+      continue;
+    }
+    if (kind !== '1' && kind !== '2') continue;
+    const xy = record.slice(2, 4);
+    const index = changeStateOf(xy[0] ?? '.');
+    const worktree = changeStateOf(xy[1] ?? '.');
+    if (kind === '1') {
+      const p = porcelainV2Path(record, 8);
+      if (p) out.push({ path: p, index, worktree });
+      continue;
+    }
+    // `2`: the source path rides the next NUL field.
+    const p = porcelainV2Path(record, 9);
+    const orig = fields[i + 1] ?? '';
+    i += 1;
+    if (!p) continue;
+    const entry: GitChangedFile = { path: p, index, worktree };
+    if ((index === 'renamed' || worktree === 'renamed') && orig) entry.origPath = orig;
+    out.push(entry);
+  }
+  return out;
 }
 
 /**
