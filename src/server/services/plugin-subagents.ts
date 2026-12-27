@@ -74,7 +74,10 @@ export const ALLOWED_SUBAGENT_MODELS: ReadonlySet<string> = new Set(['sonnet', '
 export const ALLOWED_SUBAGENT_EFFORTS: ReadonlySet<string> = new Set(['low', 'medium', 'high']);
 
 /** The built-in members of one tool group, as the adapter's catalog names them — any
- *  group of the running library's union (`skills`, `product-files` included). */
+ *  group of the running library's union (`shell`, `skills`, `product-files` included).
+ *  `buildClaudeCodeToolPolicy([group]).deny` is the same catalog map
+ *  (`CLAUDE_CODE_TOOL_GROUPS`) the adapter turns a removed group into; asking it one group
+ *  at a time keeps each group's members its own. */
 function groupMembers(group: ToolGroup): string[] {
   return (buildClaudeCodeToolPolicy([group])?.deny ?? []).filter(
     (tool): tool is string => typeof tool === 'string',
@@ -90,29 +93,35 @@ function groupMembers(group: ToolGroup): string[] {
  * dispatcher for the sake of one string. `plugin-subagents.test.ts` imports both and
  * asserts they agree, which is the drift guard without the runtime edge.
  *
- * `Skill` is banned because its job is already done by `mcp__skill-tools__load_skill_file`,
- * which both built-ins now carry — so the ban describes the state of things rather than an
- * intention.
- *
- * The agentic family is DERIVED from the adapter's group catalog rather than listed — the
- * members of BOTH `delegation` (spawning and talking to a subagent) and `orchestration`
- * (harness-run multi-step workflows and remote triggers), 2.1.128 (M45 `hmz4m74c`). Each
+ * The family is DERIVED from the adapter's group catalog rather than listed — the members
+ * of `delegation` (spawning and talking to a subagent), `orchestration` (harness-run
+ * multi-step workflows and remote triggers), `shell` and `skills` (M45 `w3ygu2or`). Each
  * group is asked for ON ITS OWN: the `delegation` catalog does not carry the orchestration
- * tools, so subtracting it alone would leave them in a definition. Both groups grow with
- * the library, so a contributed subagent cannot declare a member the host never listed and
- * nest anyway.
+ * tools, so subtracting it alone would leave them in a definition. The groups grow with
+ * the library, so a contributed subagent cannot declare a member the host never listed.
  *
- * `Agent`/`Task` stay a literal floor: on a library without the group the derivation comes
- * back empty (or `[undefined]` from its flatMap) and the ban would silently vanish.
+ * `shell` members are non-delegable because a row's restoration (`przywrócenie`, e.g. the
+ * `chat` row bringing back `Bash`) is a decision about the MAIN TURN, not about delegation:
+ * the restored identifier is in the run surface (`turnCallableBuiltins`, restorations
+ * included), so step (1) alone would let a plugin subagent naming it keep a shell. The
+ * `skills` member is `Skill`, whose job is done by `mcp__skill-tools__load_skill_file`.
+ *
+ * `Agent`/`Task`/`Skill`/`Bash` stay a literal floor: on a library without one of these
+ * groups the derivation comes back empty (or `[undefined]`) and the ban would silently
+ * vanish.
  */
-const AGENTIC_TOOLS: readonly string[] = [
-  ...new Set(['Agent', 'Task', ...groupMembers('delegation'), ...groupMembers('orchestration')]),
-];
-
 export const NON_DELEGABLE_TOOLS: readonly string[] = [
-  ...AGENTIC_TOOLS,
-  'Skill',
-  'mcp__transagent-tools__runTransagent',
+  ...new Set([
+    'Agent',
+    'Task',
+    'Skill',
+    'Bash',
+    ...groupMembers('delegation'),
+    ...groupMembers('orchestration'),
+    ...groupMembers('shell'),
+    ...groupMembers('skills'),
+    'mcp__transagent-tools__runTransagent',
+  ]),
 ];
 
 export type SubagentWarn = (message: string) => void;
@@ -172,7 +181,9 @@ export interface SubagentRunSurface {
  * The steps, in order (M45 `hmz4m74c`):
  * 1. intersection with what the run has (`surface.mcpServers` / `surface.builtins`) —
  *    contributions only; the built-ins pass no intersection surface;
- * 2. the closed NON-DELEGABLE list first, then every MUTATING MCP tool by its effective
+ * 2. the closed NON-DELEGABLE list first (members of `delegation`, `orchestration`,
+ *    `shell` and `skills`, plus `runTransagent` — a `Bash` the row restored for the main
+ *    turn passes step 1 and goes here), then every MUTATING MCP tool by its effective
  *    cell (M45 `fzhla3cc`): an `mcp__*` tool whose cell has no action `read`, or which has
  *    no cell at all, is dropped. The sanitizer classifies nothing itself and the tool name
  *    is not an input — the cell comes from `toolCell`, the turn's lookup;

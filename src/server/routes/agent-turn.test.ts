@@ -635,9 +635,10 @@ describe('runTransagent banka — plan mode through the shared turn policy (2.1.
     expect(planModeOf(threadId)).toBe(0);
     expect(exec.planMode).toBe(false);
     expect(exec).not.toHaveProperty('disallowedToolGroups');
-    // The patch row keeps file-write (it edits the spec), and with no preset
-    // nothing takes it away. 2.2.41 (M23 `jbcb06l2`): the row no longer keeps
-    // `shell` — a patch turn has no shell.
+    // The patch row keeps file-read and file-write (it edits the spec), and with
+    // no preset nothing takes the write away; an inherited planMode would
+    // (M46 `iab5mauq`). 2.2.41 (M23 `jbcb06l2`): the row no longer keeps
+    // `shell` — a delegated patch child has no shell.
     expect(exec.keepToolGroups as string[]).toEqual(expect.arrayContaining(['file-write']));
     expect(exec.keepToolGroups as string[]).not.toContain('shell');
     expect(turnDeniedGroups(exec)).not.toContain('file-write');
@@ -1392,6 +1393,41 @@ describe('runAgentTurn — the native Skill tool in the main turn and in a nativ
         }
       }
     }
+  });
+
+  /**
+   * 2.2.41 (M45 `w3ygu2or`, `ezbs54r0`): the chat row restores `Bash` for the MAIN turn,
+   * so with file access unlocked and plan mode off the run surface holds it — and a
+   * plugin subagent listing it still leaves the sanitizer without it, the turn starting
+   * normally (a skipped entry, never a run error).
+   */
+  it('[ac:ac-subagent-pluginu-w-turze-chat-nie-ma] a plugin subagent in a chat turn has no Bash, though the main turn holds the restored Bash', async () => {
+    settle();
+    hoisted.agent = { disableDirectFilesystemAccess: false };
+    const { deps } = makeDeps();
+    contributeSubagents(deps.pluginHost, [
+      {
+        name: 'shell-seeker',
+        description: 'Wants a shell.',
+        promptBody: 'Body.',
+        tools: ['Bash', 'mcp__reference-tools__get_page'],
+      },
+    ]);
+    const emitted: Array<Record<string, unknown>> = [];
+    const input = { ...makeInput(), onEvent: (e: unknown) => emitted.push(e as Record<string, unknown>) };
+    (input.thread as { planMode: boolean }).planMode = false;
+    await runAgentTurn(deps, input);
+    const exec = hoisted.lastExecute;
+
+    // The main turn holds the restored Bash…
+    expect(mainTurnCatalog(exec)).toContain('Bash');
+    // …the contributed definition does not, and the entry itself survives.
+    const subs = exec?.subagents as { name: string; tools?: string[] }[];
+    const seeker = subs.find((s) => s.name === 'shell-seeker');
+    expect(seeker).toBeDefined();
+    expect(Array.isArray(seeker!.tools)).toBe(true);
+    expect(seeker!.tools).not.toContain('Bash');
+    expect(emitted.filter((e) => e.type === 'error')).toEqual([]);
   });
 });
 

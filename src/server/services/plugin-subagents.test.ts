@@ -206,7 +206,7 @@ describe('sanitizeSubagentDefinition', () => {
     }
   });
 
-  it('keeps Agent/Task banned on a library without the delegation group', async () => {
+  it('keeps the floor Agent/Task/Skill/Bash banned on a library whose catalog derivation is empty', async () => {
     vi.resetModules();
     vi.doMock('@inharness-ai/agent-adapters/claude-code', async (orig) => ({
       ...(await orig<typeof import('@inharness-ai/agent-adapters/claude-code')>()),
@@ -214,8 +214,15 @@ describe('sanitizeSubagentDefinition', () => {
     }));
     try {
       const mod = await import('./plugin-subagents.js');
-      expect(mod.NON_DELEGABLE_TOOLS).toEqual(expect.arrayContaining(['Agent', 'Task']));
+      expect(mod.NON_DELEGABLE_TOOLS).toEqual(
+        expect.arrayContaining(['Agent', 'Task', 'Skill', 'Bash', TRANSAGENT_TOOL_FULL_NAME]),
+      );
       expect(mod.NON_DELEGABLE_TOOLS.every((t) => typeof t === 'string')).toBe(true);
+      const out = mod.sanitizeSubagentDefinition(
+        { name: 'x', description: 'd', prompt: 'p', tools: ['Read', 'Agent', 'Task', 'Skill', 'Bash'] },
+        () => {},
+      );
+      expect(out.tools).toEqual(['Read']);
     } finally {
       vi.doUnmock('@inharness-ai/agent-adapters/claude-code');
       vi.resetModules();
@@ -231,8 +238,8 @@ describe('sanitizeSubagentDefinition', () => {
    * `delegation` and the `orchestration` group from the adapter's catalog, each asked
    * for on its own.
    */
-  it('carries every member of the delegation and orchestration catalogs, and strips them', () => {
-    for (const group of ['delegation', 'orchestration'] as const) {
+  it('carries every member of the delegation, orchestration, shell and skills catalogs, and strips them', () => {
+    for (const group of ['delegation', 'orchestration', 'shell', 'skills'] as const) {
       const members = (buildClaudeCodeToolPolicy([group])?.deny ?? []).filter(
         (t): t is string => typeof t === 'string',
       );
@@ -262,8 +269,9 @@ describe('sanitizeSubagentDefinition', () => {
     }));
     try {
       const mod = await import('./plugin-subagents.js');
+      // `shell` and `skills` derive nothing here: the floor still bans Bash and Skill.
       expect(mod.NON_DELEGABLE_TOOLS).toEqual(
-        expect.arrayContaining(['Agent', 'Task', 'SendMessage', 'Workflow', 'RemoteTrigger', 'Skill']),
+        expect.arrayContaining(['Agent', 'Task', 'SendMessage', 'Workflow', 'RemoteTrigger', 'Skill', 'Bash']),
       );
       const out = mod.sanitizeSubagentDefinition(
         { name: 'x', description: 'd', prompt: 'p', tools: ['Read', 'Workflow', 'RemoteTrigger'] },
@@ -274,6 +282,32 @@ describe('sanitizeSubagentDefinition', () => {
       vi.doUnmock('@inharness-ai/agent-adapters/claude-code');
       vi.resetModules();
     }
+  });
+
+  /**
+   * 2.2.41 (M45 `w3ygu2or`): the shell members are non-delegable — a row's restoration is a
+   * decision about the main turn, not about delegation.
+   */
+  it('carries Bash and Skill — the shell and skills members — next to the floor', () => {
+    expect(NON_DELEGABLE_TOOLS).toEqual(
+      expect.arrayContaining(['Agent', 'Task', 'Skill', 'Bash', TRANSAGENT_TOOL_FULL_NAME]),
+    );
+    const shell = (buildClaudeCodeToolPolicy(['shell'])?.deny ?? []).filter((t): t is string => typeof t === 'string');
+    expect(shell).toContain('Bash');
+    const skills = (buildClaudeCodeToolPolicy(['skills'])?.deny ?? []).filter((t): t is string => typeof t === 'string');
+    for (const t of [...shell, ...skills]) expect(NON_DELEGABLE_TOOLS, t).toContain(t);
+  });
+
+  it('[ac:ac-subagent-pluginu-w-turze-chat-nie-ma] a plugin subagent listing Bash in a chat turn (restored Bash in the surface) loses it with a warning, not an error', () => {
+    // The chat row with access unlocked and plan off: the surface holds the restored Bash.
+    const surface = { mcpServers: new Set(['reference-tools']), builtins: new Set(['Read', 'Grep', 'Glob', 'Bash']) };
+    let result!: ReturnType<typeof resolve>;
+    expect(() => {
+      result = resolve([contrib({ tools: ['Bash', 'mcp__reference-tools__get_page'] })], { surface });
+    }).not.toThrow();
+    expect(result.out).toHaveLength(1);
+    expect(result.out[0]!.tools).toEqual(['mcp__reference-tools__get_page']);
+    expect(result.messages.some((m) => m.includes('"Bash"') && m.includes('non-delegable'))).toBe(true);
   });
 
   it('[ac:ac-pod-plan-mode-narzedzie-skill-jest-ni-4] no definition keeps Skill — built-in or contributed, with or without a run surface', () => {
