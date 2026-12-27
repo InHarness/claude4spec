@@ -13,6 +13,10 @@ import { HOST_API_RELEASES } from '../../../shared/plugin-host/host-api.js';
  * and exact ranges on `2.4.x` are skipped with `PLUGIN_HOST_API_MISMATCH` and
  * status `skipped`. A plugin declaring a new `kind` declares `^2.5.0` and
  * registers on a 2.5.0 host without error.
+ *
+ * 2.2.41 (M33 `0fpbj1cl`) — the running host is at 2.6.0; 2.5.0 stays in the
+ * release registry and what it guaranteed still holds. The 2.6.0 gate itself
+ * is covered in `loader.host-api-2-6-0.test.ts`.
  */
 
 const m = (hostApiVersion: string) =>
@@ -59,12 +63,13 @@ afterEach(() => {
 });
 
 describe('M33 — Host API `2.5.0`: the load gate', () => {
-  it('[section:b99k5iyl] the host reports 2.5.0, the last entry of the release registry', () => {
-    expect(HOST_API_VERSION).toBe('2.5.0');
+  it('[section:zzyzt6zn] 2.5.0 stays a minor release of the registry; the host reports 2.6.0, its last entry', () => {
+    expect(HOST_API_RELEASES.find((r) => r.version === '2.5.0')?.kind).toBe('minor');
+    expect(HOST_API_VERSION).toBe('2.6.0');
     expect(HOST_API_RELEASES[HOST_API_RELEASES.length - 1]!.version).toBe(HOST_API_VERSION);
   });
 
-  it('[section:zzyzt6zn] caret ranges ^2.0.0 / ^2.1.0 / ^2.2.0 / ^2.3.0 / ^2.4.0 / ^2.5.0 load on 2.5.0', () => {
+  it('[section:zzyzt6zn] caret ranges ^2.0.0 / ^2.1.0 / ^2.2.0 / ^2.3.0 / ^2.4.0 / ^2.5.0 load on the running host', () => {
     for (const range of ['^2.0.0', '^2.1.0', '^2.2.0', '^2.3.0', '^2.4.0', '^2.5.0']) {
       expect(gateManifest(m(range)), range).toBeNull();
     }
@@ -90,7 +95,7 @@ describe('M33 — Host API `2.5.0`: the load gate', () => {
     expect(registry.getAvailable('icon-set')).toBeNull();
   });
 
-  it('[section:zzyzt6zn] a ^2.5.0 plugin declaring kind: \'pascal-case\' registers on a 2.5.0 host without error', async () => {
+  it('[section:zzyzt6zn] a ^2.5.0 plugin declaring kind: \'pascal-case\' registers on the running host without error', async () => {
     const registry = new PluginRegistryImpl();
     const modules = { 'pkg-icons': { manifest: manifestWithKind('^2.5.0', 'pascal-case') } };
     const { records } = await loadWorkspacePlugins(registry, Object.keys(modules), fakeImporter(modules));

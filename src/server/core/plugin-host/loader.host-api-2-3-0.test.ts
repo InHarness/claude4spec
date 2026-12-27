@@ -30,6 +30,9 @@ import type { ChatContextType } from '../../../shared/entities.js';
  *
  * 2.2.33 (M33 `zzyzt6zn`) — the running host is at 2.5.0, again with the 2.3.0
  * set, so every claim here still holds.
+ *
+ * 2.2.41 (M33 `0fpbj1cl`) — the running host is at 2.6.0, still with the 2.3.0
+ * set, so every claim here still holds.
  */
 
 const CODEBASE_CHAT = 'codebase_chat' as ChatContextType;
@@ -81,7 +84,7 @@ async function load(modules: Record<string, { manifest: PluginManifest }>) {
 
 describe('M33 — Host API `2.3.0`: code_reader, codebase_chat and the declared version', () => {
   it('[ac:ac-skill-pluginu-z-hostapiversion-2-2-0] a ^2.2.0 plugin skill with no contextTypes is not listed in the codebase_chat conversation on a 2.3.0-or-later host', async () => {
-    expect(HOST_API_VERSION).toBe('2.5.0');
+    expect(HOST_API_VERSION).toBe('2.6.0');
     const { records, skills, listedIn } = await load({ 'pkg-22': pkg('@acme/p22', '^2.2.0', [contextual('open-22')]) });
     expect(records.map((r) => r.status)).toEqual(['loaded']);
     // The entry carries the 2.2.0 set — not the running host's.

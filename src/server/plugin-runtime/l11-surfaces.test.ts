@@ -127,12 +127,17 @@ describe('L11 names of the consumer modules, per leg', () => {
     expect(backendLeg.checkValidator('pascal-case', 'fileText')).toBe('shape');
     expect(backendLeg.validatorMessage('pascal-case', 'shape', 'fileText')).toContain('is not a valid pascal-case');
     // Recorded inside the current baseline: no version bump.
-    expect(HOST_API_VERSION).toBe('2.5.0');
+    expect(HOST_API_VERSION).toBe('2.6.0');
   });
 
   it('[section:m05l11sc] M05 carries startSeededThread, on the browser leg only', async () => {
     await assertCarried('M05', 'm05l11sc', { browser: ['startSeededThread'], types: ['StartSeededThreadOptions'] });
     expect(published).toMatch(/export declare function startSeededThread\(prompt: string, opts\?: StartSeededThreadOptions\): void;/);
+    // 2.6.0 (M33 `0fpbj1cl`) — the options carry the optional plan-mode start
+    // state of the first turn next to `autoSubmit`.
+    const opts = /export interface StartSeededThreadOptions \{([\s\S]*?)\n\}/.exec(published)?.[1] ?? '';
+    expect(opts).toMatch(/\bautoSubmit\?: boolean;/);
+    expect(opts).toMatch(/\bplanMode\?: boolean;/);
   });
 
   it('[section:mn59j0le] M18 carries tagsService, useTags, useEntityTags, useAssignTags, useRemoveEntityTag and useCreateTag on the browser leg, typed in the published surface', async () => {
@@ -211,6 +216,6 @@ describe('L11 names of the consumer modules, per leg', () => {
     // The `c4s:*` window events are not plugin surface: nothing published names them.
     expect(published).not.toMatch(/'c4s:(?:popover-open|modal-open|confirm-open|toast)'/);
     // Additive within the current baseline: no version bump.
-    expect(HOST_API_VERSION).toBe('2.5.0');
+    expect(HOST_API_VERSION).toBe('2.6.0');
   });
 });

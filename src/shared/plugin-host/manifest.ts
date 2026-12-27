@@ -215,8 +215,16 @@ import type { EntityModuleManifest, SystemPromptContribution } from './types.js'
  * baseline" while the baseline was 2.4.0 — in particular the plugin tool class
  * read from the effective cell (M33 `9uq3kui1`), which stays an unversioned
  * entry and is not listed in the 2.5.0 release.
+ *
+ * 2.6.0 (brief 2.2.40 → 2.2.41, M33 `0fpbj1cl`) — one item: `startSeededThread`
+ * of `@c4s/plugin-runtime` accepts the optional `planMode` start state of the
+ * first turn. A new optional parameter is additive, so rule (2) bumps the
+ * minor. A plugin that needs the parameter declares `^2.6.0`; with a lower
+ * bound below it the parameter is not guaranteed to work. Caret `^2.0.0` …
+ * `^2.5.0` still load; tilde/exact `2.5.x` ranges are skipped with
+ * `PLUGIN_HOST_API_MISMATCH`. The `ContextType` set is unchanged from 2.5.0.
  */
-export const HOST_API_VERSION = '2.5.0';
+export const HOST_API_VERSION = '2.6.0';
 
 /** Node/host engine constraints — checked by the loader before registration. */
 export interface PluginEngines {

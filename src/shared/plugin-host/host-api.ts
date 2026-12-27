@@ -1037,7 +1037,7 @@ export interface HostApiMinorRelease {
  * The `ContextType` set announced at 2.0.0, the first real major — the four
  * turn kinds the host has had since the field was introduced (0.2.66). It held
  * through 2.2.0; 2.3.0 adds `code_reader` and `codebase_chat` and drops `brief`;
- * 2.4.0 and 2.5.0 keep the 2.3.0 set.
+ * 2.4.0, 2.5.0 and 2.6.0 keep the 2.3.0 set.
  * Typed as plain strings: `brief` is no longer a value of the running
  * `ContextType` union (`manifest.ts`), yet it stays in the sets of the older versions.
  */
@@ -1172,6 +1172,31 @@ export const HOST_API_MINOR_RELEASES: readonly HostApiMinorRelease[] = [
           'field; a plugin declaring either with a lower bound below 2.5.0 registers on a 2.5.0 host but is ' +
           'rejected at registration on an older one, so it declares `^2.5.0`. Caret ranges `^2.0.0` to ' +
           '`^2.4.0` still load; tilde and exact `2.4.x` ranges are skipped with `PLUGIN_HOST_API_MISMATCH`.',
+      },
+    ],
+  },
+  /*
+   * 2.2.41 (M33 `0fpbj1cl`) — one item: `startSeededThread` of the browser leg
+   * `@c4s/plugin-runtime` accepts an optional plan-mode start state for the
+   * first turn (M53 `m05seedthr`). The action's signature is a surface member
+   * (M53 `1kbdqsh4`) and a new optional parameter is additive, so rule (2)
+   * bumps the minor. The `ContextType` set is unchanged from 2.5.0, so the
+   * entry announces none and inherits that set.
+   */
+  {
+    version: '2.6.0',
+    title: 'Optional plan-mode start state of `startSeededThread`',
+    changes: [
+      {
+        slot: '@c4s/plugin-runtime startSeededThread(prompt, { planMode? })',
+        kind: 'slot-added',
+        summary:
+          '`startSeededThread` gains the optional option `planMode?: boolean`: the first turn of the seeded ' +
+          'thread is sent with that plan-mode state; omitted, it inherits the current popover choice as before. ' +
+          'A plugin whose `hostApiVersion` lower bound is at least 2.6.0 may pass `planMode` and is guaranteed ' +
+          'the first turn runs with it; with a lower bound below 2.6.0 the parameter is not guaranteed to work, ' +
+          'so a plugin that needs it declares `^2.6.0`. Caret ranges `^2.0.0` to `^2.5.0` still load; tilde ' +
+          'and exact `2.5.x` ranges are skipped with `PLUGIN_HOST_API_MISMATCH`.',
       },
     ],
   },

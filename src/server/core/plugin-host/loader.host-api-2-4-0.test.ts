@@ -10,8 +10,9 @@ import { HOST_API_RELEASES } from '../../../shared/plugin-host/host-api.js';
  * a minor); tilde and exact ranges on `2.3.x` are skipped with
  * `PLUGIN_HOST_API_MISMATCH` and status `skipped`, as at the 2.3.0 bump.
  *
- * 2.2.33 (M33 `zzyzt6zn`) — the running host is at 2.5.0; 2.4.0 stays in the
- * release registry, and every claim about the 2.3.x ranges holds unchanged.
+ * 2.2.33 (M33 `zzyzt6zn`) — the running host moved to 2.5.0, and at 2.2.41
+ * (M33 `0fpbj1cl`) to 2.6.0; 2.4.0 stays in the release registry, and every
+ * claim about the 2.3.x ranges holds unchanged.
  */
 
 const m = (hostApiVersion: string) =>
