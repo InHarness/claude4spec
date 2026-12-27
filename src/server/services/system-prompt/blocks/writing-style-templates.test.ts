@@ -81,8 +81,9 @@ const FS_ACCESS_DISABLED = [
 
 const FS_ACCESS_ENABLED = [
   '<agent_filesystem_access enabled="true">',
-  'This project leaves the built-in filesystem and shell tools available to you, so work outside the specification (implementation code, git, the c4s CLI) is possible here.',
-  'That does NOT make them an alternative route into the specification. Pages, entities, plans and briefs are still read and written ONLY through the MCP servers in <tooling>: a built-in write bypasses expectedHash, version capture and anchor injection, so it corrupts the consistency contract while reporting success. Reach for Read/Edit/Write only for files that are not C4S artifacts.',
+  'This project leaves the built-in filesystem tools available to you, so work on files outside the specification (implementation code, configuration) is possible here.',
+  'A shell is a separate matter: Bash is in your catalog only in a turn whose type restores it, so check <tooling> before relying on it. Where it is present, git and the c4s CLI work too; where it is absent, say so rather than looking for another route.',
+  'None of this makes the built-ins an alternative route into the specification. Pages, entities, plans and briefs are still read and written ONLY through the MCP servers in <tooling>: a built-in write bypasses expectedHash, version capture and anchor injection, so it corrupts the consistency contract while reporting success. Reach for Read/Edit/Write only for files that are not C4S artifacts.',
   '</agent_filesystem_access>',
 ].join('\n');
 
