@@ -1,4 +1,5 @@
 import type {
+  GitChangesResponse,
   GitFetchResponse,
   GitLogResponse,
   GitPushResponse,
@@ -33,6 +34,12 @@ export const gitApi = {
    *  first, at most 50 (the server's default and maximum). */
   async log(): Promise<GitLogResponse> {
     return handle<GitLogResponse>(await fetch('/api/git/log'));
+  },
+  /** 2.2.40 (M28 3xgx7q48, endpoint `get-api-git-changes`): the uncommitted
+   *  files of the workspace repository, grouped by the repository's projects.
+   *  Read-only; a domain failure is a `200` with `error`, never a rejection. */
+  async changes(): Promise<GitChangesResponse> {
+    return handle<GitChangesResponse>(await fetch('/api/git/changes'));
   },
   /** 2.1.10 (M28, endpoint `post-api-git-fetch`): fetch the upstream's refs.
    *  Never rejects on a domain outcome — see `status`. */

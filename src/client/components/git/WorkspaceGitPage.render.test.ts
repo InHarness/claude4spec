@@ -263,8 +263,8 @@ describe('/workspace/git — the GIT page (ui-view workspace-git, 2.1.158)', () 
     expect(count('/api/git/log')).toBeGreaterThan(logBefore);
   });
 
-  it('[section:8i5qf0xx] the workspace route maps git:status-changed to git-status, git-log and git-shadows', () => {
+  it('[section:8i5qf0xx] the workspace route maps git:status-changed to git-status, git-log, git-shadows and git-changes', () => {
     const keys = workspaceRouteInvalidationsFor('git:status-changed');
-    expect(keys).toEqual(expect.arrayContaining([['git-status'], ['git-log'], ['git-shadows']]));
+    expect(keys).toEqual(expect.arrayContaining([['git-status'], ['git-log'], ['git-shadows'], ['git-changes']]));
   });
 });

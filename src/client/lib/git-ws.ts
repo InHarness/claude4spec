@@ -15,22 +15,35 @@ export const GIT_SHADOWS_KEY = ['git-shadows'] as const;
 export const GIT_LOG_KEY = ['git-log'] as const;
 
 /**
- * 2.1.158 (M28 8i5qf0xx "Stan") — the keys `git:status-changed` invalidates:
- * `["git-status"]`, `["git-log"]` and `["git-shadows"]`. The same on a project
- * route and on a workspace route; only a project route reloads after
- * `headChanged` (M50 `1bd92aq2`).
+ * 2.2.40 — React Query key of `GET /api/git/changes`, the uncommitted files of
+ * the workspace repository grouped by project (M28 8i5qf0xx "Stan → Zapytania").
+ * Read ONLY by the GIT page; the rail's GIT button keeps reading `["git-status"]`.
  */
-export const GIT_STATUS_CHANGED_KEYS: readonly (readonly string[])[] = [GIT_STATUS_KEY, GIT_LOG_KEY, GIT_SHADOWS_KEY];
+export const GIT_CHANGES_KEY = ['git-changes'] as const;
+
+/**
+ * 2.1.158 (M28 8i5qf0xx "Stan") — the keys `git:status-changed` invalidates:
+ * `["git-status"]`, `["git-log"]`, `["git-shadows"]` and (2.2.40)
+ * `["git-changes"]`. The same on a project route and on a workspace route;
+ * only a project route reloads after `headChanged` (M50 `1bd92aq2`).
+ */
+export const GIT_STATUS_CHANGED_KEYS: readonly (readonly string[])[] = [
+  GIT_STATUS_KEY,
+  GIT_LOG_KEY,
+  GIT_SHADOWS_KEY,
+  GIT_CHANGES_KEY,
+];
 
 /**
  * 2.1.10 (M28 8i5qf0xx "Stan", M31 ic35jwy6) — the module's map
  * "WS event → query key":
  *
  * - `git:status-changed` → invalidate `["git-status"]`, so the client reads
- *   `GET /api/git/status` again, (2.1.158) `["git-log"]` and (2.1.46)
+ *   `GET /api/git/status` again, (2.1.158) `["git-log"]`, (2.1.46)
  *   `["git-shadows"]` — an accepted
  *   shadow leaves the list after the release commit, a shadow deleted on the
- *   remote after a Fetch;
+ *   remote after a Fetch — and (2.2.40) `["git-changes"]`, so the GIT page
+ *   reads `GET /api/git/changes` again;
  * - the same event with `headChanged: true`, caused by ANOTHER client's
  *   operation → reload the project route. When THIS client's own sync
  *   moved HEAD, its response handler reloads instead; an own sync parks the

@@ -577,12 +577,13 @@ describe('/workspace/shadows (M56 workspace-shadows, 2.1.121)', () => {
     });
   });
 
-  it('[section:mom65nly] [ac:ac-zdarzenie-git-status-changed-odswieza] the workspace route\'s map: `git:status-changed` → `[\'shadow-diff\']` (M56), the status, the log and the shadow list `[\'git-status\']`, `[\'git-log\']`, `[\'git-shadows\']` (M28) and (M55) `[\'remote-runs\']`; other events invalidate nothing', () => {
+  it('[section:mom65nly] [ac:ac-zdarzenie-git-status-changed-odswieza] the workspace route\'s map: `git:status-changed` → `[\'shadow-diff\']` (M56), the status, the log, the shadow list and the changed files `[\'git-status\']`, `[\'git-log\']`, `[\'git-shadows\']`, `[\'git-changes\']` (M28) and (M55) `[\'remote-runs\']`; other events invalidate nothing', () => {
     expect(workspaceRouteInvalidationsFor('git:status-changed')).toEqual([
       [...shadowDiffInvalidationFor('git:status-changed')!],
       ['git-status'],
       ['git-log'],
       ['git-shadows'],
+      ['git-changes'],
       ['remote-runs'],
     ]);
     expect(workspaceRouteInvalidationsFor('entity:changed')).toEqual([]);
