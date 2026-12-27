@@ -6,6 +6,7 @@
  * the document (never the port). Adding an annotation opens a closed chat.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { CHAT_PREFILL_EVENT } from '../chat/chatPrefill.js';
 
 /** Load the store the way a fresh page load of project `id` does. */
 async function freshPage(id: string) {
@@ -73,6 +74,49 @@ describe('chat store', () => {
     expect(st.chatOpen).toBe(true);
     expect(st.chatScreen).toBe('thread');
     expect(st.chatThreadId).toBeNull();
+  });
+
+  /** The prefill details the seeded-thread action dispatches, while `run` runs. */
+  function prefills(run: () => void): Array<Record<string, unknown>> {
+    const seen: Array<Record<string, unknown>> = [];
+    const on = (e: Event) => seen.push({ ...(e as CustomEvent<Record<string, unknown>>).detail });
+    window.addEventListener(CHAT_PREFILL_EVENT, on);
+    try {
+      run();
+    } finally {
+      window.removeEventListener(CHAT_PREFILL_EVENT, on);
+    }
+    return seen;
+  }
+
+  it('[ac:ac-zasiew-watku-z-parametrem-trybu-planu] [section:xx8ptm4w] a seeded thread with planMode hands that state to the first turn and leaves the global choices untouched', async () => {
+    const { useChatStore } = await freshPage('proj-p');
+    useChatStore.getState().setModel('opus-5.5', true);
+    useChatStore.getState().setThinking('high');
+    const before = JSON.parse(window.localStorage.getItem('c4s:m05:chat-store::proj-p')!) as { state: Record<string, unknown> };
+    for (const planMode of [true, false]) {
+      const seen = prefills(() => useChatStore.getState().startSeededThread('fix it', { autoSubmit: true, planMode }));
+      expect(seen).toEqual([{ prompt: 'fix it', autoSend: true, planMode }]);
+    }
+    // The store keeps no plan-mode choice of its own and the seed adds none.
+    const st = useChatStore.getState() as unknown as Record<string, unknown>;
+    expect('planMode' in st).toBe(false);
+    const after = JSON.parse(window.localStorage.getItem('c4s:m05:chat-store::proj-p')!) as { state: Record<string, unknown> };
+    expect(after.state.model).toBe(before.state.model);
+    expect(after.state.thinking).toBe(before.state.thinking);
+    expect(Object.keys(after.state)).not.toContain('planMode');
+  });
+
+  it('[ac:ac-zasiew-watku-bez-parametru-trybu-plan] [section:xx8ptm4w] a seeded thread without planMode hands no plan-mode state, so the first turn inherits the popover choice', async () => {
+    const { useChatStore } = await freshPage('proj-q');
+    const seen = prefills(() => {
+      useChatStore.getState().startSeededThread('fix it', { autoSubmit: true });
+      useChatStore.getState().startSeededThread('review it');
+    });
+    expect(seen).toEqual([
+      { prompt: 'fix it', autoSend: true },
+      { prompt: 'review it', autoSend: false },
+    ]);
   });
 
   it('[section:m7finw6e] a version-5 value is read with chatScreen = thread when it has a chatThreadId, else list', async () => {

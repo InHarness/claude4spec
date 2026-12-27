@@ -791,7 +791,16 @@ export function ChatOverlay() {
           // nor touched — it comes back when that state appears again.
           if (composerGenRef.current > 0) restoredForRef.current = { gen: composerGenRef.current, target };
           const prompt = detail.prompt;
-          void sendMessage(prompt, [], currentPage, currentPageRootId).then((accepted) => {
+          // M53 `xx8ptm4w`: a seeded plan-mode state drives this first turn only.
+          // The popover's own choice (`planMode` state) is not written: the
+          // server saves the sent value on the founded thread, and the popover
+          // shows it from there (the restore effect above), while later new
+          // threads still inherit the untouched choice. Absent → the popover choice.
+          const send =
+            typeof detail.planMode === 'boolean'
+              ? sendMessage(prompt, [], currentPage, currentPageRootId, { planMode: detail.planMode })
+              : sendMessage(prompt, [], currentPage, currentPageRootId);
+          void send.then((accepted) => {
             // M53 `03dshmgx`: cleared once accepted; a failed send leaves the prompt in the composer.
             if (!accepted) return;
             const h = inputRef.current;

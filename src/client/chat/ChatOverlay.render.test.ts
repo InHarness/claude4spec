@@ -1121,6 +1121,72 @@ describe('thread seeded with a prompt', () => {
     expect(chat.value.sendMessage).toHaveBeenCalledWith('Please fix the push safely.', [], null, null);
     expect(composer.text).toBe('');
   });
+
+  /** M53 `xx8ptm4w` — the plan-mode state of the seeded first turn. */
+  const seedAndSend = async (opts: { autoSubmit: boolean; planMode?: boolean }) => {
+    act(() => useChatStore.getState().startSeededThread('Please fix the push safely.', opts));
+    await act(async () => {
+      vi.advanceTimersByTime(60);
+      for (let i = 0; i < 10; i++) await Promise.resolve();
+    });
+  };
+  /** The popover's plan-mode toggle as shown (opens the popover when closed). */
+  const shownPlanMode = async () => {
+    if (!byText('Plan mode ON') && !byText('Plan mode OFF')) await openSettings();
+    if (byText('Plan mode ON')) return true;
+    expect(byText('Plan mode OFF')).not.toBeNull();
+    return false;
+  };
+  /** The popover choice in the no-thread state, set by the user before seeding. */
+  const chooseInPopover = async (on: boolean) => {
+    if ((await shownPlanMode()) !== on) await click(byText(on ? 'Plan mode OFF' : 'Plan mode ON'));
+    expect(await shownPlanMode()).toBe(on);
+  };
+
+  for (const [planMode, global] of [
+    [true, false],
+    [false, true],
+  ] as const) {
+    it(`[ac:ac-zasiew-watku-z-parametrem-trybu-planu] [section:xx8ptm4w] seeding with planMode ${planMode} (popover ${global ? 'ON' : 'OFF'}) sends the first turn with it, the founded thread shows it, and the popover choice stays as it was`, async () => {
+      useChatStore.setState({ chatThreadId: null });
+      threads.value = threadList([thread()]);
+      render();
+      await chooseInPopover(global);
+      await seedAndSend({ autoSubmit: true, planMode });
+      // The first turn goes through the ordinary send (bare `post-api-chat`, no thread id) with the seeded state.
+      expect(chat.value.sendMessage).toHaveBeenCalledTimes(1);
+      expect(chat.value.sendMessage).toHaveBeenCalledWith('Please fix the push safely.', [], null, null, { planMode });
+      expect(useChatStore.getState().chatThreadId).toBeNull();
+      // The global choice later new threads inherit is not written by the seed.
+      expect(chat.opts!.planMode).toBe(global);
+      expect(await shownPlanMode()).toBe(global);
+      // No settings write on the client: the server saves the sent value on the thread it founds.
+      expect(api.calls.filter((c) => c.init?.method === 'PATCH')).toEqual([]);
+      // The server founded the thread with the sent plan mode (`onThreadCreated`); the popover shows it.
+      (threads.value as ReturnType<typeof threadList>).threads = [thread({ id: 't-seeded', planMode, messageCount: 1 }), thread()];
+      act(() => useChatStore.getState().setChatThreadId('t-seeded'));
+      act(() => {
+        vi.advanceTimersByTime(60);
+      });
+      expect(chat.opts!.planMode).toBe(planMode);
+      expect(await shownPlanMode()).toBe(planMode);
+    });
+  }
+
+  for (const global of [true, false]) {
+    it(`[ac:ac-zasiew-watku-bez-parametru-trybu-plan] [section:xx8ptm4w] seeding without planMode sends the first turn with the popover choice (${global ? 'ON' : 'OFF'})`, async () => {
+      useChatStore.setState({ chatThreadId: null });
+      threads.value = threadList([thread()]);
+      render();
+      await chooseInPopover(global);
+      await seedAndSend({ autoSubmit: true });
+      // No per-turn override: the hook sends its `planMode`, i.e. the popover choice.
+      expect(chat.value.sendMessage).toHaveBeenCalledTimes(1);
+      expect((chat.value.sendMessage as ReturnType<typeof vi.fn>).mock.calls[0]).toEqual(['Please fix the push safely.', [], null, null]);
+      expect(chat.opts!.planMode).toBe(global);
+      expect(await shownPlanMode()).toBe(global);
+    });
+  }
 });
 
 /** M53 `03dshmgx` — the composer draft, per target, in `c4s:m05:chat-drafts::<projectId>`. */

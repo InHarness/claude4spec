@@ -137,9 +137,10 @@ interface ChatState {
   setChatListTab(tab: ChatListTab): void;
   /**
    * 0.2.110 M53/M50 — open the overlay on a fresh thread seeded with `prompt`
-   * (auto-submitted when `autoSubmit`). See `chat/startSeededThread.ts`.
+   * (auto-submitted when `autoSubmit`; the first turn's plan mode is `planMode`
+   * when given, else the popover choice). See `chat/startSeededThread.ts`.
    */
-  startSeededThread(prompt: string, opts?: { autoSubmit?: boolean }): void;
+  startSeededThread(prompt: string, opts?: { autoSubmit?: boolean; planMode?: boolean }): void;
   setSeedPrompt(p: string | null): void;
   /**
    * `adaptive` = the class of `m` from the config payload; `false` clamps 'max' → 'high',
@@ -186,7 +187,12 @@ export const useChatStore = create<ChatState>()(
       setChatListTab: (tab) => set({ chatListTab: tab }),
       startSeededThread: (prompt, opts = {}) => {
         set({ chatThreadId: null, chatScreen: 'thread', chatOpen: true });
-        requestChatPrefill({ prompt, autoSend: opts.autoSubmit ?? false });
+        requestChatPrefill({
+          prompt,
+          autoSend: opts.autoSubmit ?? false,
+          // M53 `xx8ptm4w`: only a passed value rides along; omitted → the popover choice.
+          ...(typeof opts.planMode === 'boolean' ? { planMode: opts.planMode } : {}),
+        });
       },
       setSeedPrompt: (p) => set({ seedPrompt: p }),
       setModel: (m, adaptive) =>

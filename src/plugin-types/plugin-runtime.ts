@@ -1039,6 +1039,12 @@ export declare function lineDiffHunks(
 export interface StartSeededThreadOptions {
   /** When true, the seed prompt is auto-submitted to the agent immediately. */
   autoSubmit?: boolean;
+  /**
+   * The plan-mode start state of the first turn (Host API 2.6.0), with the same
+   * meaning as the turn's `planMode`. Omitted: the first turn inherits the
+   * user's current popover choice.
+   */
+  planMode?: boolean;
 }
 
 /**
@@ -1052,6 +1058,12 @@ export interface StartSeededThreadOptions {
  * `autoSubmit` sends the seed as an ordinary user message (persisted in
  * `chat_message`) when the thread is empty; without it the text is left in the
  * editor for the user to edit and send.
+ *
+ * `planMode` (since Host API 2.6.0; declare `^2.6.0` to rely on it) sets the
+ * plan mode of that first turn: the thread is saved with it and the chat's
+ * popover shows it for the thread, while the user's global choice inherited by
+ * later new threads is not touched. Without it the first turn inherits the
+ * current popover choice. A plugin whose thread needs a given mode passes it.
  */
 export declare function startSeededThread(prompt: string, opts?: StartSeededThreadOptions): void;
 

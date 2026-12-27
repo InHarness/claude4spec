@@ -210,6 +210,46 @@ describe('the shell over the turn hook', () => {
     expect(body.architectureConfig).toBeUndefined();
   });
 
+  it('[ac:ac-zasiew-watku-z-parametrem-trybu-planu] [section:xx8ptm4w] a per-turn planMode (a seeded first turn) goes in the bare POST /api/chat body instead of the popover choice', async () => {
+    for (const [popover, seeded] of [
+      [false, true],
+      [true, false],
+    ] as const) {
+      calls = [];
+      const turn = sse();
+      routes[CHAT_ENDPOINTS.chat] = () => stream(turn);
+      await mount(baseOpts({ planMode: popover }));
+      await act(async () => {
+        void hook.sendMessage('seeded', [], null, null, { planMode: seeded });
+        await flush();
+      });
+      const post = calls.find((c) => c.url === CHAT_ENDPOINTS.chat)!;
+      const body = JSON.parse(String(post.init!.body)) as Record<string, unknown>;
+      expect(body.planMode).toBe(seeded);
+      expect(body.threadId).toBeUndefined();
+      expect(hook.userPlanModes.at(-1)).toBe(seeded);
+      act(() => root.unmount());
+      root = createRoot(host);
+    }
+  });
+
+  it('[ac:ac-zasiew-watku-bez-parametru-trybu-plan] [section:xx8ptm4w] without a per-turn planMode the body carries the popover choice', async () => {
+    for (const popover of [true, false]) {
+      calls = [];
+      const turn = sse();
+      routes[CHAT_ENDPOINTS.chat] = () => stream(turn);
+      await mount(baseOpts({ planMode: popover }));
+      await act(async () => {
+        void hook.sendMessage('seeded', [], null, null);
+        await flush();
+      });
+      const post = calls.find((c) => c.url === CHAT_ENDPOINTS.chat)!;
+      expect((JSON.parse(String(post.init!.body)) as Record<string, unknown>).planMode).toBe(popover);
+      act(() => root.unmount());
+      root = createRoot(host);
+    }
+  });
+
   it('[ac:ac-wybor-off-w-kontrolce-thinking-wysyla] any other level travels in effort as well', async () => {
     const turn = sse();
     routes[CHAT_ENDPOINTS.chat] = () => stream(turn);

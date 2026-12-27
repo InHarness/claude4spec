@@ -971,8 +971,14 @@ export function useChat({ serverUrl = '', threadId, onThreadCreated, onThreadMis
       annotations: Annotation[] = [],
       currentPage?: string | null,
       currentPageRootId?: string | null,
+      /**
+       * 2.2.41 (M53 `xx8ptm4w`): a plan-mode state for THIS turn only, instead of
+       * the hook's `planMode` (the popover choice) — a seeded thread's first turn.
+       */
+      turn?: { planMode?: boolean },
     ): Promise<boolean> => {
       if (state.isStreaming) return false;
+      const turnPlanMode = typeof turn?.planMode === 'boolean' ? turn.planMode : planMode;
       if (!prompt.trim() && annotations.length === 0) return false;
 
       // Nowa tura przejmuje transport — `startStream` sam abortuje ewentualny join z F5.
@@ -983,7 +989,7 @@ export function useChat({ serverUrl = '', threadId, onThreadCreated, onThreadMis
       sendUserMessage(
         prompt.trim() ? prompt : `(${annotations.length} annotation${annotations.length === 1 ? '' : 's'} attached)`,
       );
-      setUserPlanModes((prev) => [...prev, planMode]);
+      setUserPlanModes((prev) => [...prev, turnPlanMode]);
       setUserAnnotations((prev) => [...prev, annotations]);
       setUserOrigins((prev) => [...prev, 'human']);
 
@@ -993,7 +999,7 @@ export function useChat({ serverUrl = '', threadId, onThreadCreated, onThreadMis
         architecture: 'claude-code',
         // No alias yet (config still loading) → omit it; the server applies DEFAULT_MODEL.
         ...(selectedModel ? { model: selectedModel } : {}),
-        planMode,
+        planMode: turnPlanMode,
         // The level, never adapter fields: the server maps it (M05 `72e4sljl`). `off`
         // is sent as `effort: 'off'`, not as an absent field.
         ...(thinking ? { effort: thinking } : {}),

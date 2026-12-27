@@ -9,6 +9,13 @@ export interface ChatPrefillDetail {
    * dublował wiadomości).
    */
   autoSend?: boolean;
+  /**
+   * 2.2.41 (M53 `xx8ptm4w`): the plan-mode state of the auto-sent first turn.
+   * Given: that turn is sent with it instead of the popover choice, which stays
+   * untouched. Absent: the turn inherits the popover choice. Read only with
+   * `autoSend`.
+   */
+  planMode?: boolean;
 }
 
 export function requestChatPrefill(detail: ChatPrefillDetail): void {
