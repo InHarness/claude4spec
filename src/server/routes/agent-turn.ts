@@ -86,7 +86,6 @@ import {
 } from '../services/session-config.js';
 import {
   resolveAgentToolPolicy,
-  toolGroupsRemovedBy,
   turnCallableBuiltins,
   unenforceableToolGroups,
 } from '../services/agent-tool-posture.js';
@@ -100,7 +99,7 @@ import {
   TRANSAGENT_TOOL_FULL_NAME,
   TRANSAGENT_TOOLS_SERVER,
 } from '../mcp/transagent-tools.js';
-import { effectivePlanMode, rowKeptGroups } from '../services/context-types/registry.js';
+import { effectivePlanMode, rowKeptGroups, rowRestoredTools } from '../services/context-types/registry.js';
 import type { FileVersionService } from '../services/file-version.js';
 import type { SkillResolver, SkillRegistry } from '../services/skill-registry.js';
 import { SKILLS_ROOT_KIND, currentSkillOf } from '../services/project-rooted-skills.js';
@@ -1550,33 +1549,44 @@ export async function runAgentTurn(
      *  - `keepToolGroups`: the groups the row keeps (L15 `Grupy wbudowane`), minus
      *    `file-read`/`file-write`/`shell` when the project blocks direct file
      *    access. Every other library group — `orchestration`, `product-surface`,
-     *    `mcp-resources` included — is taken away in the turn.
+     *    `mcp-resources`, `skills` and `product-files` included — is removed
+     *    (`odebranie`) in the turn.
      *  - `planMode`: travels on its own, as the library's preset; it never enters
      *    `keepToolGroups`, so toggling it leaves the keep-list unchanged.
      *  - `subagentsExclusive`: `true` exactly when the row brings a subagent.
+     *  - `restoredTools` (2.2.41, M05 `ucq47pqq`): the row's restorations
+     *    (`przywrócenia`) read off its `Grupy wbudowane` field — no branch on the
+     *    context type's name, no condition on plan mode or the file-access flag.
+     *    They undo the file scope's hiding (`ukrycie`) only; whether one returns
+     *    under a removal is the library's answer.
      */
     const toolPolicy = resolveAgentToolPolicy({
       cwd: deps.cwd,
       rowKeptGroups: rowKeptGroups(ctx),
+      rowRestoredTools: rowRestoredTools(ctx),
       planMode,
       rowHasSubagent: ctx.subagent !== null,
     });
     const keptGroups = new Set<ToolGroup>(toolPolicy.keepToolGroups);
     /**
-     * The groups the turn takes away (M05 `yazwev1g`): every library group outside
-     * `keepToolGroups` ∪ the plan preset — the same set the pre-dispatch
-     * enforceability probe below is asked about; it is never sent to the adapter.
-     */
-    const removedToolGroups = toolGroupsRemovedBy(toolPolicy);
-    const shellDenied = removedToolGroups.includes('shell');
-    /**
-     * 2.1.128 (M48 `kaasgyj8`): the built-ins this turn may call — core plus the
-     * kept groups' members, minus the plan preset. The prompt derives the same
-     * set from `keepToolGroups` + `planMode` (below); the plugin-subagent
-     * surface reads it here, so a contributed subagent keeps no built-in the
-     * turn itself cannot call.
+     * 2.1.128, 2.2.41 (M48 `kaasgyj8`, M05 `lr7b5blv`): the built-ins this turn
+     * may call — the catalog the model actually holds: core plus the kept groups'
+     * members, minus every removal (`odebranie`: outside `keepToolGroups`, the
+     * plan preset), minus what the soft file scope hides (`ukrycie`), plus the
+     * row's restorations (`przywrócenie`) of a kept, not removed group. The
+     * prompt derives the same set from `keepToolGroups` + `planMode` +
+     * `restoredTools` (below); the plugin-subagent surface reads it here, so a
+     * contributed subagent keeps no built-in the turn itself cannot call.
      */
     const callableBuiltins = turnCallableBuiltins(toolPolicy);
+    /**
+     * 2.2.41 (M05 `6k0a2os9`, `25mntsy2`): whether the turn lacks a shell — read
+     * off the catalog it actually holds, not off the removed groups alone. Under
+     * the soft scope `shell` is hidden even where the row keeps it, and only a
+     * restored `Bash` brings the shell back; with plan mode on the preset removes
+     * the group, so no `Bash`. No `Bash` in the turn ⇒ no new background tasks.
+     */
+    const shellDenied = !callableBuiltins.includes('Bash');
     /**
      * The PROJECT-CONSTANT half, isolated: plan mode denies `file-write` +
      * `shell` but deliberately keeps reads, so keying the prompt and the
@@ -1750,6 +1760,9 @@ export async function runAgentTurn(
       // 2.1.128 (M48 `kaasgyj8`): with `planMode`, decides the `<builtin>` line and
       // plan mode's "Available" line — the turn's callable built-ins.
       keepToolGroups: toolPolicy.keepToolGroups,
+      // 2.2.41 (M05 `ucq47pqq`): the row's restorations, so the prompt's
+      // callable built-ins are the catalog the turn holds (restored `Bash` included).
+      restoredTools: toolPolicy.restoredTools,
       currentPlan,
       // 0.2.50: replaces the `planToolsAvailable` / `c4sToolsAvailable` flag pair. Those
       // mirrored the registry's MCP set by hand so the prompt could "match what is
@@ -2277,8 +2290,11 @@ export async function runAgentTurn(
      */
     /**
      * 0.2.53 adds a third reason, on a different axis from the two above: the
-     * `shell` group is denied, so a background shell is not a capability this
-     * turn has. Only STARTS are blocked — a task already in flight from an
+     * turn holds no shell, so a background shell is not a capability this turn
+     * has. 2.2.41 (M05 `6k0a2os9`): read off the catalog the turn actually holds
+     * (`shellDenied` = no `Bash` in `callableBuiltins`) — a removed (`odebranie`)
+     * `shell`, or a `shell` the soft scope hides (`ukrycie`) with no restored
+     * `Bash`; a restored `Bash` keeps background tasks. Only STARTS are blocked — a task already in flight from an
      * earlier turn runs to completion, because a capability gate applies to what
      * the model may reach for, not to work already handed to the OS.
      */
@@ -2338,11 +2354,49 @@ export async function runAgentTurn(
     };
 
     /**
+     * 2.1.167, 2.2.41 (M05 `ucq47pqq`, `gb3hn349`, inharness-packages `xkyowcpq`):
+     * the turn's `autoApproveTools` — exactly three parts, nothing added per type:
+     *
+     *  - the task-tracking family of the library's core (`CLAUDE_CODE_CORE_TOOLS`,
+     *    built-ins outside every group). From Agent SDK 0.3.233 `TodoWrite`/
+     *    `TaskCreate`/`TaskGet`/`TaskUpdate`/`TaskList` are off by default on
+     *    opus-5 and its generation and a session opts back in by naming one; the
+     *    turn forwards that list as `todo_list_updated`. The constant is imported
+     *    so a rename upstream cannot drift past us in silence;
+     *  - every MCP server the turn mounts, as `mcp__<server>`. The scope always
+     *    runs soft with a non-empty list (the deny-list always carries the system
+     *    roots), so the library uses `permissionMode: 'dontAsk'`, where a tool
+     *    that is not auto-approved is refused permission. MCP servers write from
+     *    the host process and are outside the file scope; the names come from the
+     *    mounted, gated inventory, so nothing the turn does not mount is approved;
+     *  - the row's restorations (`przywrócenia`, `toolPolicy.restoredTools`): an
+     *    identifier of a kept group the soft scope hides (`ukrycie`) returns to
+     *    the catalog when named here (chat: `Bash`). Taken from the row's field,
+     *    in every turn of the thread: no branch on the type's name, no condition
+     *    on plan mode or the file-access flag, no stripping by the host. That a
+     *    restoration of a removed group (`odebranie` — by the row, the project
+     *    setting or the plan preset) does not return is the library's rule.
+     *
+     * `autoApproveTools` maps onto the SDK's `options.allowedTools`: it
+     * auto-approves and restores hidden identifiers, it never brings back a
+     * removed group (removal rides `options.tools`/`disallowedTools`, which win).
+     * Constant for the whole thread, like `keepToolGroups`. The same list goes to
+     * the pre-dispatch probe below and to `adapter.execute`.
+     */
+    const autoApproveTools: string[] = [
+      ...new Set<string>([
+        ...CLAUDE_CODE_TASK_TRACKING_TOOLS,
+        ...mcpInventory.map((entry) => `mcp__${entry.name}`),
+        ...toolPolicy.restoredTools,
+      ]),
+    ];
+
+    /**
      * SYNCHRONOUS pre-dispatch probe (0.2.50; 2.1.128 M05 `tpyeltwu`).
      *
      * Asked BEFORE `adapter.execute` so an unenforceable posture is a refusal to
      * start rather than a degradation discovered after the fact. It probes EVERY
-     * group the turn takes away — `(ALL_TOOL_GROUPS \ keepToolGroups) ∪ plan
+     * group the turn removes (`odebranie`) — `(ALL_TOOL_GROUPS \ keepToolGroups) ∪ plan
      * preset`, plus what the library implies — so a group removed only because
      * the thread's row does not keep it refuses the turn just like one the
      * project setting or plan mode removes. `subagentsExclusive` goes along, so
@@ -2350,9 +2404,29 @@ export async function runAgentTurn(
      * is enforceable (at `soft` strength — a model-behaviour gate, not a
      * sandbox), so this path is defensive here; it is what makes the refusal
      * contract real on any other architecture.
+     *
+     * 2.2.41 (M05 `bm9htlri`): the probe knows the scope and the restorations —
+     * `pathScope: 'soft'`, the turn's path lists and the same `autoApproveTools`
+     * `adapter.execute` gets — so its report carries the groups the scope hides
+     * (`impliedBy`) and the restorations (`restoredBy`). The turn refuses on the
+     * library's signal (the report, or an `AdapterToolPolicyError` the probe
+     * throws), never on a host computation; either is an ordinary refusal.
      */
     {
-      const unenforceable = unenforceableToolGroups('claude-code', toolPolicy);
+      let unenforceable: string[];
+      try {
+        unenforceable = unenforceableToolGroups('claude-code', toolPolicy, {
+          allowedPaths: resolvedPathScope.allowedPaths,
+          disallowedPaths: resolvedPathScope.disallowedPaths,
+          autoApproveTools,
+        });
+      } catch (err) {
+        if (!(err instanceof AdapterToolPolicyError)) throw err;
+        throw new AgentTurnError(
+          'TOOL_POLICY_REFUSED',
+          `tool policy not enforceable on this architecture: ${err.unenforceable.join(', ') || 'unknown group'}`,
+        );
+      }
       if (unenforceable.length > 0) {
         const refusal = new AgentTurnError(
           'TOOL_POLICY_REFUSED',
@@ -2387,7 +2461,7 @@ export async function runAgentTurn(
        */
       // 0.1.67 m05ctxreg: inject the per-context read-only explorer subagent. Mapped onto the
       // SDK's `options.agents`; does NOT narrow the parent's toolset. (0.2.65: nor does
-      // `autoApproveTools` below — that field auto-approves, it does not restrict.)
+      // `autoApproveTools` below — that field auto-approves and restores, it does not restrict.)
       /**
        * 0.2.53: the run's deny-groups apply to each subagent by INTERSECTION —
        * the library does it (`subagentToolPolicy`), silently, and a `tools` entry
@@ -2439,48 +2513,20 @@ export async function runAgentTurn(
       planMode: toolPolicy.planMode,
       subagentsExclusive: toolPolicy.subagentsExclusive,
       /**
-       * 0.2.65: the task family, named EXPLICITLY — the one line that decides
-       * whether the model can keep the turn's task list at all (the list the
-       * turn forwards as `todo_list_updated`). The prompt names no such block
-       * any more (2.1.56); the capability stays because the list does.
-       *
-       * From Agent SDK 0.3.233 `TodoWrite`/`TaskCreate`/`TaskGet`/`TaskUpdate`/
-       * `TaskList` are off by default on opus-5 and its generation, and a session
-       * opts back in by naming one of them. We used to opt in BY ACCIDENT: the
-       * library sets `options.tools` only when at least one group is denied, so a
-       * project with "Block direct file access" UNCHECKED — the posture we ship for
-       * env-runner — would silently lose the tools the moment the effective SDK
-       * crossed that boundary. That coupling is invisible from here and not part of
-       * any contract; this is.
+       * 2.2.41 (M05 `ucq47pqq`): the turn's `autoApproveTools`, composed above
+       * from the task-tracking core, the mounted MCP servers and the row's
+       * restorations — the very list the pre-dispatch probe was asked about.
        *
        * `autoApproveTools`, not `allowedTools`: the field was renamed in
-       * agent-adapters 0.9.6 with no alias, and it maps 1:1 onto the SDK's
-       * `options.allowedTools`, which the SDK documents as auto-approval and NOT as
-       * a restriction ("to restrict which tools are available, use the `tools`
-       * option instead"). So this widens nothing else and narrows nothing at all.
-       *
-       * Unconditional, and safe in both postures: the family belongs to the
-       * library's core `CLAUDE_CODE_CORE_TOOLS` — built-ins outside every tool
-       * group — so the deny filter this value passes through never strips it. The
-       * constant is imported rather than spelled out so a rename upstream cannot
-       * drift past us in silence.
-       *
-       * 2.1.167 (M05 `gb3hn349`, inharness-packages `o6q60z0m`): plus every MCP
-       * server this turn mounts, as `mcp__<server>`. The scope always runs soft:
-       * with a non-empty list (always, the deny-list carries the system roots)
-       * the library uses `permissionMode: 'dontAsk'`, and its `permissions.allow`
-       * carries only `Read`/`Edit`/`Write` path rules — so under `dontAsk` every
-       * `mcp__<server>__<tool>` call would be refused, also in a turn with the
-       * project base on the deny-list. MCP servers write from the host process
-       * and are outside the file scope. The names come from the mounted, gated
-       * inventory (row names, owner conditions, pool and profile gate), so
-       * nothing the turn does not mount is approved; MCP names belong to no tool
-       * group, so the library's group filter keeps them.
+       * agent-adapters 0.9.6 with no alias and maps onto the SDK's
+       * `options.allowedTools` — auto-approval, not a restriction. It never
+       * narrows the catalog; it does widen it by the restored identifiers the
+       * soft scope hides (`ukrycie`), and never by a removed group (`odebranie`).
+       * Named EXPLICITLY on every turn rather than left to the library's
+       * defaults, so the task family and the MCP servers survive `dontAsk`
+       * whatever the posture.
        */
-      autoApproveTools: [
-        ...CLAUDE_CODE_TASK_TRACKING_TOOLS,
-        ...mcpInventory.map((entry) => `mcp__${entry.name}`),
-      ],
+      autoApproveTools,
       onUserInput: input.onUserInput,
       /**
        * `ask` passes its own tighter 15 min and gets NO idle clock: its bound is

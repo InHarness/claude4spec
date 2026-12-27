@@ -43,7 +43,11 @@ export function composeSystemPrompt(
     currentPageRootId: input.currentPageRootId ?? input.roots.find((r) => r.builtin)?.id ?? '',
     planMode,
     // Computed once per turn: `<tooling>` and `<claude4spec_plan_mode>` both read it.
-    callableBuiltins: turnCallableBuiltins({ keepToolGroups: [...keepToolGroups], planMode }),
+    callableBuiltins: turnCallableBuiltins({
+      keepToolGroups: [...keepToolGroups],
+      planMode,
+      restoredTools: input.restoredTools ?? [],
+    }),
     currentPlan: input.currentPlan ?? null,
     bindingSkill: input.bindingSkill ?? null,
     brief: input.brief ?? null,

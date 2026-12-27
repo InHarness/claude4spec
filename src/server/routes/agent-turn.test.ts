@@ -215,7 +215,13 @@ import { createMcpServer, mcpTool } from '../plugin-runtime/index.js';
 import { z } from 'zod';
 import { CONTEXT_TYPE_REGISTRY, contextTypesFor } from '../services/chat-context.js';
 import { hostProjectTypeRegistry } from '../project-types/registry.js';
-import { CONTEXT_TYPE_ROWS, consultationContextType, rowSelfPasses, validateContextTypeRegistry } from '../services/context-types/registry.js';
+import {
+  CONTEXT_TYPE_ROWS,
+  consultationContextType,
+  rowRestoredTools,
+  rowSelfPasses,
+  validateContextTypeRegistry,
+} from '../services/context-types/registry.js';
 import { turnToolCell } from '../operations/profile-gate.js';
 import { ChatService } from '../services/chat.js';
 import { runMigrations } from '../db/migrate.js';
@@ -663,7 +669,12 @@ describe('runAgentTurn — task-tool opt-in (0.2.65)', () => {
 
       await runAgentTurn(deps, makeInput());
 
-      expect((hoisted.lastExecute?.autoApproveTools as string[]).filter((t) => !t.startsWith('mcp__'))).toEqual(TASK_TOOLS);
+      // 2.2.41 (M05 `ucq47pqq`): beside the task family only the chat row's
+      // restorations, whatever the flag.
+      expect((hoisted.lastExecute?.autoApproveTools as string[]).filter((t) => !t.startsWith('mcp__'))).toEqual([
+        ...TASK_TOOLS,
+        ...rowRestoredTools(CONTEXT_TYPE_REGISTRY.chat),
+      ]);
     });
   }
 
@@ -681,10 +692,209 @@ describe('runAgentTurn — task-tool opt-in (0.2.65)', () => {
 
     expect((hoisted.lastExecute?.autoApproveTools as string[]).filter((t) => !t.startsWith('mcp__'))).toEqual([
       ...CLAUDE_CODE_TASK_TRACKING_TOOLS,
+      ...rowRestoredTools(CONTEXT_TYPE_REGISTRY.chat),
     ]);
     // And the constant is what we think it is — a rename upstream fails HERE,
     // with a message naming the tools, rather than silently at runtime.
     expect(CLAUDE_CODE_TASK_TRACKING_TOOLS).toEqual(TASK_TOOLS);
+  });
+});
+
+/**
+ * 2.2.41 (M05 `ucq47pqq`, `bm9htlri`, `lr7b5blv`) — the turn's `autoApproveTools`
+ * (task-tracking core + `mcp__<server>` of every mounted server + the row's
+ * restorations), the path-aware pre-dispatch probe, and what a chat turn with
+ * unlocked file access holds under the soft scope.
+ */
+describe('runAgentTurn — autoApproveTools, the scoped probe and unlocked file access (2.2.41)', () => {
+  type ProbeOpts = NonNullable<Parameters<typeof import('@inharness-ai/agent-adapters').probeToolGating>[2]>;
+
+  const runOf = async (
+    contextType: 'chat' | 'patch',
+    opts: { flag: boolean; planMode?: boolean },
+  ): Promise<{ exec: Record<string, unknown>; emitted: Array<Record<string, unknown>> }> => {
+    hoisted.events = [{ type: 'result', sessionId: 's1' }];
+    hoisted.executes = [];
+    hoisted.agent = { ...hoisted.agent, disableDirectFilesystemAccess: opts.flag };
+    const { deps } = makeDeps(typeOf(contextType));
+    const emitted: Array<Record<string, unknown>> = [];
+    const input = { ...makeInput(), onEvent: (e: unknown) => emitted.push(e as Record<string, unknown>) };
+    const t = input.thread as unknown as { contextType: string; patchPath: string | null; planMode: boolean };
+    t.contextType = contextType;
+    t.planMode = opts.planMode ?? false;
+    if (contextType === 'patch') t.patchPath = 'p.md';
+    await runAgentTurn(deps, input);
+    return { exec: hoisted.lastExecute!, emitted };
+  };
+
+  const mountedOf = (exec: Record<string, unknown>): string[] =>
+    Object.keys((exec.mcpServers ?? {}) as Record<string, unknown>).map((s) => `mcp__${s}`);
+
+  it('[ac:ac-wywolanie-adapter-execute-dla-tury-gl-2] adapter.execute of a main-agent turn carries in autoApproveTools exactly the task-tracking core, the turn\'s MCP server prefixes and the row\'s restorations', async () => {
+    // chat: restores `Bash` — in every turn of the thread, whatever the flag or plan mode.
+    expect(rowRestoredTools(CONTEXT_TYPE_REGISTRY.chat)).toEqual(['Bash']);
+    for (const flag of [false, true]) {
+      for (const planMode of [false, true]) {
+        const { exec } = await runOf('chat', { flag, planMode });
+        const label = `chat flag=${flag} plan=${planMode}`;
+        expect([...(exec.autoApproveTools as string[])].sort(), label).toEqual(
+          [...CLAUDE_CODE_TASK_TRACKING_TOOLS, ...mountedOf(exec), 'Bash'].sort(),
+        );
+      }
+    }
+    // patch: no restoration — the core and the mounted servers only.
+    expect(rowRestoredTools(CONTEXT_TYPE_REGISTRY.patch)).toEqual([]);
+    const { exec } = await runOf('patch', { flag: false });
+    const approved = exec.autoApproveTools as string[];
+    expect([...approved].sort()).toEqual([...CLAUDE_CODE_TASK_TRACKING_TOOLS, ...mountedOf(exec)].sort());
+    expect(approved).not.toContain('Bash');
+  });
+
+  it('[ac:ac-wywolanie-adapter-execute-dla-tury-gl] (deprecated in 2.2.41) adapter.execute of a main-agent turn DOES pass autoApproveTools', async () => {
+    for (const contextType of ['chat', 'patch'] as const) {
+      const { exec } = await runOf(contextType, { flag: false });
+      expect(exec, contextType).toHaveProperty('autoApproveTools');
+      expect((exec.autoApproveTools as string[]).length, contextType).toBeGreaterThan(0);
+    }
+  });
+
+  it('[ac:ac-tura-chat-przy-odblokowanym-dostepie] a chat turn with unlocked file access starts without AdapterToolPolicyError', async () => {
+    const probe = await import('@inharness-ai/agent-adapters');
+    const realProbe = probe.probeToolGating;
+    const reports: Array<ReturnType<typeof realProbe>> = [];
+    const spy = vi.spyOn(probe, 'probeToolGating').mockImplementation((arch, groups, opts) => {
+      const r = realProbe(arch, groups, opts);
+      reports.push(r);
+      return r;
+    });
+    try {
+      const { exec, emitted } = await runOf('chat', { flag: false });
+      // The real probe, asked with the soft scope and the restorations, refuses nothing…
+      expect(reports.length).toBeGreaterThan(0);
+      expect(reports.at(-1)!.filter((r) => !r.enforceable)).toEqual([]);
+      // …so the turn is dispatched and ends without a refusal.
+      expect(hoisted.executes).toHaveLength(1);
+      expect(exec.keepToolGroups as string[]).toContain('shell');
+      expect(emitted.filter((e) => e.type === 'error')).toEqual([]);
+      expect(emitted.some((e) => e.type === 'result')).toBe(true);
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it('[section:bm9htlri] the pre-dispatch probe receives pathScope soft, the turn\'s path fields and the same autoApproveTools adapter.execute gets', async () => {
+    const probe = await import('@inharness-ai/agent-adapters');
+    const realProbe = probe.probeToolGating;
+    const seen: ProbeOpts[] = [];
+    const spy = vi.spyOn(probe, 'probeToolGating').mockImplementation((arch, groups, opts) => {
+      if (opts) seen.push(opts);
+      return realProbe(arch, groups, opts);
+    });
+    try {
+      for (const contextType of ['chat', 'patch'] as const) {
+        seen.length = 0;
+        const { exec } = await runOf(contextType, { flag: false });
+        const opts = seen.at(-1)!;
+        expect(opts.pathScope, contextType).toBe('soft');
+        // The deny-list is never empty (the artifact dirs); the allow-list is when nothing is configured.
+        expect(exec.disallowedPaths as string[], contextType).not.toHaveLength(0);
+        expect([...(opts.pathFields ?? [])], contextType).toEqual(
+          (['allowedPaths', 'disallowedPaths'] as const).filter((f) => (exec[f] as string[]).length > 0),
+        );
+        expect([...(opts.autoApproveTools ?? [])], contextType).toEqual(exec.autoApproveTools);
+      }
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it('refuses the turn as TOOL_POLICY_REFUSED when the probe throws AdapterToolPolicyError — exactly one error, then done', async () => {
+    const probe = await import('@inharness-ai/agent-adapters');
+    const spy = vi.spyOn(probe, 'probeToolGating').mockImplementation(() => {
+      throw new AdapterToolPolicyError('claude-code', { unenforceable: ['shell'], unknownGroups: [], enforceable: [] });
+    });
+    try {
+      hoisted.events = [{ type: 'result', sessionId: 's1' }];
+      hoisted.executes = [];
+      const seen: Array<Record<string, unknown>> = [];
+      await expect(
+        runAgentTurn(makeDeps().deps, { ...makeInput(), onEvent: (e) => seen.push(e as never) }),
+      ).rejects.toMatchObject({ code: 'TOOL_POLICY_REFUSED' });
+      expect(hoisted.executes).toHaveLength(0);
+      expect(seen.map((e) => e.type).filter((t) => t !== 'connected')).toEqual(['error', 'done']);
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it('[ac:ac-przy-odblokowanym-dostepie-do-plikow-3] with file access unlocked, WebFetch in a chat turn gets no permission refusal', async () => {
+    const { exec } = await runOf('chat', { flag: false });
+    // `web` is kept, so WebFetch is in the turn's catalog — the library admits
+    // the web tools by name under the soft scope; no group removes it…
+    expect(exec.keepToolGroups as string[]).toContain('web');
+    expect(turnDeniedGroups(exec)).not.toContain('web');
+    expect(mainTurnCatalog(exec)).toContain('WebFetch');
+    // …and the path rules (the only deny rules the scope makes) are paths, never a tool name.
+    for (const p of exec.disallowedPaths as string[]) expect(path.isAbsolute(p)).toBe(true);
+  });
+
+  it('[ac:ac-gdy-co-najmniej-jedna-z-list-path-sco] (deprecated in 2.2.41) with a non-empty path list under the soft gate, the turn does NOT strip pre-approval from its restored Bash nor take WebFetch/WebSearch away', async () => {
+    const { exec } = await runOf('chat', { flag: false });
+    expect(exec.disallowedPaths as string[]).not.toHaveLength(0);
+    expect((exec.architectureConfig as Record<string, { enabled?: boolean }>).claude_sandbox!.enabled).not.toBe(true);
+    // The restored `Bash` keeps its auto-approval: the host strips nothing.
+    expect(exec.autoApproveTools as string[]).toContain('Bash');
+    // The web tools stay in the catalog of a row that keeps `web`.
+    expect(mainTurnCatalog(exec)).toEqual(expect.arrayContaining(['WebFetch', 'WebSearch']));
+  });
+
+  it('[ac:ac-przy-odblokowanym-dostepie-do-plikow-5] with file access unlocked, a built-in Read of a deny-listed directory inside cwd is refused', async () => {
+    const { exec } = await runOf('chat', { flag: false });
+    const cwd = path.resolve(process.cwd());
+    const denied = exec.disallowedPaths as string[];
+    // `file-read` is kept, so Read is in the catalog and reaches the path rules…
+    expect(exec.keepToolGroups as string[]).toContain('file-read');
+    expect(mainTurnCatalog(exec)).toContain('Read');
+    // …and a directory of the deny-list that lies inside cwd is denied there,
+    // absolute, so the library turns it into a Read deny rule.
+    const plans = path.resolve(cwd, '.claude4spec/plans');
+    expect(plans.startsWith(`${cwd}${path.sep}`)).toBe(true);
+    expect(denied).toContain(plans);
+    expect((exec.architectureConfig as Record<string, { enabled?: boolean }>).claude_sandbox!.enabled).not.toBe(true);
+  });
+
+  it('[ac:ac-przy-odblokowanym-dostepie-do-plikow-6] with file access unlocked, Write in cwd outside the deny-list (and in agent.allowedPaths, also spelled after realpath) gets no permission refusal', async () => {
+    const fs = await import('node:fs');
+    const os = await import('node:os');
+    const outside = fs.mkdtempSync(path.join(os.tmpdir(), 'c4s-allowed-'));
+    try {
+      hoisted.agent = { allowedPaths: [outside] };
+      const { exec } = await runOf('chat', { flag: false });
+      expect(exec.keepToolGroups as string[]).toContain('file-write');
+      expect(mainTurnCatalog(exec)).toEqual(expect.arrayContaining(['Write', 'Edit']));
+      const denied = exec.disallowedPaths as string[];
+      const covers = (dir: string, target: string) => target === dir || target.startsWith(`${dir}${path.sep}`);
+      const real = (p: string) => {
+        try {
+          return fs.realpathSync.native(p);
+        } catch {
+          return p;
+        }
+      };
+      const isDenied = (target: string) => denied.some((d) => covers(d, target) || covers(real(d), target));
+      const cwd = path.resolve(process.cwd());
+      // A file in cwd outside the deny-list, in both spellings: no deny rule covers it.
+      for (const target of [path.join(cwd, 'notes.md'), path.join(fs.realpathSync.native(cwd), 'notes.md')]) {
+        expect(isDenied(target), target).toBe(false);
+      }
+      // agent.allowedPaths reaches the adapter's allow-list, and neither spelling is denied.
+      expect((exec.allowedPaths as string[]).some((p) => p === outside || p === fs.realpathSync.native(outside))).toBe(true);
+      for (const target of [path.join(outside, 'x.md'), path.join(fs.realpathSync.native(outside), 'x.md')]) {
+        expect(isDenied(target), target).toBe(false);
+      }
+    } finally {
+      fs.rmSync(outside, { recursive: true, force: true });
+    }
   });
 });
 
@@ -4606,12 +4816,14 @@ describe('runAgentTurn — plan-mode enforceability probe before dispatch', () =
 
     const order: string[] = [];
     const probedGroups: string[][] = [];
+    const probedOpts: Array<Parameters<typeof probe.probeToolGating>[2]> = [];
     let enforceable = true;
     const realProbe = probe.probeToolGating;
-    const spy = vi.spyOn(probe, 'probeToolGating').mockImplementation((arch, groups) => {
+    const spy = vi.spyOn(probe, 'probeToolGating').mockImplementation((arch, groups, opts) => {
       order.push('probe');
       probedGroups.push([...groups]);
-      const reports = realProbe(arch, groups);
+      probedOpts.push(opts);
+      const reports = realProbe(arch, groups, opts);
       return enforceable ? reports : reports.map((r) => ({ ...r, enforceable: false }) as unknown as typeof r);
     });
     hoisted.onExecute = () => order.push('execute');
@@ -4623,6 +4835,12 @@ describe('runAgentTurn — plan-mode enforceability probe before dispatch', () =
       await runAgentTurn(enforced.deps, okInput);
       // Asked with the preset's groups, and before the adapter ran.
       expect(probedGroups.some((g) => probe.PLAN_MODE_DENY_GROUPS.every((p) => g.includes(p)))).toBe(true);
+      // 2.2.41 (M05 `bm9htlri`): with the soft scope, the path fields and the turn's autoApproveTools.
+      expect(probedOpts.at(-1)).toMatchObject({
+        pathScope: 'soft',
+        pathFields: expect.arrayContaining(['disallowedPaths']),
+        autoApproveTools: hoisted.lastExecute!.autoApproveTools,
+      });
       expect(order.indexOf('probe')).toBeGreaterThan(-1);
       expect(order.indexOf('probe')).toBeLessThan(order.indexOf('execute'));
 
@@ -7246,9 +7464,11 @@ describe('runAgentTurn — code_reader (2.1.89)', () => {
   it('[ac:ac-sonda-egzekwowalnosci-przed-dispatche] the pre-dispatch probe refuses a turn whose unenforceable group only the row\'s Grupy wbudowane withholds', async () => {
     const probe = await import('@inharness-ai/agent-adapters');
     const probed: string[][] = [];
+    const probedOpts: Array<Parameters<typeof probe.probeToolGating>[2]> = [];
     // `delegation` is unenforceable here; neither the project setting nor plan mode withholds it.
-    const spy = vi.spyOn(probe, 'probeToolGating').mockImplementation((_arch, groups) => {
+    const spy = vi.spyOn(probe, 'probeToolGating').mockImplementation((_arch, groups, opts) => {
       probed.push([...groups]);
+      probedOpts.push(opts);
       return groups.map((group) => ({ group, enforceable: group !== 'delegation', strength: 'soft' }) as never);
     });
     try {
@@ -7259,6 +7479,12 @@ describe('runAgentTurn — code_reader (2.1.89)', () => {
       await runAgentTurn(makeDeps().deps, makeInput());
       expect(hoisted.executes).toHaveLength(1);
       expect(probed.at(-1)).not.toContain('delegation');
+      // 2.2.41 (M05 `bm9htlri`): the probe knows the scope and the turn's autoApproveTools.
+      expect(probedOpts.at(-1)).toMatchObject({
+        pathScope: 'soft',
+        pathFields: expect.arrayContaining(['disallowedPaths']),
+        autoApproveTools: hoisted.lastExecute!.autoApproveTools,
+      });
 
       // A `code_reader` thread: `Grupy wbudowane: wszystkie` adds `delegation` to the sum → refused before dispatch.
       hoisted.executes = [];
