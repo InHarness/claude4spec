@@ -20,7 +20,7 @@
  * at the one call site that already holds the registry.
  */
 
-import type { SubagentDefinition } from '@inharness-ai/agent-adapters';
+import type { SubagentDefinition, ToolGroup } from '@inharness-ai/agent-adapters';
 import { buildClaudeCodeToolPolicy } from '@inharness-ai/agent-adapters/claude-code';
 import type { ChatContextType } from '../../shared/entities.js';
 import type { PluginSubagentContribution } from '../../shared/plugin-host/manifest.js';
@@ -73,8 +73,9 @@ export const ALLOWED_SUBAGENT_MODELS: ReadonlySet<string> = new Set(['sonnet', '
  *  and an out-of-enum literal fails the turn from the inside. */
 export const ALLOWED_SUBAGENT_EFFORTS: ReadonlySet<string> = new Set(['low', 'medium', 'high']);
 
-/** The built-in members of one tool group, as the adapter's catalog names them. */
-function groupMembers(group: 'delegation' | 'orchestration'): string[] {
+/** The built-in members of one tool group, as the adapter's catalog names them — any
+ *  group of the running library's union (`skills`, `product-files` included). */
+function groupMembers(group: ToolGroup): string[] {
   return (buildClaudeCodeToolPolicy([group])?.deny ?? []).filter(
     (tool): tool is string => typeof tool === 'string',
   );

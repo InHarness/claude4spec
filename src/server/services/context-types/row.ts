@@ -18,8 +18,9 @@ import type { PromptCompositionDecl } from '../system-prompt/types.js';
 
 /**
  * 2.1.128 (L15 `6jkqb2h4`) — the only built-in groups of the agent library a row
- * may keep. `orchestration`, `product-surface`, `mcp-resources` and any group a
- * future library release adds are never kept by a row.
+ * may keep. `orchestration`, `product-surface`, `product-files`, `skills`,
+ * `mcp-resources` and any group a future library release adds are never kept by
+ * a row.
  */
 export const KEEPABLE_GROUPS = ['shell', 'file-read', 'file-write', 'web', 'delegation'] as const satisfies readonly ToolGroup[];
 

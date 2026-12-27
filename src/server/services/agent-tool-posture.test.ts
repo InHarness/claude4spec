@@ -67,7 +67,7 @@ describe('resolveAgentToolPolicy', () => {
       for (const g of ALL_TOOL_GROUPS) {
         if (!kept.includes(g)) expect(keep, `${row.value}/${g}`).not.toContain(g);
       }
-      for (const g of ['orchestration', 'product-surface', 'mcp-resources'] as const) {
+      for (const g of ['orchestration', 'product-surface', 'product-files', 'skills', 'mcp-resources'] as const satisfies readonly ToolGroup[]) {
         expect(keep, row.value).not.toContain(g);
       }
     }

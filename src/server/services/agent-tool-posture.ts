@@ -40,7 +40,8 @@ export const DIRECT_FILESYSTEM_DENY_GROUPS: readonly ToolGroup[] = ['file-read',
  *  - `keepToolGroups` — the groups the thread's registry row keeps (`Grupy
  *    wbudowane`), minus {@link DIRECT_FILESYSTEM_DENY_GROUPS} when the project
  *    blocks direct file access. Every library group outside it — `orchestration`,
- *    `product-surface`, `mcp-resources` included — is taken away in the turn.
+ *    `product-surface`, `product-files`, `skills`, `mcp-resources` included — is
+ *    taken away in the turn.
  *  - `planMode` — the effective plan-mode flag, carried as the library's preset
  *    and NEVER folded into `keepToolGroups`, so toggling it between turns leaves
  *    the keep-list unchanged.
