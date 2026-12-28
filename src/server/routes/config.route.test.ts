@@ -1525,7 +1525,10 @@ describe('PATCH /config — the `access` key (2.2.8, M77)', () => {
   });
 
   it('[ac:2.7-05] an entry for an id outside the workspace stays in the file after the save, GET answers it, and its status reads `not-in-workspace`', async () => {
-    const entry = { allow: ['releases:read', 'patches:write'] };
+    // 2.2.41: a cell the stored `spec` type admits toward others (`skills:read` is `pick`);
+    // `releases:read` / `patches:write` are `none` outside a codebase type and the rule
+    // refuses them with 400 (`[ac:2.7-03]`), which is not what this criterion checks.
+    const entry = { allow: ['skills:read'] };
     const res = await request(app()).patch('/config').send({ access: { 'gone-project': entry } });
     expect(res.status).toBe(200);
     expect(onDisk().access).toEqual({ 'gone-project': entry });

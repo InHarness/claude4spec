@@ -27,15 +27,20 @@ import type { PluginManifest, PluginSkillContribution } from '../../shared/plugi
 
 const host = { listEntities: () => [] } as unknown as ProjectPluginHost;
 
-/** The code subjects a spec project lacks (2.2.8: `code-root` → `sources`; `code-write` gone, brief implementation needs `commands`). */
-const NO_CODE = new Set(['sources', 'commands']);
+/**
+ * The subjects a spec project lacks (2.2.8: `code-root` → `sources`; `code-write` gone, brief implementation needs `commands`).
+ * 2.2.41: nor `workflow` — the subject of a Workflow project (M70 `ihwrqlz4`); with it the registry gains
+ * `workflow_editor`, a value no plugin skill can be attached to (a Workflow project has no pages), which
+ * is not a value of a spec project's registry.
+ */
+const NO_CODE = new Set(['sources', 'commands', 'workflow']);
 
 /** The two project registries every criterion is checked in. */
 const REGISTRIES: Array<{ name: string; values: ChatContextType[] }> = [
   // 2.1.89: a spec project has every subject but `sources` (no host type pairs it with `pages`).
   // 2.1.103: nor `commands`, without which brief implementation (`sources` + `commands` + `briefs`)
   // is not admitted (M65 `hjyxv7m3`); the registry then has no `brief_implementation` (M44 `k3gkrn09`).
-  { name: 'spec project (every capability but sources and commands)', values: contextTypesFor({ has: (c) => !NO_CODE.has(c) }) },
+  { name: 'spec project (every capability but sources, commands and workflow)', values: contextTypesFor({ has: (c) => !NO_CODE.has(c) }) },
   { name: 'project without briefs', values: contextTypesFor({ has: (c) => c !== 'briefs' && !NO_CODE.has(c) }) },
 ];
 
@@ -188,7 +193,7 @@ describe('skill scope in every value of the project registry (2.1.88)', () => {
       // its successor `codebase_chat` needs the subject `sources`, which neither registry has).
       fanned(registry, [{ skill: contextual('scoped-by-version'), declaredContextTypes: ['chat', 'pages_reader'] }]);
       const expected: Record<string, ChatContextType[]> = {
-        'spec project (every capability but sources and commands)': ['chat', 'pages_reader'],
+        'spec project (every capability but sources, commands and workflow)': ['chat', 'pages_reader'],
         'project without briefs': ['chat', 'pages_reader'],
       };
       for (const { name, values } of REGISTRIES) {
