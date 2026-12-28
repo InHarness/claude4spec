@@ -78,6 +78,7 @@ describe('plugin deactivation — one point of truth (0.2.90, per plugin since 2
       roots: [],
       currentPagePath: null,
       currentPageBody: null,
+      restoredTools: [],
     } as never);
     expect(prompt).toContain('NARRATIVE-OF-keeper');
     expect(prompt).not.toContain('NARRATIVE-OF-widget');

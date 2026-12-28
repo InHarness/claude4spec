@@ -272,6 +272,8 @@ export function rowlessTurnDeniedGroups(cwd: string, planMode: boolean): ToolGro
   const { keepToolGroups } = resolveAgentToolPolicy({
     cwd,
     rowKeptGroups: DIRECT_FILESYSTEM_DENY_GROUPS,
+    // No row, so no restoration (the row-less shape is unchanged by 2.2.41).
+    rowRestoredTools: [],
     planMode,
     rowHasSubagent: false,
   });

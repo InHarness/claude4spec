@@ -118,6 +118,7 @@ function workflowEditorInput(overrides: Partial<SystemPromptInput> = {}): System
     roots: [{ id: 'workflow', name: 'Workflow', dir: '.claude4spec/workflow', builtin: false, kind: 'workflow' }] as SystemPromptInput['roots'],
     currentPagePath: null,
     currentPageBody: null,
+    restoredTools: [],
     contextType: 'workflow_editor',
     interactionRules: CONTEXT_TYPE_REGISTRY.workflow_editor.interactionRules,
     pages: false,

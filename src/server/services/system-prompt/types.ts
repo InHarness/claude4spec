@@ -280,9 +280,10 @@ export interface SystemPromptInput {
    * (`AgentToolPolicy.restoredTools`) — identifiers brought back from a kept
    * group the file scope hides (`ukrycie`). With `keepToolGroups` and
    * `planMode` they decide the turn's callable built-ins; a restoration of a
-   * removed group (`odebranie`) never appears. Absent = none.
+   * removed group (`odebranie`) never appears. Required: a caller whose row
+   * restores nothing passes `[]`.
    */
-  restoredTools?: readonly string[];
+  restoredTools: readonly string[];
   /** M21 m05ctxreg: one of the four interaction types — `chat` (default), `brief`, `patch`,
    *  `ask`. Drives the frame, and is echoed verbatim as `<interaction_context type="…">`. */
   contextType?: ChatContextType;

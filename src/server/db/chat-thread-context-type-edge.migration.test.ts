@@ -59,6 +59,7 @@ const PROMPT_BASE: SystemPromptInput = {
   roots: [{ id: 'pages', name: 'pages', dir: '/tmp/my-spec/pages', kind: 'pages', builtin: true }],
   currentPagePath: null,
   currentPageBody: null,
+  restoredTools: [],
 };
 
 describe('M44 — chat_thread.context_type edge cases (m44-edge)', () => {

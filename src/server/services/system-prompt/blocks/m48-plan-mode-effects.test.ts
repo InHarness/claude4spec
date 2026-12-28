@@ -42,6 +42,7 @@ const BASE = {
   roots: [{ id: 'pages', name: 'pages', dir: 'pages', kind: 'pages' as const, builtin: true }],
   currentPagePath: null,
   currentPageBody: null,
+  restoredTools: [],
 };
 
 function build(mcpInventory: Inventory, planMode = true): string {

@@ -78,9 +78,10 @@ export interface ResolveAgentToolPolicyInput {
   /**
    * 2.2.41 (M05 `ucq47pqq`): the row's restorations (`rowRestoredTools(row)`) —
    * identifiers it brings back from a kept group the file scope hides (`ukrycie`).
-   * Passed through unchanged. Omitted = none.
+   * Passed through unchanged. Required: a caller without restorations says so
+   * with `[]`.
    */
-  rowRestoredTools?: readonly string[];
+  rowRestoredTools: readonly string[];
   /** The turn's effective plan-mode flag (`effectivePlanMode(row, thread.planMode)`). */
   planMode: boolean;
   /** Whether the thread's row brings a subagent (`row.subagent !== null`). */
@@ -107,7 +108,7 @@ export function resolveAgentToolPolicy(input: ResolveAgentToolPolicyInput): Agen
     keepToolGroups,
     planMode: input.planMode,
     subagentsExclusive: input.rowHasSubagent,
-    restoredTools: [...(input.rowRestoredTools ?? [])],
+    restoredTools: [...input.rowRestoredTools],
   };
 }
 
@@ -189,11 +190,11 @@ export function toolGroupsRemovedBy(policy: Pick<AgentToolPolicy, 'keepToolGroup
  * still apply.
  *
  * The prompt's `<builtin>` line, plan mode's "Available" line and the
- * plugin-subagent surface all read this one set. `restoredTools` is optional so
- * a caller that does not carry restorations yet sees the hidden group gone.
+ * plugin-subagent surface all read this one set. `restoredTools` is required:
+ * every caller hands the row's restorations (`[]` when it has none).
  */
 export function turnCallableBuiltins(
-  policy: Pick<AgentToolPolicy, 'keepToolGroups' | 'planMode'> & Partial<Pick<AgentToolPolicy, 'restoredTools'>>,
+  policy: Pick<AgentToolPolicy, 'keepToolGroups' | 'planMode' | 'restoredTools'>,
 ): string[] {
   const removed = toolGroupsRemovedBy(policy);
   const toolPolicy = removed.length > 0 ? buildClaudeCodeToolPolicy(removed) : undefined;
@@ -207,7 +208,7 @@ export function turnCallableBuiltins(
   );
   // A restored identifier still in `afterRemoval` belongs to no removed group,
   // implied removals included; being a hidden member, its group is kept.
-  const restored = new Set<string>((policy.restoredTools ?? []).filter((t) => hiddenMembers.has(t)));
+  const restored = new Set<string>(policy.restoredTools.filter((t) => hiddenMembers.has(t)));
   return afterRemoval.filter((t) => !hiddenMembers.has(t) || restored.has(t));
 }
 
@@ -216,13 +217,35 @@ type ProbeOptions = NonNullable<Parameters<typeof probeToolGating>[2]>;
 /** The path lists whose presence makes the turn's file scope active, as the probe names them. */
 const SCOPE_PATH_FIELDS = ['allowedPaths', 'disallowedPaths'] as const satisfies NonNullable<ProbeOptions['pathFields']>;
 
-/** 2.2.41 (M05 `bm9htlri`): what the probe needs from the turn beside its policy. */
+/**
+ * 2.2.41 (M05 `bm9htlri`): what the probe needs from the turn beside its policy.
+ * Every field is required, so no caller can skip the scope or the restorations.
+ */
 export interface UnenforceableToolGroupsTurn {
   /** The turn's resolved path lists (`resolveAgentExecutionScope`). */
-  allowedPaths?: readonly string[];
-  disallowedPaths?: readonly string[];
+  allowedPaths: readonly string[];
+  disallowedPaths: readonly string[];
   /** The turn's `autoApproveTools`, restorations included. */
-  autoApproveTools?: readonly string[];
+  autoApproveTools: readonly string[];
+}
+
+/**
+ * 2.2.41 (M05 `bm9htlri`): the probe's options for a turn — the scope strength
+ * (always `soft`: no turn switches the hard sandbox on), the names of the turn's
+ * non-empty path lists and its `autoApproveTools`. The one shape every
+ * `probeToolGating` call of the host passes, so no call asks the probe without
+ * the scope and the restorations.
+ */
+export function toolGatingProbeOptions(turn: UnenforceableToolGroupsTurn): {
+  pathScope: 'soft';
+  pathFields: NonNullable<ProbeOptions['pathFields']>;
+  autoApproveTools: string[];
+} {
+  return {
+    pathScope: 'soft',
+    pathFields: SCOPE_PATH_FIELDS.filter((field) => turn[field].length > 0),
+    autoApproveTools: [...turn.autoApproveTools],
+  };
 }
 
 /**
@@ -252,15 +275,13 @@ export interface UnenforceableToolGroupsTurn {
 export function unenforceableToolGroups(
   architecture: string,
   policy: Pick<AgentToolPolicy, 'keepToolGroups' | 'planMode' | 'subagentsExclusive'>,
-  turn: UnenforceableToolGroupsTurn = {},
+  turn: UnenforceableToolGroupsTurn,
 ): ToolGroup[] {
   const removed = toolGroupsRemovedBy(policy);
-  const pathFields = SCOPE_PATH_FIELDS.filter((field) => (turn[field]?.length ?? 0) > 0);
-  if (removed.length === 0 && !policy.subagentsExclusive && pathFields.length === 0) return [];
+  const options = toolGatingProbeOptions(turn);
+  if (removed.length === 0 && !policy.subagentsExclusive && options.pathFields.length === 0) return [];
   const reports = probeToolGating(architecture, removed, {
-    pathScope: 'soft',
-    pathFields,
-    autoApproveTools: [...(turn.autoApproveTools ?? [])],
+    ...options,
     subagentsExclusive: policy.subagentsExclusive,
   });
   return [...new Set(reports.filter((report) => !report.enforceable).map((report) => report.group))];

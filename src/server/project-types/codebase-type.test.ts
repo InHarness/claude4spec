@@ -352,6 +352,7 @@ describe('M61 — the `<project>` block body of a Codebase project (2.2.26)', ()
       roots: [{ id: 'self', name: 'self', dir: '.', builtin: false, kind: 'sources' }] as SystemPromptInput['roots'],
       currentPagePath: null,
       currentPageBody: null,
+      restoredTools: [],
       contextType: 'code_reader',
       interactionRules: CONTEXT_TYPE_REGISTRY.code_reader.interactionRules,
       pages: false,

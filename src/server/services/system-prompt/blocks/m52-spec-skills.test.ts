@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { buildSystemPrompt, KNOWN_CONTEXT_TYPES, type SystemPromptInput } from '../../chat-context.js';
+import { buildSystemPrompt, KNOWN_CONTEXT_TYPES, promptCompositionFor, type SystemPromptInput } from '../../chat-context.js';
 import { currentSkillOf, registerProjectRootedSkills } from '../../project-rooted-skills.js';
 import { SkillRegistry } from '../../skill-registry.js';
 import { RootRegistry } from '../../../roots/registry.js';
@@ -39,6 +39,7 @@ function build(overrides: Partial<SystemPromptInput>): string {
     roots: [{ id: 'pages', name: 'pages', dir: 'pages', kind: 'pages', builtin: true }],
     currentPagePath: null,
     currentPageBody: null,
+    restoredTools: [],
     ...overrides,
   });
 }
@@ -100,8 +101,14 @@ describe('<available_skills> — M52 lines (2.1.9)', () => {
   });
 
   it('[ac:6evgp041] each M52 line has its own emission condition: skill_ref always, exposed iff a project-exposed entry, update_skill_file iff spec-skill-tools mounted, hits iff the skills root has a file', () => {
-    // Nothing of the turn holds: the skill_ref line alone — in every context type, brief frame included.
-    for (const contextType of KNOWN_CONTEXT_TYPES) {
+    // Nothing of the turn holds: the skill_ref line alone — in every context type whose
+    // composition carries `<available_skills>`, brief frame included (`brief_implementation`
+    // attaches no skill and has no such block, 2.1.122).
+    const withSkillsBlock = KNOWN_CONTEXT_TYPES.filter((ct) =>
+      promptCompositionFor(ct).some((entry) => entry.block === 'available_skills'),
+    );
+    expect(withSkillsBlock).toContain('chat');
+    for (const contextType of withSkillsBlock) {
       const lean = block(build({ contextType, brief: null, availableSkills: [] }));
       expect(lean, contextType).toContain(SKILL_REF_LINE);
       expect(lean, contextType).not.toContain(EXPOSED_LINE);

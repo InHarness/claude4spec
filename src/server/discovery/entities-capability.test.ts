@@ -236,6 +236,7 @@ describe('project without the capability `entities` (2.1.77)', () => {
       roots: [pagesRoot],
       currentPagePath: null,
       currentPageBody: null,
+      restoredTools: [],
     };
     const without = buildSystemPrompt({ ...input, entities: false });
     expect(without).not.toContain('<entity_embeds');

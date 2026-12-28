@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -8,6 +8,19 @@ import { chatRouter } from './chat.js';
 import type { AgentTurnDeps } from './agent-turn.js';
 import { ADAPTIVE_THINKING_ONLY, resolveModel } from '@inharness-ai/agent-adapters';
 import { DEFAULT_EFFORT, DEFAULT_MODEL } from '../../core/agent/models.js';
+
+/** Every `probeToolGating` call the route makes, recorded and passed through to the real library. */
+const probeCalls = vi.hoisted(() => [] as Array<[string, readonly string[], unknown]>);
+vi.mock('@inharness-ai/agent-adapters', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@inharness-ai/agent-adapters')>();
+  return {
+    ...actual,
+    probeToolGating: (...args: Parameters<typeof actual.probeToolGating>) => {
+      probeCalls.push([args[0], args[1], args[2]]);
+      return actual.probeToolGating(...args);
+    },
+  };
+});
 
 /**
  * `GET /api/chat/config` — the model catalog as the UI sees it.
@@ -69,6 +82,25 @@ describe('GET /api/chat/config — the claude-code catalog', () => {
     // the client defaults it to `true` when absent, which would silently mask a
     // route that stopped reporting it.
     expect(res.body.planModeEnforceable).toBe(true);
+  });
+
+  it('2.2.41 (M05 `bm9htlri`, brief 9.6): asks the probe about the plan preset with the soft scope, the path fields and autoApproveTools — never the two-argument shape', async () => {
+    const { PLAN_MODE_DENY_GROUPS } = await import('@inharness-ai/agent-adapters');
+    const { CLAUDE_CODE_TASK_TRACKING_TOOLS } = await import('@inharness-ai/agent-adapters/claude-code');
+    probeCalls.length = 0;
+    const res = await request(app()).get('/chat/config');
+    expect(res.status).toBe(200);
+    expect(res.body.planModeEnforceable).toBe(true);
+    const presetCalls = probeCalls.filter(([, groups]) => PLAN_MODE_DENY_GROUPS.every((g) => groups.includes(g)));
+    expect(presetCalls.length).toBeGreaterThan(0);
+    for (const [, , options] of presetCalls) {
+      // The project's deny-list is never empty (the implicit artifact deny-set).
+      expect(options).toMatchObject({
+        pathScope: 'soft',
+        pathFields: expect.arrayContaining(['disallowedPaths']),
+        autoApproveTools: expect.arrayContaining([...CLAUDE_CODE_TASK_TRACKING_TOOLS]),
+      });
+    }
   });
 
   it('[ac:ac-picker-modelu-w-composerze-czatu-poka] offers exactly the four selectable aliases, strongest first, with opus-5.5 as the default', async () => {

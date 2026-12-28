@@ -308,6 +308,7 @@ function build(overrides: Partial<SystemPromptInput>): string {
     ],
     currentPagePath: null,
     currentPageBody: null,
+    restoredTools: [],
     contextType: 'chat',
     ...overrides,
   });

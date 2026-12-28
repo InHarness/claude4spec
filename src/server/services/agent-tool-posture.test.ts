@@ -160,8 +160,10 @@ describe('resolveAgentToolPolicy', () => {
         expect(policyFor(CONTEXT_TYPE_REGISTRY.chat, planMode).restoredTools).toEqual(['Bash']);
       }
     }
-    // Omitted = none.
-    expect(resolveAgentToolPolicy({ cwd, rowKeptGroups: [], planMode: false, rowHasSubagent: false }).restoredTools).toEqual([]);
+    // A row that restores nothing passes `[]` (the field is required).
+    expect(
+      resolveAgentToolPolicy({ cwd, rowKeptGroups: [], rowRestoredTools: [], planMode: false, rowHasSubagent: false }).restoredTools,
+    ).toEqual([]);
   });
 });
 
@@ -270,12 +272,12 @@ describe('turnCallableBuiltins — removal, hiding and restoration', () => {
     // A restoration next to a group the row does not keep returns nothing either.
     expect(turnCallableBuiltins({ keepToolGroups: ['file-read'], planMode: false, restoredTools: ['Bash'] })).not.toContain('Bash');
     // A name outside every hidden group is not added by a restoration.
-    const base = turnCallableBuiltins({ keepToolGroups: ['delegation'], planMode: false });
+    const base = turnCallableBuiltins({ keepToolGroups: ['delegation'], planMode: false, restoredTools: [] });
     expect(turnCallableBuiltins({ keepToolGroups: ['delegation'], planMode: false, restoredTools: ['Read', 'Bash'] })).toEqual(base);
   });
 
   it('without restorations a kept hidden group leaves the catalog whole', () => {
-    const catalog = turnCallableBuiltins({ keepToolGroups: ['shell', 'file-read'], planMode: false });
+    const catalog = turnCallableBuiltins({ keepToolGroups: ['shell', 'file-read'], planMode: false, restoredTools: [] });
     for (const t of shellMembers) expect(catalog, t).not.toContain(t);
     expect(catalog).toContain('Read');
   });

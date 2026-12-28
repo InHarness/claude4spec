@@ -659,6 +659,7 @@ describe('POST /api/external-skills/local on a Codebase project (2.1.99)', () =>
       roots: [{ id: 'self', name: 'self', dir: '.', builtin: false, kind: 'sources' }] as unknown as Parameters<typeof buildSystemPrompt>[0]['roots'],
       currentPagePath: null,
       currentPageBody: null,
+      restoredTools: [],
       contextType: 'code_reader',
       interactionRules: CONTEXT_TYPE_REGISTRY.code_reader.interactionRules,
       pages: false,

@@ -61,6 +61,7 @@ function build(overrides: Partial<SystemPromptInput>): string {
     roots: [rootAt('pages')],
     currentPagePath: null,
     currentPageBody: null,
+    restoredTools: [],
     ...overrides,
   });
 }
@@ -2634,6 +2635,7 @@ describe('M48 — composition by the row of the registry (2.1.88)', () => {
         roots: [rootAt('pages')],
         currentPagePath: null,
         currentPageBody: null,
+        restoredTools: [],
         contextType: row.value,
         interactionRules: row.interactionRules,
         mcpInventory: CHAT_INVENTORY,

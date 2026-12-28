@@ -18,6 +18,19 @@ import { APP_CONFIG_RESPONSE_FIELDS, APP_CONFIG_RESPONSE_REQUIRED } from '../../
 import { accessEntryStatus } from '../access/entry-status.js';
 import { DISABLED_PLUGINS_KEY } from '../core/plugin-host/disabled-plugins.js';
 
+/** Every `probeToolGating` call the route makes, recorded and passed through to the real library. */
+const probeCalls = vi.hoisted(() => [] as Array<[string, readonly string[], unknown]>);
+vi.mock('@inharness-ai/agent-adapters', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@inharness-ai/agent-adapters')>();
+  return {
+    ...actual,
+    probeToolGating: (...args: Parameters<typeof actual.probeToolGating>) => {
+      probeCalls.push([args[0], args[1], args[2]]);
+      return actual.probeToolGating(...args);
+    },
+  };
+});
+
 // 0.1.91 — the project `name` is display-only (folder identity is sha1(cwd), not the
 // name), so the PATCH /config DTO accepts full Unicode and rejects only control chars.
 describe('PATCH /config — name accepts full Unicode, rejects control chars (0.1.91)', () => {
@@ -196,14 +209,36 @@ describe('GET/PATCH /config — agent posture (2.1.167)', () => {
    * contract test.
    */
   it('reports the escape surfaces the library gives for the project setting\'s groups', async () => {
-    const { probeToolGating } = await import('@inharness-ai/agent-adapters');
+    const probe = await import('@inharness-ai/agent-adapters');
+    const { CLAUDE_CODE_TASK_TRACKING_TOOLS } = await import('@inharness-ai/agent-adapters/claude-code');
+    // 2.2.41 (M05 `bm9htlri`, brief 9.6): the three-argument probe — the soft
+    // scope (the project's deny-list is never empty) and a row-less turn's
+    // autoApproveTools (the task-tracking core).
+    const scopedOptions = {
+      pathScope: 'soft' as const,
+      pathFields: ['disallowedPaths' as const],
+      autoApproveTools: [...CLAUDE_CODE_TASK_TRACKING_TOOLS],
+    };
     const expected = [
-      ...new Set(probeToolGating('claude-code', ['file-read', 'file-write', 'shell']).flatMap((r) => r.escapeSurfaces)),
+      ...new Set(
+        probe.probeToolGating('claude-code', ['file-read', 'file-write', 'shell'], scopedOptions).flatMap((r) => r.escapeSurfaces),
+      ),
     ];
 
+    probeCalls.length = 0;
     const res = await request(app()).get('/config');
     expect(res.status).toBe(200);
     expect([...res.body.agent.toolGating.escapeSurfaces].sort()).toEqual([...expected].sort());
+    // Never the two-argument shape: the badge's probe carries the scope and autoApproveTools.
+    const badgeCalls = probeCalls.filter(([, groups]) => groups.includes('file-read'));
+    expect(badgeCalls.length).toBeGreaterThan(0);
+    for (const [, , options] of badgeCalls) {
+      expect(options).toMatchObject({
+        pathScope: 'soft',
+        pathFields: expect.arrayContaining(['disallowedPaths']),
+        autoApproveTools: expect.arrayContaining([...CLAUDE_CODE_TASK_TRACKING_TOOLS]),
+      });
+    }
   });
 });
 

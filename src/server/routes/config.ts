@@ -37,9 +37,10 @@ import {
   type ToolGatingStrength,
   type ToolGroup,
 } from '@inharness-ai/agent-adapters';
-import { DIRECT_FILESYSTEM_DENY_GROUPS } from '../services/agent-tool-posture.js';
+import { CLAUDE_CODE_TASK_TRACKING_TOOLS } from '@inharness-ai/agent-adapters/claude-code';
+import { DIRECT_FILESYSTEM_DENY_GROUPS, toolGatingProbeOptions } from '../services/agent-tool-posture.js';
 import { DISABLED_PLUGINS_KEY, pluginBlacklistEntry, readDisabledPlugins } from '../core/plugin-host/disabled-plugins.js';
-import { TURN_ARCHITECTURE } from '../services/agent-execution-scope.js';
+import { resolveAgentExecutionScope, TURN_ARCHITECTURE } from '../services/agent-execution-scope.js';
 import { hostCapabilityRegistry, projectCapabilitySet, type ProjectCapabilities } from '../project-types/capabilities.js';
 import { contextTypesFor, contextTypeShellRowsFor } from '../services/chat-context.js';
 import { admittedUserRootKinds } from '../../shared/root-kinds.js';
@@ -124,10 +125,11 @@ function configResponse(
   cwd: string,
   skillRegistry: SkillRegistry,
   inactiveKeys: readonly string[] = [],
-  registry?: FieldRegistry,
-  capabilities?: ProjectCapabilities,
+  registry: FieldRegistry | undefined,
+  capabilities: ProjectCapabilities | undefined,
+  scopeRoots: Root[],
 ) {
-  const body = baseConfigResponse(c, cwd, skillRegistry);
+  const body = baseConfigResponse(c, cwd, skillRegistry, scopeRoots, capabilities);
   // 2.1.77 (M26 `ournm78e`): the read answers ACTIVE keys only — a key of a
   // capability the project lacks is not returned, even though it lies in the file.
   stripInactiveKeys(body as unknown as Record<string, unknown>, inactiveKeys, registry);
@@ -214,6 +216,8 @@ function baseConfigResponse(
   c: NormalizedConfig,
   cwd: string,
   skillRegistry: SkillRegistry,
+  scopeRoots: Root[],
+  capabilities: ProjectCapabilities | undefined,
 ) {
   // 0.2.8 (C23): `readConfig` normalizes every branch below — no `??` here.
   const agentAllowedPaths = c.agent.allowedPaths;
@@ -238,9 +242,26 @@ function baseConfigResponse(
    * the turn when one is unenforceable. `escapeSurfaces` is what the library
    * reports for these three groups; on `claude-code` the strength is `soft` —
    * the tools leave the model's catalogue, a model-behaviour gate, not a sandbox.
+   *
+   * 2.2.41 (M05 `bm9htlri`): asked the way a turn asks — under the project's
+   * soft file scope (`resolveAgentExecutionScope`; its deny-list is never
+   * empty) and with the `autoApproveTools` of a turn that has no row behind it:
+   * the task-tracking core, no restoration (the badge is the project setting's,
+   * not any row's; MCP prefixes play no part in the built-in gating).
    */
   const gatingReports = c.agent.disableDirectFilesystemAccess
-    ? probeToolGating('claude-code', DIRECT_FILESYSTEM_DENY_GROUPS as ToolGroup[])
+    ? (() => {
+        const scope = resolveAgentExecutionScope({ cwd, roots: scopeRoots, capabilities });
+        return probeToolGating(
+          'claude-code',
+          DIRECT_FILESYSTEM_DENY_GROUPS as ToolGroup[],
+          toolGatingProbeOptions({
+            allowedPaths: scope.allowedPaths,
+            disallowedPaths: scope.disallowedPaths,
+            autoApproveTools: CLAUDE_CODE_TASK_TRACKING_TOOLS,
+          }),
+        );
+      })()
     : [];
   const agentToolGating = {
     enforceable: gatingReports.every((r) => r.enforceable),
@@ -379,7 +400,9 @@ export function configRouter(deps: ConfigRouterDeps): Router {
     // Spojne z istniejacym wzorcem SkillResolver (per-query disk read).
     const c = readProjectConfig();
     const all = fullRegistry();
-    res.json(configResponse(c, cwd, skillRegistry, all.inactiveKeys(capabilities), all, capabilities));
+    res.json(
+      configResponse(c, cwd, skillRegistry, all.inactiveKeys(capabilities), all, capabilities, deps.effectiveRoots ?? c.roots),
+    );
   });
 
   router.patch('/config', async (req, res, next) => {
@@ -537,7 +560,15 @@ export function configRouter(deps: ConfigRouterDeps): Router {
         deps.onContextConfigChanged?.(activationOnly ? { reason: 'activation-changed' } : undefined);
       }
       res.json({
-        ...configResponse(narrowRoots(updated), cwd, skillRegistry, inactive, all, capabilities),
+        ...configResponse(
+          narrowRoots(updated),
+          cwd,
+          skillRegistry,
+          inactive,
+          all,
+          capabilities,
+          deps.effectiveRoots ?? narrowRoots(updated).roots,
+        ),
         ...(warnings.length > 0 ? { warnings } : {}),
       });
     } catch (err) {

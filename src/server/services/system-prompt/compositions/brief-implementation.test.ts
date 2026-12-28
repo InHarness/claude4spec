@@ -65,6 +65,7 @@ function nodeInput(role: ImplementationRole, overrides: Partial<SystemPromptInpu
     roots: [{ id: 'self', name: 'self', dir: '.', builtin: false, kind: 'sources' }] as unknown as SystemPromptInput['roots'],
     currentPagePath: null,
     currentPageBody: null,
+    restoredTools: [],
     contextType: 'brief_implementation',
     interactionRules: interactionRulesForTurn('brief_implementation'),
     pages: false,

@@ -288,6 +288,7 @@ describe('M76 — the `<project>` block body of an Agent project (2.2.26)', () =
       roots: [{ id: 'pages', name: 'pages', dir: 'pages', kind: 'pages', builtin: true }],
       currentPagePath: null,
       currentPageBody: null,
+      restoredTools: [],
       contextType: 'chat',
       projectType: 'agent',
     });

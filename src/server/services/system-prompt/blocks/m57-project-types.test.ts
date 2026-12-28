@@ -60,6 +60,7 @@ function promptFor(type: string, overrides: Partial<SystemPromptInput> = {}): st
     roots: [{ id: 'pages', name: 'pages', dir: 'pages', kind: 'pages', builtin: true }],
     currentPagePath: null,
     currentPageBody: null,
+    restoredTools: [],
     contextType: 'chat',
     projectType: type,
     ...(entry.capabilities.subjects.includes('entities') ? {} : { entities: false }),
@@ -182,6 +183,7 @@ describe('M57 — the body of <project> (L16 `7ngvgv5z`)', () => {
       roots: [{ id: 'pages', name: 'pages', dir: 'pages', kind: 'pages', builtin: true }],
       currentPagePath: null,
       currentPageBody: null,
+      restoredTools: [],
     });
     expect(block(untyped, 'project')).toBe(`<project name="Alpha" cwd="/tmp/alpha" type="spec">\n${descriptionOf('spec')}\n</project>`);
   });

@@ -120,6 +120,7 @@ function codeReaderInput(overrides: Partial<SystemPromptInput> = {}): SystemProm
     codeRoots: [{ id: 'self', dir: '.' }],
     currentPagePath: null,
     currentPageBody: null,
+    restoredTools: [],
     contextType: 'code_reader',
     interactionRules: CONTEXT_TYPE_REGISTRY.code_reader.interactionRules,
     pages: false,

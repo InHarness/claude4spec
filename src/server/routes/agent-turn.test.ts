@@ -4849,7 +4849,11 @@ describe('runAgentTurn — plan-mode enforceability probe before dispatch', () =
   it('[ac:ac-toggle-plan-mode-jest-pokazywany-jako] probes the preset groups synchronously before execute, and refuses before the adapter starts', async () => {
     const probe = await import('@inharness-ai/agent-adapters');
     // Synchronous: the library answers with the reports themselves.
-    const direct = probe.probeToolGating('claude-code', [...probe.PLAN_MODE_DENY_GROUPS]);
+    const direct = probe.probeToolGating('claude-code', [...probe.PLAN_MODE_DENY_GROUPS], {
+      pathScope: 'soft',
+      pathFields: ['disallowedPaths'],
+      autoApproveTools: ['Bash'],
+    });
     expect(Array.isArray(direct)).toBe(true);
     expect(typeof (direct as unknown as { then?: unknown }).then).toBe('undefined');
 

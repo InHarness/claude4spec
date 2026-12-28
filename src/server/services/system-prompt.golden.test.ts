@@ -179,6 +179,7 @@ function base(over: Partial<SystemPromptInput> = {}): SystemPromptInput {
     roots: [rootAt('pages'), rootAt('/outside/adr', 'adr')],
     currentPagePath: null,
     currentPageBody: null,
+    restoredTools: [],
     ...over,
   };
 }

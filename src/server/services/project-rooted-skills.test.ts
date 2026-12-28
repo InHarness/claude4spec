@@ -173,6 +173,7 @@ describe('M52 — packages of the skills root in the registry', () => {
       roots: [{ id: 'pages', name: 'pages', dir: 'pages', kind: 'pages', builtin: true }],
       currentPagePath: null,
       currentPageBody: null,
+      restoredTools: [],
       contextType: 'chat',
       availableSkills: listing,
     });

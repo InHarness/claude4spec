@@ -158,6 +158,7 @@ describe('the provider\'s type decides its entry (M37 r8sajsmk, M52 8zu57gsf, 2.
       roots: [{ id: 'pages', name: 'pages', dir: 'pages', kind: 'pages', builtin: true }],
       currentPagePath: null,
       currentPageBody: null,
+      restoredTools: [],
       contextType: 'chat',
       availableSkills: listing,
     });
@@ -198,6 +199,7 @@ function availableSkillsOf(listing: ReturnType<SkillResolver['resolveForContext'
     roots: [{ id: 'pages', name: 'pages', dir: 'pages', kind: 'pages', builtin: true }],
     currentPagePath: null,
     currentPageBody: null,
+    restoredTools: [],
     contextType,
     availableSkills: listing,
   });

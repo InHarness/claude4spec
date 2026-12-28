@@ -8,8 +8,12 @@ import {
   assertPlanModeAvailable,
   defaultRowOf,
   planPostureOf,
+  rowRestoredTools,
   rowsOfRegistry,
 } from '../services/context-types/registry.js';
+import { CLAUDE_CODE_TASK_TRACKING_TOOLS } from '@inharness-ai/agent-adapters/claude-code';
+import { toolGatingProbeOptions } from '../services/agent-tool-posture.js';
+import { resolveAgentExecutionScope } from '../services/agent-execution-scope.js';
 import { nanoid } from 'nanoid';
 import {
   architectureCapabilities,
@@ -96,6 +100,24 @@ export function chatRouter(deps: AgentTurnDeps): Router {
 
   // claude4spec eksponuje wylacznie architekture `claude-code` (lokalny CLI, sesja subskrypcyjna).
   // Endpoint przeniesiony z /api/config (kolizja z M01 app config) na /api/chat/config.
+  /**
+   * 2.2.41 (M05 `bm9htlri`): the plan preset asked of the probe the way a turn
+   * asks it — under the project's soft file scope (its deny-list is never empty)
+   * and with the `autoApproveTools` a turn of the project's default value hands
+   * the adapter (task-tracking core + that row's restorations; MCP prefixes play
+   * no part in the built-in gating).
+   */
+  const planModeEnforceable = (): boolean => {
+    const scope = resolveAgentExecutionScope({ cwd: deps.cwd, roots: deps.roots, capabilities: deps.capabilities });
+    const defaultRow = defaultRowOf(rowsOfRegistry(deps.contextTypes));
+    const options = toolGatingProbeOptions({
+      allowedPaths: scope.allowedPaths,
+      disallowedPaths: scope.disallowedPaths,
+      autoApproveTools: [...new Set<string>([...CLAUDE_CODE_TASK_TRACKING_TOOLS, ...rowRestoredTools(defaultRow)])],
+    });
+    return probeToolGating('claude-code', PLAN_MODE_DENY_GROUPS, options).every((report) => report.enforceable);
+  };
+
   router.get('/config', (_req, res) => {
     res.json({
       architectures: {
@@ -141,9 +163,7 @@ export function chatRouter(deps: AgentTurnDeps): Router {
        * On `claude-code` this is always true — every tool group is enforceable,
        * though only at `soft` strength (a model-behaviour gate, not a sandbox).
        */
-      planModeEnforceable: probeToolGating('claude-code', PLAN_MODE_DENY_GROUPS).every(
-        (report) => report.enforceable,
-      ),
+      planModeEnforceable: planModeEnforceable(),
       /**
        * The plan posture of the project's default value — what a first message
        * (no thread yet) is founded in. The composer reads it before a thread

@@ -34,6 +34,7 @@ function build(overrides: Partial<SystemPromptInput>): string {
     roots: [{ id: 'pages', name: 'pages', dir: 'pages', kind: 'pages', builtin: true }],
     currentPagePath: null,
     currentPageBody: null,
+    restoredTools: [],
     ...overrides,
   });
 }

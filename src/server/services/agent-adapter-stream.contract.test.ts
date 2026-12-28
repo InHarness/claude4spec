@@ -244,18 +244,19 @@ describe('unenforceableToolGroups — the probe of every removed group (M05)', (
       subagentsExclusive: false,
       restoredTools: [],
     };
-    expect(unenforceableToolGroups('codex', rowWithholdsShell)).toContain('shell');
+    expect(unenforceableToolGroups('codex', rowWithholdsShell, turnFieldsOf(rowWithholdsShell, PATH_SCOPES[1]))).toContain('shell');
 
     // The same architecture with `shell` kept: nothing removed, nothing to refuse.
     const keepAll: AgentToolPolicy = { keepToolGroups: [...ALL_TOOL_GROUPS], planMode: false, subagentsExclusive: false, restoredTools: [] };
-    expect(unenforceableToolGroups('codex', keepAll)).toEqual([]);
+    expect(unenforceableToolGroups('codex', keepAll, turnFieldsOf(keepAll, PATH_SCOPES[1]))).toEqual([]);
   });
 
   it('lets every registry turn policy start on claude-code — every removed, implied and scope-hidden group is enforceable there', () => {
     for (const { label, policy } of everyTurnPolicy()) {
-      expect(unenforceableToolGroups('claude-code', policy), label).toEqual([]);
-      // 2.2.41 (M05 `bm9htlri`): over the non-empty scope, with the turn's autoApproveTools
-      // (task-tracking core + the row's restorations) along.
+      // 2.2.41 (M05 `bm9htlri`): the probe always gets the scope and the turn's
+      // autoApproveTools (task-tracking core + the row's restorations) — over the
+      // empty scope and over the non-empty one, the app's real case.
+      expect(unenforceableToolGroups('claude-code', policy, turnFieldsOf(policy, PATH_SCOPES[1])), label).toEqual([]);
       expect(
         unenforceableToolGroups('claude-code', policy, turnFieldsOf(policy, NON_EMPTY_SCOPE)),
         `${label} scoped`,
