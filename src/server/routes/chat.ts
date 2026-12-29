@@ -44,6 +44,25 @@ import { checkSelectableModel, describeModels, type Model } from './models.js';
 import { DEFAULT_EFFORT, DEFAULT_MODEL } from '../../core/agent/models.js';
 import { resolveTurnModel, resolveTurnReasoning, stripClientReasoningFields } from './reasoning.js';
 
+/**
+ * The dev console observer handed to a chat turn; `null` outside dev.
+ *
+ * `showAdapterReady: false`: the library's own rendering of `adapter_ready`
+ * prints the raw `sdkConfig` (host env included). The turn loop already logs
+ * `[agent] adapter ready` in every mode through the app's allow-list
+ * projection, so no deny-list (`sdkConfigExclude`) is kept here on purpose.
+ */
+export function buildConsoleObserver(mode: AgentTurnDeps['mode']): StreamObserver | null {
+  if (mode !== 'dev') return null;
+  return createConsoleObserver({
+    thinking: true,
+    subagents: true,
+    usage: true,
+    showAdapterReady: false,
+    toolResultMaxLen: 20000,
+  });
+}
+
 export function chatRouter(deps: AgentTurnDeps): Router {
   const router = Router();
   // M31: per-project registries arrive via agentDeps (one pair per context).
@@ -86,17 +105,7 @@ export function chatRouter(deps: AgentTurnDeps): Router {
   const cascadeAbortChildren = (abortedThreadId: string): void =>
     abortChildTurns(activeAdapters, pendingInputs, abortedThreadId);
 
-  const consoleObserver: StreamObserver | null = deps.mode === 'dev'
-    ? createConsoleObserver({
-        thinking: true,
-        subagents: true,
-        usage: true,
-        showAdapterReady: true,
-        compactAdapterReady: true,
-        toolResultMaxLen: 20000,
-        sdkConfigExclude: ['mcpServers'],
-      })
-    : null;
+  const consoleObserver = buildConsoleObserver(deps.mode);
 
   // claude4spec eksponuje wylacznie architekture `claude-code` (lokalny CLI, sesja subskrypcyjna).
   // Endpoint przeniesiony z /api/config (kolizja z M01 app config) na /api/chat/config.
