@@ -617,20 +617,61 @@ export function matchComparisons(source: string, literals: Iterable<string>, opt
   return hits;
 }
 
-/** A quoted literal from `literals`: `'X'`, `"X"` or a whole template `` `X` ``. */
+/**
+ * A quoted literal from `literals`: `'X'`, `"X"` or a whole template `` `X` ``.
+ * A literal is a literal wherever it is written: a `'X'` or `"X"` inside the
+ * static text of a longer string literal (e.g. `type="X"` in the prose of a
+ * template) counts too, once per occurrence, on its own line.
+ */
 export function matchQuotedLiterals(source: string, literals: Iterable<string>): Hit[] {
-  const wanted = new Set(literals);
+  const wanted = [...new Set(literals)].filter((name) => name.length > 0);
+  const wantedSet = new Set(wanted);
   const { literals: tokens } = lex(source);
   const lineOf = lineIndex(source);
-  return tokens
-    .filter((t) => t.value !== null && wanted.has(t.value))
-    .map((t) => ({ line: lineOf(t.start), literal: t.value ?? '' }));
+  const hits: Array<Hit & { at: number }> = [];
+  for (const t of tokens) {
+    if (t.value !== null && wantedSet.has(t.value)) {
+      hits.push({ at: t.start, line: lineOf(t.start), literal: t.value });
+      continue;
+    }
+    for (const chunk of t.chunks) {
+      for (const name of wanted) {
+        for (const quote of ["'", '"']) {
+          if (quote === t.quote) continue;
+          const needle = `${quote}${name}${quote}`;
+          let idx = chunk.text.indexOf(needle);
+          while (idx !== -1) {
+            hits.push({ at: chunk.offset + idx, line: lineOf(chunk.offset + idx), literal: name });
+            idx = chunk.text.indexOf(needle, idx + needle.length);
+          }
+        }
+      }
+    }
+  }
+  return hits.sort((a, b) => a.at - b.at).map(({ line, literal }) => ({ line, literal }));
+}
+
+/** Index of the last non-whitespace character before `idx`, or -1. */
+function prevNonSpace(text: string, idx: number): number {
+  let k = idx - 1;
+  while (k >= 0 && /\s/.test(text.charAt(k))) k--;
+  return k;
+}
+
+/** Index of the first non-whitespace character at or after `idx`, or -1. */
+function nextNonSpace(text: string, idx: number): number {
+  let k = idx;
+  while (k < text.length && /\s/.test(text.charAt(k))) k++;
+  return k < text.length ? k : -1;
 }
 
 /**
  * A closed union (`'a' | 'b'`) or an array (`['a', 'b']`) of quoted literals:
  * at least two elements, every one in `members`, at least one outside
- * `ambiguous`. Whitespace between elements (newlines included) is collapsed,
+ * `ambiguous`. A union is judged whole: a non-literal member before the first
+ * literal (`Foo | 'a' | 'b'`) or after the last one (`'a' | 'b' | string`)
+ * makes it no hit; a leading `|` of a union written one member per line
+ * (`type S = | 'a' | 'b'`) is no member. Whitespace between elements (newlines included) is collapsed,
  * so a union written one member per line counts. The hit's literal is the
  * elements in source order joined with `' | '`; its line is the first element's.
  */
@@ -665,9 +706,18 @@ export function matchLiteralUnions(source: string, members: Iterable<string>, am
     if (run.length < 2) continue;
     const last = run[run.length - 1];
     if (separator === ',') {
-      const opened = /\[\s*$/.test(code.slice(0, first.start));
+      const opened = code.charAt(prevNonSpace(code, first.start)) === '[';
       const closed = last ? /^\s*,?\s*\]/.test(code.slice(last.end)) : false;
       if (!opened || !closed) continue;
+    }
+    if (separator === '|') {
+      const op = prevNonSpace(code, first.start);
+      if (op >= 0 && (code.charAt(op) === '|' || code.charAt(op) === '&')) {
+        const ahead = prevNonSpace(code, op);
+        if (ahead >= 0 && /[\w$)\]}>'"`]/.test(code.charAt(ahead))) continue;
+      }
+      const nextOp = last ? nextNonSpace(code, last.end) : -1;
+      if (nextOp >= 0 && (code.charAt(nextOp) === '|' || code.charAt(nextOp) === '&')) continue;
     }
     const values = run.map((t) => t.value ?? '');
     if (!values.every((v) => inSet.has(v))) continue;

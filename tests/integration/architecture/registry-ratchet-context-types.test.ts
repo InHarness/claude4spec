@@ -45,8 +45,8 @@ const LEDGER: RatchetEntry[] = [
   known(
     'src/server/services/brief-authoring-skill.ts',
     'codebase_chat',
-    1,
-    'Skill pisania briefu nazywa swój typ kontekstu literałem w deklaracji contextTypes: [codebase_chat] zamiast czytać wiązanie z wiersza rejestru. Wzmianka "codebase_chat" w prozie template ciała skilla jest fragmentem dłuższego literału, nie całym literałem, więc dopasowanie jej nie liczy.',
+    2,
+    'Skill pisania briefu nazywa swój typ kontekstu literałem w deklaracji contextTypes: [codebase_chat] zamiast czytać wiązanie z wiersza rejestru. Drugie wystąpienie to "codebase_chat" w prozie template ciała skilla (<interaction_context type="codebase_chat">): proza w literale, nie komentarz, więc skaner liczy je zgodnie z regułą dopasowania.',
   ),
 ];
 

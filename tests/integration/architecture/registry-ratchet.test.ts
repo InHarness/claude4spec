@@ -107,6 +107,20 @@ describe('registry-ratchet: forbidden literal is found', () => {
       { line: 3, literal: 'host-skill' },
     ]);
   });
+
+  it('a quoted name inside the prose of a longer literal counts, a bare word does not', () => {
+    const source = src(
+      'const body = `as <interaction_context type="codebase_chat"> and \'codebase_chat\'`;',
+      "const s = 'see \"codebase_chat\" here';",
+      'const t = `a codebase_chat turn`;',
+      "const u = 'codebase_chat_x';",
+    );
+    expect(matchQuotedLiterals(source, ['codebase_chat'])).toEqual([
+      { line: 1, literal: 'codebase_chat' },
+      { line: 1, literal: 'codebase_chat' },
+      { line: 2, literal: 'codebase_chat' },
+    ]);
+  });
 });
 
 describe('registry-ratchet: comments are skipped (criterion 2)', () => {
@@ -226,6 +240,21 @@ describe('registry-ratchet: closed unions and arrays', () => {
     expect(matchLiteralUnions(source, SOURCE_NAMES, AMBIGUOUS)).toEqual([
       { line: 2, literal: 'writing-style | host-skill' },
       { line: 4, literal: 'project-exposed | host' },
+    ]);
+  });
+
+  it('a union with a non-literal member before or after the literals is no hit', () => {
+    const source = src(
+      "type A = Foo | 'project-exposed' | 'host-skill';",
+      "type B = 'writing-style' | 'host-skill' | string;",
+      "type C = Bar[] | 'project-exposed' | 'host-skill' | Baz;",
+      "type D = 'project-exposed' | 'host-skill' | `x${y}`;",
+      "type E = | 'project-exposed' | 'host-skill';",
+      "function f(x: 'project-exposed' | 'host-skill') {}",
+    );
+    expect(matchLiteralUnions(source, SOURCE_NAMES, AMBIGUOUS)).toEqual([
+      { line: 5, literal: 'project-exposed | host-skill' },
+      { line: 6, literal: 'project-exposed | host-skill' },
     ]);
   });
 });
