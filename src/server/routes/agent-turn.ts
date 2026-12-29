@@ -23,7 +23,7 @@ import {
   BACKGROUND_WAKEUP_GRACE_MS,
   CLAUDE_CODE_TASK_TRACKING_TOOLS,
 } from '@inharness-ai/agent-adapters/claude-code';
-import { redactSecrets } from '../services/redact-secrets.js';
+import { projectSdkConfigForLog } from '../services/sdk-config-log.js';
 import type { ChatService } from '../services/chat.js';
 import type { AgentCredentialSource } from '../services/workspace-agent-credential.js';
 import type { PagesService } from '../services/pages.js';
@@ -2876,15 +2876,18 @@ export async function runAgentTurn(
            * `turn_start`.
            *
            * Logged because it is the only record of what the turn actually ran
-           * with. `sdkConfig` is library-shaped and carries `custom_env` with a
-           * decrypted API key, so it goes through `redactSecrets` first.
+           * with. `sdkConfig` is library-owned and carries the whole host env
+           * (plus `custom_env` with a decrypted API key), so it is never
+           * redacted and logged: it is projected through an allow-list
+           * (`projectSdkConfigForLog`), which builds a new object holding only
+           * the fields the application chose.
            */
           case 'adapter_ready':
             console.info(
               '[agent] adapter ready',
               JSON.stringify({
                 adapter: event.adapter,
-                sdkConfig: redactSecrets(event.sdkConfig),
+                sdkConfig: projectSdkConfigForLog(event.sdkConfig),
               }),
             );
             break;

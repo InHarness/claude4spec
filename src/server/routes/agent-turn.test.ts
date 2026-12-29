@@ -224,6 +224,7 @@ import {
 } from '../services/context-types/registry.js';
 import { turnToolCell } from '../operations/profile-gate.js';
 import { ChatService } from '../services/chat.js';
+import { buildConsoleObserver } from './chat.js';
 import { runMigrations } from '../db/migrate.js';
 import { TransagentDispatcher } from '../services/transagent-dispatcher.js';
 import {
@@ -3235,33 +3236,86 @@ describe('runAgentTurn — 0.2.50 turn-lifecycle contract', () => {
   });
 
   /**
-   * `sdkConfig` is library-shaped and carries `custom_env`, which holds a
-   * DECRYPTED api key whenever the project uses a stored credential. Logging it
-   * verbatim would write a live credential to disk in plaintext.
+   * `sdkConfig` is library-owned: it carries the whole host `process.env`
+   * (under `env`), `custom_env` with a DECRYPTED api key, MCP server configs
+   * with their own env, and whatever a future library release adds. Neither the
+   * `[agent] adapter ready` line (every mode) nor the dev console observer may
+   * print any of it — only the allow-listed projection.
    */
-  it('never logs a raw secret from adapter_ready sdkConfig', async () => {
-    hoisted.events = [
-      {
-        type: 'adapter_ready',
-        adapter: 'claude-code',
-        sdkConfig: { custom_env: { ANTHROPIC_API_KEY: 'sk-ant-super-secret' } },
+  describe('adapter_ready sdkConfig never leaks a secret into the server log', () => {
+    const sdkConfigFixture = {
+      model: 'claude-x',
+      cwd: '/w',
+      env: {
+        DATABASE_URL: 'postgres://u:pw-db-secret@h/db',
+        GH_PAT: 'ghp_gh-secret',
+        OPENAI_KEY: 'sk-openai-secret',
+        PATH: '/usr/bin',
       },
-      { type: 'result', sessionId: 's1' },
+      custom_env: { ANTHROPIC_API_KEY: 'sk-ant-super-secret' },
+      mcpServers: { c4s: { command: 'node', env: { TOKEN: 'mcp-secret' } } },
+      somethingNew: { nested: 'future-secret' },
+    };
+    const forbidden = [
+      'pw-db-secret',
+      'ghp_gh-secret',
+      'sk-openai-secret',
+      'sk-ant-super-secret',
+      'mcp-secret',
+      'future-secret',
+      'DATABASE_URL',
+      'GH_PAT',
+      'OPENAI_KEY',
     ];
-    const { deps } = makeDeps();
-    const logged: string[] = [];
-    const spy = vi.spyOn(console, 'info').mockImplementation((...args: unknown[]) => {
-      logged.push(args.map(String).join(' '));
+    const required = ['claude-x', '/w', 'c4s', 'ANTHROPIC_API_KEY'];
+
+    async function captureTurnOutput(consoleObserver: AgentTurnInput['consoleObserver']): Promise<string> {
+      hoisted.events = [
+        { type: 'adapter_ready', adapter: 'claude-code', sdkConfig: sdkConfigFixture },
+        // A real `result` carries `usage`; the dev observer prints it.
+        { type: 'result', sessionId: 's1', usage: { inputTokens: 1, outputTokens: 1 } },
+      ];
+      const { deps } = makeDeps();
+      const captured: string[] = [];
+      const record = (...args: unknown[]): void => {
+        captured.push(args.map((a) => (typeof a === 'string' ? a : String(a))).join(' '));
+      };
+      const spies = [
+        vi.spyOn(console, 'info').mockImplementation(record),
+        vi.spyOn(console, 'log').mockImplementation(record),
+        vi.spyOn(console, 'warn').mockImplementation(record),
+        vi.spyOn(console, 'error').mockImplementation(record),
+        vi.spyOn(process.stdout, 'write').mockImplementation((chunk: unknown) => {
+          captured.push(typeof chunk === 'string' ? chunk : Buffer.from(chunk as Uint8Array).toString('utf8'));
+          return true;
+        }),
+      ];
+      try {
+        const input = makeInput();
+        input.consoleObserver = consoleObserver;
+        await runAgentTurn(deps, input);
+      } finally {
+        for (const spy of spies) spy.mockRestore();
+      }
+      return captured.join('\n');
+    }
+
+    function expectNoLeak(all: string): void {
+      for (const needle of forbidden) expect(all).not.toContain(needle);
+      // The allowed diagnosis still shows: model, cwd, MCP server NAME and the
+      // custom_env variable NAME (which vars were set is not itself the secret).
+      for (const needle of required) expect(all).toContain(needle);
+    }
+
+    it('prod (consoleObserver: null): logs only the allow-listed projection', async () => {
+      expectNoLeak(await captureTurnOutput(null));
     });
 
-    await runAgentTurn(deps, makeInput());
-    spy.mockRestore();
-
-    const all = logged.join('\n');
-    expect(all).not.toContain('sk-ant-super-secret');
-    // The key NAME still shows — which env vars were set is useful and is not
-    // itself the secret.
-    expect(all).toContain('ANTHROPIC_API_KEY');
+    it('dev (buildConsoleObserver("dev")): the observer does not print adapter_ready either', async () => {
+      const observer = buildConsoleObserver('dev');
+      expect(observer).not.toBeNull();
+      expectNoLeak(await captureTurnOutput(observer));
+    });
   });
 
   /**
