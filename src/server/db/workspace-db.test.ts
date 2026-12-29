@@ -101,7 +101,14 @@ describe('M41 openWorkspaceDb — the workspace-scope database', () => {
       .prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name")
       .all() as Array<{ name: string }>).map((r) => r.name);
     // Only workspace-scope authored tables — no slot host tables, no entity tables.
-    expect(tables).toEqual(['remote_run', 'remote_run_outcome', 'remote_run_wake', 'schema_migrations', 'workflow_run_dispatch']);
+    expect(tables).toEqual([
+      'remote_run',
+      'remote_run_outcome',
+      'remote_run_wake',
+      'schema_migrations',
+      'workflow_run_dispatch',
+      'workflow_run_queue_entry',
+    ]);
 
     // A project slot in the same local/ directory runs the host chain and gets no remote_run.
     const slot = openDb(path.join(homeLocalDir(home), 'web'));
@@ -322,6 +329,7 @@ describe('M55 remote_run — the Run registry table (database-table remote-run)'
       '007_workflow_run_dispatch',
       '008_remote_run_wake',
       '009_remote_run_progress',
+      '010_workflow_run_queue_entry',
     ]);
     expect(WORKSPACE_MIGRATIONS[2]!.sql).toContain('ADD COLUMN plan_path');
     expect(WORKSPACE_MIGRATIONS[3]!.sql).toContain('ADD COLUMN brief_project_id');
@@ -410,8 +418,8 @@ describe('M55 remote_run — the Run registry table (database-table remote-run)'
       db.prepare('INSERT INTO remote_run (run_id, host_id) VALUES (?, ?)').run('01jold00000000000000000000', 'host-a');
       db.prepare('INSERT INTO remote_run_outcome (run_id, state, source) VALUES (?, ?, ?)').run('01jold00000000000000000000', 'finished', 'host');
       expect(WORKSPACE_MIGRATIONS[8]!.sql).toContain('ALTER TABLE remote_run ADD COLUMN progress_requested INTEGER;');
-      expect(runWorkspaceMigrations(db)).toEqual(['009_remote_run_progress']);
-      expect(runWorkspaceMigrations(db)).toEqual([]);
+      expect(runWorkspaceMigrations(db, WORKSPACE_MIGRATIONS.slice(0, 9))).toEqual(['009_remote_run_progress']);
+      expect(runWorkspaceMigrations(db, WORKSPACE_MIGRATIONS.slice(0, 9))).toEqual([]);
       expect(db.prepare('SELECT progress_requested FROM remote_run').get()).toEqual({ progress_requested: null });
       expect(db.prepare('SELECT progress, progress_at FROM remote_run_outcome').get()).toEqual({ progress: null, progress_at: null });
       expect((db.pragma('index_list(remote_run)') as Array<{ origin: string }>).map((i) => i.origin)).toEqual(['pk']);
@@ -420,7 +428,7 @@ describe('M55 remote_run — the Run registry table (database-table remote-run)'
       expect(registry.get('01jold00000000000000000000')!.progressRequested).toBeNull();
       expect(registry.getOutcome('01jold00000000000000000000')).toMatchObject({ progress: null, progressAt: null });
       const versions = (db.prepare('SELECT version FROM schema_migrations ORDER BY version').all() as Array<{ version: string }>).map((r) => r.version);
-      expect(versions).toEqual(WORKSPACE_MIGRATIONS.map((m) => m.version));
+      expect(versions).toEqual(WORKSPACE_MIGRATIONS.slice(0, 9).map((m) => m.version));
     } finally {
       db.close();
     }
@@ -741,8 +749,8 @@ describe('M55 remote_run_wake — the wake of the ordering thread (database-tabl
       insertRun(db, '01jold0000000000000000000b');
       expect(runWorkspaceMigrations(db, WORKSPACE_MIGRATIONS.slice(0, 8))).toEqual(['008_remote_run_wake']);
       expect(runWorkspaceMigrations(db, WORKSPACE_MIGRATIONS.slice(0, 8))).toEqual([]);
-      // The rest of the chain (009) applies after it, touching no wake row.
-      expect(runWorkspaceMigrations(db)).toEqual(['009_remote_run_progress']);
+      // The rest of the chain (009, 010) applies after it, touching no wake row.
+      expect(runWorkspaceMigrations(db)).toEqual(['009_remote_run_progress', '010_workflow_run_queue_entry']);
       expect(db.prepare('SELECT run_id, result FROM remote_run_wake').all()).toEqual([{ run_id: '01jold0000000000000000000a', result: 'legacy' }]);
       const registry = remoteRunRegistry(() => db);
       expect(registry.listUnwoken()).toEqual([]);
@@ -769,5 +777,95 @@ describe('M55 remote_run_wake — the wake of the ordering thread (database-tabl
     expect(registry.insertWake('01jnone000000000000000000', 'delivered')).toBe(false);
     expect(db.prepare('SELECT run_id, result FROM remote_run_wake').all()).toEqual([{ run_id: '01jthread00000000000000000', result: 'delivered' }]);
     expect(registry.listUnwoken()).toEqual([]);
+  });
+});
+
+/**
+ * 2.2.43 — M66 `666gobpq`, `be15nmos` (database-table `workflow-run-queue-entry`):
+ * the register of the start queue in the workspace DB.
+ */
+describe('M66 workflow_run_queue_entry — the start queue register (database-table workflow-run-queue-entry)', () => {
+  let tmp: string;
+
+  beforeEach(() => {
+    tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'c4s-wf-queue-'));
+  });
+  afterEach(() => {
+    closeWorkspaceDbs();
+    fs.rmSync(tmp, { recursive: true, force: true });
+  });
+
+  it('[section:666gobpq] [entity:workflow-run-queue-entry] PRAGMA table_info matches the entity: id INTEGER PK AUTOINCREMENT, the run pair, the markers, created_at/updated_at TEXT NOT NULL DEFAULT datetime(\'now\'); no FK', () => {
+    const db = openWorkspaceDb({ name: 'team', home: tmp });
+    const cols = db.pragma('table_info(workflow_run_queue_entry)') as Array<{
+      name: string;
+      type: string;
+      notnull: number;
+      dflt_value: string | null;
+      pk: number;
+    }>;
+    expect(cols.map((c) => ({ name: c.name, type: c.type, notnull: c.notnull, dflt: c.dflt_value, pk: c.pk }))).toEqual([
+      { name: 'id', type: 'INTEGER', notnull: 0, dflt: null, pk: 1 },
+      { name: 'run_project_id', type: 'TEXT', notnull: 1, dflt: null, pk: 0 },
+      { name: 'run_id', type: 'TEXT', notnull: 1, dflt: null, pk: 0 },
+      { name: 'workflow_project_id', type: 'TEXT', notnull: 0, dflt: null, pk: 0 },
+      { name: 'kind', type: 'TEXT', notnull: 1, dflt: null, pk: 0 },
+      { name: 'exit', type: 'TEXT', notnull: 0, dflt: null, pk: 0 },
+      { name: 'exited_at', type: 'TEXT', notnull: 0, dflt: null, pk: 0 },
+      { name: 'delivered_at', type: 'TEXT', notnull: 0, dflt: null, pk: 0 },
+      { name: 'created_at', type: 'TEXT', notnull: 1, dflt: "datetime('now')", pk: 0 },
+      { name: 'updated_at', type: 'TEXT', notnull: 1, dflt: "datetime('now')", pk: 0 },
+    ]);
+    expect(db.pragma('foreign_key_list(workflow_run_queue_entry)')).toEqual([]);
+    const sql = (db.prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'workflow_run_queue_entry'").get() as { sql: string }).sql;
+    expect(sql).toMatch(/AUTOINCREMENT/);
+  });
+
+  it('[section:666gobpq] [entity:workflow-run-queue-entry] indexes: the partial unique (run_project_id, run_id) WHERE exit IS NULL and (exit, id)', () => {
+    const db = openWorkspaceDb({ name: 'team', home: tmp });
+    const indexes = (db.pragma('index_list(workflow_run_queue_entry)') as Array<{ name: string; unique: number; partial: number }>)
+      .map((i) => ({ name: i.name, unique: i.unique, partial: i.partial }))
+      .sort((a, b) => a.name.localeCompare(b.name));
+    expect(indexes).toEqual([
+      { name: 'idx_workflow_run_queue_entry_exit_id', unique: 0, partial: 0 },
+      { name: 'uq_workflow_run_queue_entry_run_project_id_run_id', unique: 1, partial: 1 },
+    ]);
+    const cols = (name: string) => (db.pragma(`index_info(${name})`) as Array<{ name: string }>).map((c) => c.name);
+    expect(cols('uq_workflow_run_queue_entry_run_project_id_run_id')).toEqual(['run_project_id', 'run_id']);
+    expect(cols('idx_workflow_run_queue_entry_exit_id')).toEqual(['exit', 'id']);
+  });
+
+  it('[section:666gobpq] [entity:workflow-run-queue-entry] a run has at most one live entry; traces of exits without start may stand next to it; ids are FIFO and never reused', () => {
+    const db = openWorkspaceDb({ name: 'team', home: tmp });
+    const insert = db.prepare('INSERT INTO workflow_run_queue_entry (run_project_id, run_id, workflow_project_id, kind) VALUES (?, ?, ?, ?)');
+    const first = Number(insert.run('app', 'r1', 'wf', 'start').lastInsertRowid);
+    expect(() => insert.run('app', 'r1', null, 'resume')).toThrow(/UNIQUE/);
+    // The same run id in another project is another run.
+    insert.run('docs', 'r1', 'wf', 'start');
+    db.prepare("UPDATE workflow_run_queue_entry SET exit = 'refused', exited_at = datetime('now') WHERE id = ?").run(first);
+    const second = Number(insert.run('app', 'r1', null, 'resume').lastInsertRowid);
+    expect(second).toBeGreaterThan(first);
+    db.prepare('DELETE FROM workflow_run_queue_entry WHERE id = ?').run(second);
+    const third = Number(insert.run('app', 'r2', 'wf', 'start').lastInsertRowid);
+    expect(third).toBeGreaterThan(second);
+    expect(() => db.prepare('INSERT INTO workflow_run_queue_entry (run_project_id, run_id) VALUES (?, ?)').run('app', 'r3')).toThrow(/NOT NULL/);
+  });
+
+  it('[section:8eat4b2c] [entity:workflow-run-queue-entry] a workspace DB from before (001–009) gets the table from ONE new entry 010; existing rows stay, and the ledger records 010 once', () => {
+    const file = path.join(tmp, 'pre-2243.sqlite');
+    const db = new Database(file);
+    try {
+      db.pragma('foreign_keys = ON');
+      runWorkspaceMigrations(db, WORKSPACE_MIGRATIONS.slice(0, 9));
+      db.prepare('INSERT INTO remote_run (run_id, host_id) VALUES (?, ?)').run('01jold00000000000000000000', 'host-a');
+      expect(runWorkspaceMigrations(db)).toEqual(['010_workflow_run_queue_entry']);
+      expect(runWorkspaceMigrations(db)).toEqual([]);
+      expect(db.prepare('SELECT run_id FROM remote_run').all()).toEqual([{ run_id: '01jold00000000000000000000' }]);
+      expect((db.prepare('SELECT COUNT(*) AS n FROM workflow_run_queue_entry').get() as { n: number }).n).toBe(0);
+      const versions = (db.prepare('SELECT version FROM schema_migrations ORDER BY version').all() as Array<{ version: string }>).map((r) => r.version);
+      expect(versions).toEqual(WORKSPACE_MIGRATIONS.map((m) => m.version));
+    } finally {
+      db.close();
+    }
   });
 });

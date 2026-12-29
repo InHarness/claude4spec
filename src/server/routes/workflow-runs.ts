@@ -11,6 +11,9 @@ import {
   type WorkflowRunFile,
   type WorkflowRunInput,
   type WorkflowRunListRow,
+  type WorkflowRunQueuedDetail,
+  type WorkflowRunQueueExitTrace,
+  type WorkflowRunQueuePosition,
   type WorkflowRunReportView,
   type WorkflowRunThread,
   type WorkflowRunState,
@@ -25,6 +28,13 @@ import { resolveResumedRunDescription } from '../workflows/run-description.js';
 import { commitScopePaths } from '../workflows/posture.js';
 import { runDiff, SCOPE_NOT_FOUND } from '../workflows/run-diff.js';
 import { INVALID_ARGUMENT, overviewScope, runOverview } from '../workflows/run-overview.js';
+import {
+  queuedRunOverview,
+  queueFieldsOfEntry as queueFieldsOfStoreEntry,
+  readRunQueuePayload,
+  withOverviewQueueFields,
+  type WorkflowRunQueueFields,
+} from '../workflows/run-queue-fields.js';
 import { MAX_ANCHORS_PER_CALL } from '../discovery/budget.js';
 import {
   isValidWorkflowRunId,
@@ -37,9 +47,17 @@ import {
   type WorkflowRunsRoot,
 } from '../workflows/run-file.js';
 import { repoRelative, runCommits, runsDirIgnored, type WorkflowRunCommit } from '../workflows/run-git.js';
-import { requestLoopRunStop, workflowRunState } from '../workflows/run-state.js';
+import {
+  requestWorkflowRunStop,
+  workflowRunStateOrFileOnly,
+  workflowRunStopState,
+  type RunQueueReader,
+  type RunStopQueueStore,
+} from '../workflows/run-state.js';
+import type { WorkflowRunQueue, WorkflowRunQueueEntry, WorkflowRunQueuePayload } from '../workflows/run-queue.js';
 import { workflowRunReportOf, type StartedWorkflowRun, type WorkflowLoopMemory } from '../workflows/loop.js';
 import {
+  WorkflowStartQueued,
   WorkflowStartRefusalError,
   type WorkflowAnsweredBy,
   type WorkflowStartProject,
@@ -103,7 +121,11 @@ import {
  *    `done`) is left as it is. `200` with the state derived at the moment of
  *    the answer (`workflow-run-stop-response`); idempotent. `404
  *    WORKFLOW_RUN_NOT_FOUND` for an unknown run. The last segment is a verb —
- *    the deviation of `Ścieżki` (M66 `zr4pu38c`).
+ *    the deviation of `Ścieżki` (M66 `zr4pu38c`). 2.2.43 (M66 `ewp8o2w6`): a
+ *    run in the start queue — also one without a file — is cancelled while
+ *    its dequeue has not begun (`cancelled: true`, the state `not-started` or
+ *    the file's), or stopped past its decided start (`cancelTooLate: true`);
+ *    on a trace nothing changes (`not-started` comes back unchanged).
  *
  * The router decides nothing about a run: every refusal is the engine's
  * (`admitWorkflowStart`, M66 `1rjdg8u6`), thrown before the loop begins, with
@@ -145,6 +167,129 @@ export interface WorkflowRunsRouterDeps {
    * read of the list. Absent — no thread store — no row carries `threadId`.
    */
   workflowThreadOf?: (runPath: string) => string | null;
+  /**
+   * 2.2.43 (M66 `ewp8o2w6`, brief §1.10): the start queue of this project, for
+   * `POST /:id/stop` — a live entry whose dequeue has not begun is cancelled,
+   * also of a run without a file. `projectId` is this project's id.
+   * `onCancelled` delivers the `not-started` message with the reason
+   * `cancelled` to the dispatcher of a run with a dispatch index row. Absent —
+   * nothing is queued, and the stop reads the run file alone.
+   */
+  queue?: {
+    store: RunQueueReader & RunStopQueueStore & WorkflowRunQueueRowsStore;
+    projectId: string;
+    onCancelled?: (entry: WorkflowRunQueueEntry) => void;
+  };
+}
+
+/**
+ * 2.2.43 (M66 `hh5isgym`, `5mi1wft5`; endpoints `get-api-workflow-runs`,
+ * `get-api-workflow-runs-id`, `get-api-workspace-workflow-runs`): what the run
+ * lists and the detail read of the start-queue store — the run's last entry,
+ * its place in the repository queue, its payload, and the last entries of a
+ * project (the runs without a file).
+ */
+export type WorkflowRunQueueRowsStore = Pick<WorkflowRunQueue, 'liveEntryOf' | 'lastEntryOf' | 'aheadOf' | 'payloadOf' | 'lastEntriesOfProject'>;
+
+/** 2.2.43: the start queue of ONE project as its run lists read it. */
+export interface LocalWorkflowRunsQueue {
+  store: WorkflowRunQueueRowsStore;
+  /** The project whose runs are read: the owner of the entries. */
+  projectId: string;
+}
+
+/** 2.2.43 (M66 `hh5isgym`): the one queue field of a run — its position, its exit trace, or none. */
+export type { WorkflowRunQueueFields };
+
+/** The payload of a run in its project; `undefined` — it cannot be read now (see {@link readRunQueuePayload}). */
+function payloadOfRun(queue: LocalWorkflowRunsQueue, runId: string): WorkflowRunQueuePayload | null | undefined {
+  return readRunQueuePayload(queue.store, queue.projectId, runId);
+}
+
+/**
+ * The queue field of an entry (M66 `hh5isgym`), by the one rule of
+ * `../workflows/run-queue-fields.ts`; `payload` — one already read.
+ */
+function queueFieldsOfEntry(
+  queue: LocalWorkflowRunsQueue,
+  entry: WorkflowRunQueueEntry,
+  payload?: WorkflowRunQueuePayload | null,
+): WorkflowRunQueueFields {
+  return queueFieldsOfStoreEntry(queue.store, entry, payload);
+}
+
+/** The queue field of a run by its last entry; `{}` without a queue or an entry. */
+export function workflowRunQueueFields(queue: LocalWorkflowRunsQueue | null | undefined, runId: string): WorkflowRunQueueFields {
+  if (!queue) return {};
+  const last = queue.store.lastEntryOf(queue.projectId, runId);
+  return last ? queueFieldsOfEntry(queue, last) : {};
+}
+
+/**
+ * The payload's `input` when it has the shape of a run input. The input is kept
+ * as given at admission, so its `kind` may be empty or absent (the kind comes
+ * from the description read at dequeue, M66 `m16l0uvt`): then `''`.
+ */
+function inputOfPayload(raw: unknown): WorkflowRunInput | undefined {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined;
+  const input = raw as Record<string, unknown>;
+  if (typeof input.projectId !== 'string' || typeof input.path !== 'string') return undefined;
+  return { kind: typeof input.kind === 'string' ? input.kind : '', projectId: input.projectId, path: input.path };
+}
+
+/**
+ * 2.2.43 (M66 `hh5isgym`, `5mi1wft5`): a run WITHOUT a file that is a row of
+ * the run lists — a queued new start (`deferred`) or the trace of its exit
+ * without start (`not-started`), told by its last entry.
+ */
+export interface QueuedWorkflowRun {
+  id: string;
+  /** The owner of the entry: the project of the run. */
+  projectId: string;
+  /** The entry's Workflow project; absent for an entry that names none (a resume). */
+  workflowProject?: string;
+  /** From the payload. */
+  draft?: true;
+  /** From the payload; absent when the payload cannot be read now or carries no input. */
+  input?: WorkflowRunInput;
+  /** The moment the entry was admitted. */
+  createdAt: string;
+  state: Extract<WorkflowRunState, 'deferred' | 'not-started'>;
+  queuePosition?: WorkflowRunQueuePosition;
+  queueExit?: WorkflowRunQueueExitTrace;
+}
+
+/**
+ * 2.2.43: the runs of the project without a file (none of `fileIds`), each by
+ * its last entry, in admission order. An entry without a payload reads as
+ * "none" and gives no row. A payload that cannot be read now (no ready context
+ * of the owner) leaves the row without `input` — or out, with
+ * `requirePayload`.
+ */
+export function readQueuedWorkflowRuns(
+  queue: LocalWorkflowRunsQueue,
+  fileIds: ReadonlySet<string>,
+  options: { requirePayload?: boolean } = {},
+): QueuedWorkflowRun[] {
+  const runs: QueuedWorkflowRun[] = [];
+  for (const entry of queue.store.lastEntriesOfProject(queue.projectId)) {
+    if (fileIds.has(entry.runId)) continue;
+    const payload = payloadOfRun(queue, entry.runId);
+    if (payload === null) continue;
+    if (payload === undefined && options.requirePayload) continue;
+    const input = payload ? inputOfPayload(payload.input) : undefined;
+    runs.push({
+      id: entry.runId,
+      projectId: entry.runProjectId,
+      ...(entry.workflowProjectId ? { workflowProject: entry.workflowProjectId } : {}),
+      ...(payload?.draft ? { draft: true as const } : {}),
+      ...(input ? { input } : {}),
+      createdAt: entry.createdAt,
+      state: entry.exit === null ? 'deferred' : 'not-started',
+      ...queueFieldsOfEntry(queue, entry, payload),
+    });
+  }
+  return runs;
 }
 
 /** The engine's refusals that are not a start's: an unreadable file or id is a failure of the server. */
@@ -182,12 +327,12 @@ function repoRootOfRead(project: Pick<WorkflowStartProject, 'repoRootFor'>, read
   return read.ok ? project.repoRootFor(read.description.commitRepository) : null;
 }
 
-/** The derived state (M66 `wkck84tf`); a run without a commit repository can hold no loop lock. */
-function localRunState(file: WorkflowRunFile, repoRoot: string | null): WorkflowRunState {
-  if (repoRoot) return workflowRunState(file, repoRoot);
-  if (file.done) return 'done';
-  if (file.waiting) return 'waiting';
-  return 'interrupted';
+/**
+ * The derived state (M66 `wkck84tf`); a run without a commit repository can hold no loop lock.
+ * 2.2.43: with `queue`, a live start-queue entry gives `deferred` (rule 2).
+ */
+function localRunState(file: WorkflowRunFile, repoRoot: string | null, queue?: LocalWorkflowRunsQueue | null): WorkflowRunState {
+  return workflowRunStateOrFileOnly(file, repoRoot, queue ? { queue: queue.store, projectId: queue.projectId } : null);
 }
 
 /**
@@ -209,10 +354,17 @@ export interface LocalWorkflowRunsSource {
    * left out, and an I/O error propagates.
    */
   skipUnreadableFiles?: boolean;
+  /**
+   * 2.2.43 (M66 `hh5isgym`): the project's start queue — a run with a live
+   * entry reads `deferred` and carries `queuePosition`, a run whose last entry
+   * is a trace carries `queueExit`; the runs without a file come from it.
+   * Absent — nothing is queued.
+   */
+  queue?: LocalWorkflowRunsQueue;
 }
 
 /** One local run as read from its project's runs root, with its derived state. */
-export interface LocalWorkflowRun {
+export interface LocalWorkflowRun extends WorkflowRunQueueFields {
   file: WorkflowRunFile;
   state: WorkflowRunState;
   /** The commit repository the run's description names; `null` when it cannot be read or the project lacks it. */
@@ -254,7 +406,7 @@ export function readLocalWorkflowRunFiles(source: Pick<LocalWorkflowRunsSource, 
  * (M66 `wkck84tf`) and its workflow thread on this machine.
  */
 export async function deriveLocalWorkflowRuns(
-  source: Pick<LocalWorkflowRunsSource, 'project' | 'workflowThreadOf'>,
+  source: Pick<LocalWorkflowRunsSource, 'project' | 'workflowThreadOf' | 'queue'>,
   files: readonly WorkflowRunFile[],
   describe: (file: WorkflowRunFile) => Promise<DescriptionRead> = describerFor(source.project),
 ): Promise<LocalWorkflowRun[]> {
@@ -262,7 +414,13 @@ export async function deriveLocalWorkflowRuns(
   for (const file of files) {
     const repoRoot = repoRootOfRead(source.project, await describe(file));
     const threadId = source.workflowThreadOf?.(workflowRunRelPath(file.id)) ?? null;
-    runs.push({ file, state: localRunState(file, repoRoot), repoRoot, ...(threadId ? { threadId } : {}) });
+    runs.push({
+      file,
+      state: localRunState(file, repoRoot, source.queue),
+      repoRoot,
+      ...(threadId ? { threadId } : {}),
+      ...workflowRunQueueFields(source.queue, file.id),
+    });
   }
   return runs;
 }
@@ -292,7 +450,9 @@ export function workflowRunsRouter(deps: WorkflowRunsRouterDeps): Router {
     const threadId = deps.workflowThreadOf?.(workflowRunRelPath(runId)) ?? null;
     return threadId ? { threadId } : {};
   };
-  const stateOf = localRunState;
+  /** 2.2.43 (M66 `hh5isgym`): this project's start queue, as the reads of runs see it; `null` — nothing is queued. */
+  const projectQueue: LocalWorkflowRunsQueue | null = deps.queue ? { store: deps.queue.store, projectId: deps.queue.projectId } : null;
+  const stateOf = (file: WorkflowRunFile, repoRoot: string | null): WorkflowRunState => localRunState(file, repoRoot, projectQueue);
   /**
    * Instance path → the SHA of the newest commit of the run whose `C4s-Step`
    * is that path: the commit of a `commit` node instance. The engine's own
@@ -351,8 +511,9 @@ export function workflowRunsRouter(deps: WorkflowRunsRouterDeps): Router {
         runsRoot: deps.runsRoot,
         project: deps.project,
         workflowThreadOf: (runPath) => deps.workflowThreadOf?.(runPath) ?? null,
+        ...(projectQueue ? { queue: projectQueue } : {}),
       });
-      for (const { file, state, repoRoot, threadId } of local) {
+      for (const { file, state, repoRoot, threadId, queuePosition, queueExit } of local) {
         const commitCount = repoRoot ? commitShasOf(file, await runCommits(repoRoot, file.id)).size : 0;
         rows.push({
           id: file.id,
@@ -364,7 +525,31 @@ export function workflowRunsRouter(deps: WorkflowRunsRouterDeps): Router {
           ...(file.done && file.endReason ? { endReason: file.endReason } : {}),
           ...(threadId ? { threadId } : {}),
           commitCount,
+          ...(queuePosition ? { queuePosition } : {}),
+          ...(queueExit ? { queueExit } : {}),
         });
+      }
+      // 2.2.43 (M66 `hh5isgym`, `5mi1wft5`): a run without a file but with a live entry or a
+      // trace is a row too — `createdAt` the moment its entry was admitted, `input` from its
+      // payload, no thread founded yet, no commits.
+      if (projectQueue) {
+        const fileIds = new Set(local.map((run) => run.file.id));
+        for (const run of readQueuedWorkflowRuns(projectQueue, fileIds, { requirePayload: true })) {
+          if (!run.workflowProject || !run.input) continue;
+          const threadId = threadIdOf(run.id).threadId;
+          rows.push({
+            id: run.id,
+            workflowProject: run.workflowProject,
+            ...(run.draft ? { draft: true as const } : {}),
+            input: run.input,
+            createdAt: run.createdAt,
+            state: run.state,
+            ...(threadId ? { threadId } : {}),
+            commitCount: 0,
+            ...(run.queuePosition ? { queuePosition: run.queuePosition } : {}),
+            ...(run.queueExit ? { queueExit: run.queueExit } : {}),
+          });
+        }
       }
       // 2.1.167 (`get-api-workflow-runs`): newest first by `createdAt`, a tie
       // broken by `id`, so the window holds the newest runs.
@@ -439,7 +624,34 @@ export function workflowRunsRouter(deps: WorkflowRunsRouterDeps): Router {
       }
       if (!isValidWorkflowRunId(id)) return refuse(res, 'WORKFLOW_RUN_NOT_FOUND', `Workflow run ${id} not found.`);
       const file = readWorkflowRunFile(deps.runsRoot, id);
-      if (!file) return refuse(res, 'WORKFLOW_RUN_NOT_FOUND', `Workflow run ${id} not found.`);
+      if (!file && operation) {
+        // 2.2.43 (dto `workflow-run-overview-response`, M66 `hh5isgym`): `view=operation` of a run
+        // without a file — a queued new start or its exit trace — answers the header alone: `id`,
+        // `state` and its one queue field, without `cursor`, with empty `nodes`.
+        const last = projectQueue ? projectQueue.store.lastEntryOf(projectQueue.projectId, id) : null;
+        if (!last || !projectQueue) return refuse(res, 'WORKFLOW_RUN_NOT_FOUND', `Workflow run ${id} not found.`);
+        overviewScope({ id, nodes: {} }, scope);
+        return res.json({ data: queuedRunOverview(id, last, projectQueue.store) });
+      }
+      if (!file) {
+        // 2.2.43 (endpoint `get-api-workflow-runs-id`, M66 `hh5isgym`): in the default view a run
+        // without a file — a queued new start or its exit trace — answers its header and its one
+        // queue field, without file content and without a report.
+        const queued = !operation && projectQueue ? readQueuedWorkflowRuns(projectQueue, new Set(), { requirePayload: true }).find((r) => r.id === id) : undefined;
+        if (!queued || !queued.workflowProject || !queued.input) {
+          return refuse(res, 'WORKFLOW_RUN_NOT_FOUND', `Workflow run ${id} not found.`);
+        }
+        const detail: WorkflowRunQueuedDetail = {
+          id: queued.id,
+          workflowProject: queued.workflowProject,
+          input: queued.input,
+          createdAt: queued.createdAt,
+          state: queued.state,
+          ...(queued.queuePosition ? { queuePosition: queued.queuePosition } : {}),
+          ...(queued.queueExit ? { queueExit: queued.queueExit } : {}),
+        };
+        return res.json({ data: detail });
+      }
       // The refusals of `scope` come before the state and the report are read.
       if (operation) overviewScope(file, scope);
       const read = await describer()(file);
@@ -454,7 +666,8 @@ export function workflowRunsRouter(deps: WorkflowRunsRouterDeps): Router {
           state,
           ...(report !== undefined ? { report } : {}),
         });
-        return res.json({ data: overview });
+        // 2.2.43 (M66 `hh5isgym`): the queue field in the header, after `state` and `cursor`.
+        return res.json({ data: withOverviewQueueFields(overview, workflowRunQueueFields(projectQueue, file.id)) });
       }
       const shas = repoRoot ? commitShasOf(file, await runCommits(repoRoot, file.id)) : new Map<string, string>();
       const nodes: Record<string, WorkflowRunDetailInstance> = {};
@@ -479,6 +692,8 @@ export function workflowRunsRouter(deps: WorkflowRunsRouterDeps): Router {
         state,
         ...threadIdOf(file.id),
         threads,
+        // 2.2.43 (M66 `hh5isgym`, `5mi1wft5`): a run with a file carries its position or its exit trace.
+        ...workflowRunQueueFields(projectQueue, file.id),
       };
       if (state !== 'running') detail.report = await reportOf(read, file, state, repoRoot);
       res.json({ data: detail });
@@ -549,11 +764,29 @@ export function workflowRunsRouter(deps: WorkflowRunsRouterDeps): Router {
       const id = req.params.id!;
       if (!isValidWorkflowRunId(id)) return refuse(res, 'WORKFLOW_RUN_NOT_FOUND', `Workflow run ${id} not found.`);
       const file = readWorkflowRunFile(deps.runsRoot, id);
-      if (!file) return refuse(res, 'WORKFLOW_RUN_NOT_FOUND', `Workflow run ${id} not found.`);
-      const repoRoot = repoRootOf(await describer()(file));
-      // Only a loop running in this process holds the lock; without it nothing changes.
-      if (repoRoot) requestLoopRunStop(repoRoot, file.id);
-      const body: WorkflowRunStopResponse = { id: file.id, state: stateOf(file, repoRoot) };
+      const queue = deps.queue ?? null;
+      // 2.2.43 (M66 `ewp8o2w6`): a run without a file is one of the start queue — a live entry or a trace.
+      if (!file && !queue?.store.lastEntryOf(queue.projectId, id)) {
+        return refuse(res, 'WORKFLOW_RUN_NOT_FOUND', `Workflow run ${id} not found.`);
+      }
+      const repoRoot = file ? repoRootOf(await describer()(file)) : (queue?.store.queueKeyOf(queue.projectId) ?? null);
+      // A live entry not in dequeue is cancelled; the head in dequeue is cancelled or, past its
+      // decided start, stopped (`cancelTooLate`); a loop running in this process gets its stop
+      // marker; a trace or a run without a loop is left as it is.
+      const outcome = requestWorkflowRunStop(
+        repoRoot,
+        id,
+        queue ? { queue: queue.store, projectId: queue.projectId, ...(queue.onCancelled ? { onCancelled: queue.onCancelled } : {}) } : null,
+      );
+      const queued = queue ? { queue: queue.store, projectId: queue.projectId, runId: id } : null;
+      // A cancelled head in dequeue reads as cancelled (`not-started` or the file's), not `deferred`.
+      const state: WorkflowRunState | null = file
+        ? repoRoot
+          ? workflowRunStopState(file, repoRoot, queued)
+          : stateOf(file, null)
+        : workflowRunStopState(null, repoRoot, queued);
+      if (state === null) return refuse(res, 'WORKFLOW_RUN_NOT_FOUND', `Workflow run ${id} not found.`);
+      const body: WorkflowRunStopResponse = { id, state, ...outcome };
       res.json({ data: body });
     } catch (err) {
       handle(err, res, next);
@@ -567,7 +800,21 @@ export function workflowRunsRouter(deps: WorkflowRunsRouterDeps): Router {
       const request = startRequest(req.body);
       if (typeof request === 'string') return refuse(res, 'VALIDATION', request);
       // `draft` with `releaseSha` is the engine's refusal (400 INVALID_ARGS), passed on by `handle`.
-      const started = await deps.start(request);
+      let started: StartedWorkflowRun;
+      try {
+        started = await deps.start(request);
+      } catch (err) {
+        // 2.2.43 (M66 `yevhwzus`, `zr4pu38c`): an admission to the start queue is a success of
+        // the request — `202` with `deferred`; no loop runs, no thread is founded for a new run.
+        if (!(err instanceof WorkflowStartQueued)) throw err;
+        const body: WorkflowRunStartResponse = {
+          id: err.queued.id,
+          ...threadIdOf(err.queued.id),
+          state: 'deferred',
+          deferred: { ahead: err.queued.deferred.ahead },
+        };
+        return res.status(202).json({ data: body });
+      }
       // The state at the moment of the order: the loop already holds the lock.
       let state: WorkflowRunState = 'running';
       try {
@@ -596,9 +843,13 @@ export function workflowRunsRouter(deps: WorkflowRunsRouterDeps): Router {
  */
 function startRequest(raw: unknown): WorkflowStartRequest | string {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
-    return 'the body must be an object: `{ workflowProject, input, settings?, draft?, releaseSha?, new? }`, `{ id }` or `{ id, answer }`';
+    return 'the body must be an object: `{ workflowProject, input, settings?, draft?, releaseSha?, new?, queue? }`, `{ id, queue? }` or `{ id, answer, queue? }`';
   }
   const body = raw as Record<string, unknown>;
+  // 2.2.43 (M66 `yevhwzus`): `queue` — at a busy repository the start or the resume is admitted
+  // to the start queue instead of refusing `409 WORKFLOW_RUNNING`; REST sets it only on request.
+  if (body.queue !== undefined && typeof body.queue !== 'boolean') return '`queue` must be a boolean';
+  const queue = body.queue === true ? { queue: true } : {};
   if (body.workflow !== undefined) {
     return '`workflow` is no longer accepted: a workflow is addressed by its Workflow project — give `workflowProject`';
   }
@@ -627,6 +878,7 @@ function startRequest(raw: unknown): WorkflowStartRequest | string {
       ...(body.draft === true ? { draft: true } : {}),
       ...(typeof body.releaseSha === 'string' ? { releaseSha: body.releaseSha } : {}),
       ...(body.new === true ? { forceNew: true } : {}),
+      ...queue,
     };
   }
   if (typeof body.id !== 'string' || body.id === '') return '`id` must be a non-empty string';
@@ -644,6 +896,7 @@ function startRequest(raw: unknown): WorkflowStartRequest | string {
     id: body.id,
     ...(typeof body.answer === 'string' ? { answer: body.answer } : {}),
     ...(body.answeredBy !== undefined ? { answeredBy: body.answeredBy as WorkflowAnsweredBy } : {}),
+    ...queue,
   };
 }
 

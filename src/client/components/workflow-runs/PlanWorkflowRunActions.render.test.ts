@@ -185,7 +185,11 @@ describe('plan page — `Run workflow…` (M66 k4f5501k)', () => {
     const keys = invalidate.mock.calls.map(([f]) => (f as { queryKey: unknown[] }).queryKey);
     expect(keys).toEqual([['workflow-runs'], ['workspace-workflow-runs']]);
     expect(keys).not.toContainEqual(['threads']);
-    expect(refetch).not.toHaveBeenCalled();
+    // `invalidateQueries` re-reads its own active queries through `refetchQueries`;
+    // nothing else is re-read — above all not the thread list.
+    const refetched = refetch.mock.calls.map(([f]) => (f as { queryKey: unknown[] }).queryKey);
+    expect(refetched).not.toContainEqual(['threads']);
+    expect(refetched.every((k) => keys.some((i) => JSON.stringify(i) === JSON.stringify(k)))).toBe(true);
     expect(useChatStore.getState().chatThreadId).toBe('wf-1');
   });
 });
@@ -295,6 +299,106 @@ describe('plan page without the subject `plans` (M66 9n0avtp1)', () => {
     expect(remoteBadge()!.getAttribute('data-plan-run-id')).toBe('01jrunnew');
     expect(cancelButton()).toBeTruthy();
   });
+});
+
+describe('plan page — a queued start\'s badge (2.2.43, M66 k4f5501k, nw105qb4)', () => {
+  const queuedRow = (state: 'deferred' | 'not-started', extra: Partial<WorkflowRunListRow> = {}): WorkflowRunListRow => ({
+    id: 'rollout',
+    workflowProject: 'wf-plans',
+    input: PLAN_INPUT('rollout.md'),
+    createdAt: '2026-11-30T12:00:00.000Z',
+    state,
+    commitCount: 0,
+    ...(state === 'deferred'
+      ? { queuePosition: { ahead: 2, kind: 'start' as const } }
+      : { queueExit: { exit: 'refused' as const, code: 'WORKFLOW_NOT_RELEASED', message: 'No release.' } }),
+    ...extra,
+  });
+
+  beforeEach(() => {
+    useChatStore.setState({ chatScreen: 'list', chatTabItem: null });
+  });
+
+  it('[section:k4f5501k] a `deferred` run shows „Queued”, a `not-started` run „Not started”; neither has a local `Cancel`', async () => {
+    list = { ...list, data: [queuedRow('deferred')], total: 1 };
+    await render();
+    expect(localBadge()!.getAttribute('data-plan-workflow-run-badge')).toBe('deferred');
+    expect(localBadge()!.textContent).toBe('Queued');
+    expect(localBadge()!.getAttribute('title')).toContain('Queued · 2 ahead');
+    expect(cancelButton()).toBeNull();
+
+    act(() => root.unmount());
+    root = createRoot(host);
+    list = { ...list, data: [queuedRow('not-started')], total: 1 };
+    await render();
+    expect(localBadge()!.getAttribute('data-plan-workflow-run-badge')).toBe('not-started');
+    expect(localBadge()!.textContent).toBe('Not started');
+    expect(localBadge()!.getAttribute('title')).toContain('WORKFLOW_NOT_RELEASED: No release.');
+    expect(cancelButton()).toBeNull();
+  });
+
+  it('[section:k4f5501k] a click on the badge of a new start without a workflow thread opens its run screen in „Workflow runs” through openTabItem', async () => {
+    list = { ...list, data: [queuedRow('deferred')], total: 1 };
+    await render();
+    await click(localBadge());
+    expect(useChatStore.getState().chatScreen).toBe('tab-item');
+    expect(useChatStore.getState().chatTabItem).toEqual({ tab: 'workflow-runs', key: 'local:app:rollout' });
+    expect(useChatStore.getState().chatOpen).toBe(true);
+    expect(useChatStore.getState().chatThreadId).toBeNull();
+  });
+
+  it('[section:k4f5501k] a queued resume with a workflow thread opens its thread, not the run screen', async () => {
+    list = { ...list, data: [queuedRow('deferred', { threadId: 'wf-3', queuePosition: { ahead: 0, kind: 'resume' } })], total: 1 };
+    await render();
+    expect(localBadge()!.textContent).toContain('Queued');
+    await click(localBadge());
+    expect(useChatStore.getState().chatThreadId).toBe('wf-3');
+    expect(useChatStore.getState().chatTabItem).toBeNull();
+  });
+
+  it('[section:k4f5501k] `Cancel` beside a queued start stays the Remote Run\'s', async () => {
+    list = {
+      ...list,
+      data: [queuedRow('deferred')],
+      runs: [runRow(ulidAt('2026-11-30T09:00:00.000Z'), 'running')],
+      total: 1,
+    };
+    await render();
+    expect(localBadge()!.textContent).toBe('Queued');
+    expect(remoteBadge()).toBeNull();
+    expect(cancelButton()!.textContent?.trim()).toBe('Cancel');
+    await click(cancelButton());
+    expect(cancels).toEqual([{ url: `/api/projects/app/runs/${ulidAt('2026-11-30T09:00:00.000Z')}/cancel`, method: 'POST' }]);
+  });
+
+  it(
+    '[ac:ac-badge-ekranu-planu-przechodzi-z-queue] the badge goes from „Queued” to „Not started” by polling alone, with the list view closed',
+    async () => {
+      // Only the plan page's badge reads the list query: no list view is mounted.
+      list = { ...list, data: [queuedRow('deferred')], total: 1 };
+      await render();
+      expect(localBadge()!.textContent).toBe('Queued');
+      const before = listReads;
+
+      // Refused at dequeue: no file is written and no WS event comes — nothing invalidates the query.
+      list = { ...list, data: [queuedRow('not-started')], total: 1 };
+      await act(async () => {
+        await new Promise((r) => setTimeout(r, 3_300));
+      });
+      await flush();
+      expect(listReads).toBeGreaterThan(before);
+      expect(localBadge()!.getAttribute('data-plan-workflow-run-badge')).toBe('not-started');
+      expect(localBadge()!.textContent).toBe('Not started');
+
+      // `not-started` is terminal: the polling stops.
+      const settled = listReads;
+      await act(async () => {
+        await new Promise((r) => setTimeout(r, 3_300));
+      });
+      expect(listReads).toBe(settled);
+    },
+    15_000,
+  );
 });
 
 /** A runId as the master mints it: a lower-case ULID whose first 10 characters encode `iso`. */

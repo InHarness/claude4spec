@@ -389,11 +389,11 @@ export type ContextType = (typeof HOST_API_CONTEXT_TYPES)[number];
  * whose source is the `Wiążący skill` column of the context-type registry.
  *
  * 2.1.9: a `scope: 'contextual'` skill enters the registry only from a source
- * whose declaration admits that scope — this slot, and the project sources M52
- * registers. The `.claude/skills` roots admit writing styles and nothing else.
+ * whose declaration admits that scope — this slot (plugin), the project sources
+ * M52 registers (project-rooted, project-exposed) and the host.
  */
 export interface PluginSkillContribution {
-  /** Stable identifier; also the dedup key against user/other-plugin skills. */
+  /** Stable identifier; also the dedup key against other sources' skills. */
   slug: string;
   title: string;
   description: string;

@@ -9,6 +9,9 @@ export const WORKFLOW_RUN_STATE_LABEL: Record<WorkflowRunState, string> = {
   waiting: 'waiting',
   interrupted: 'interrupted',
   done: 'done',
+  // 2.2.43 (M66 `m16l0uvt`): the label is not the engine's vocabulary.
+  deferred: 'Queued',
+  'not-started': 'Not started',
 };
 
 export const WORKFLOW_RUN_STATE_COLOR: Record<WorkflowRunState, string> = {
@@ -16,6 +19,8 @@ export const WORKFLOW_RUN_STATE_COLOR: Record<WorkflowRunState, string> = {
   waiting: 'var(--c-yellow-ink)',
   interrupted: 'var(--c-red, #c45a3b)',
   done: 'var(--c-green)',
+  deferred: 'var(--c-accent)',
+  'not-started': 'var(--c-muted)',
 };
 
 /** 2.1.129 (M66 `vhzwphy5`): the colour of a node instance's status in the instance tree. */

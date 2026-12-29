@@ -75,7 +75,7 @@ afterEach(() => {
 async function load(modules: Record<string, { manifest: PluginManifest }>) {
   const plugins = new PluginRegistryImpl();
   const { records } = await loadWorkspacePlugins(plugins, Object.keys(modules), importerOf(modules));
-  const skills = SkillRegistry.load([], { rescanTtlMs: 0 });
+  const skills = SkillRegistry.load({ rescanTtlMs: 0 });
   fanPluginSkills(skills, plugins);
   const resolver = new SkillResolver(skills, cwd, PROJECT_REGISTRY);
   const listedIn = (ct: ChatContextType) => resolver.resolveForContext(ct, { writingStyle: null }).listing.map((l) => l.slug);

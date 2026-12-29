@@ -79,7 +79,7 @@ afterEach(() => {
 async function load(modules: Record<string, { manifest: PluginManifest }>) {
   const plugins = new PluginRegistryImpl();
   const { records } = await loadWorkspacePlugins(plugins, Object.keys(modules), importerOf(modules));
-  const skills = SkillRegistry.load([], { rescanTtlMs: 0 });
+  const skills = SkillRegistry.load({ rescanTtlMs: 0 });
   fanPluginSkills(skills, plugins);
   const resolver = new SkillResolver(skills, cwd);
   const listedIn = (ct: 'chat' | 'brief' | 'patch' | 'ask') =>
@@ -146,7 +146,7 @@ describe('[goal:contribution-scope] m33-requires-m13 — the declared set is car
       listScopedSkills: () => plugins.listScopedSkills().map((s) => ({ ...s, skill: { ...s.skill } })),
       listUnloadedSkills: () => plugins.listUnloadedSkills(),
     };
-    const skills = SkillRegistry.load([], { rescanTtlMs: 0 });
+    const skills = SkillRegistry.load({ rescanTtlMs: 0 });
     fanPluginSkills(skills, cloned);
     expect(skills.list().find((m) => m.slug === 'old-open')!.contextTypes).toEqual(['chat', 'brief']);
     const resolver = new SkillResolver(skills, cwd);
@@ -171,7 +171,7 @@ describe('[goal:contribution-scope] m33-requires-m13 — the declared set is car
       listScopedSkills: () => plugins.listScopedSkills().map((s) => ({ ...s, skill: { ...s.skill } })),
       listUnloadedSkills: () => plugins.listUnloadedSkills(),
     };
-    const skills = SkillRegistry.load([], { rescanTtlMs: 0 });
+    const skills = SkillRegistry.load({ rescanTtlMs: 0 });
     fanPluginSkills(skills, cloned, undefined, host);
     expect(skills.list().map((m) => m.slug)).toEqual(['old-open', 'new-open']);
     expect(skills.list().find((m) => m.slug === 'old-open')!.contextTypes).toEqual(['chat', 'brief']);

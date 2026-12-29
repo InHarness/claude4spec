@@ -19,6 +19,7 @@ import request from 'supertest';
 import { skillsRouter } from '../../../server/routes/skills.js';
 import { buildSkillToolsServer } from '../../../server/mcp/skill-tools.js';
 import { SkillRegistry, SkillResolver } from '../../../server/services/skill-registry.js';
+import { ProjectRootedSkillSource } from '../../../server/services/project-rooted-skills.js';
 
 const CONFIG = {
   name: 'test-project',
@@ -189,12 +190,13 @@ describe('c4s skills registry commands (0.2.99)', () => {
 
   describe('one taxonomy in all four channels', () => {
     it('[ac:ac-odczyt-podpliku-binarnego-odmawia-tym] a binary subfile is refused with NOT_TEXT by internal MCP, external MCP, REST and c4s alike', async () => {
-      const skills = path.join(projectDir, '.claude', 'skills');
+      const skills = path.join(projectDir, '.claude4spec', 'skills');
       const dir = path.join(skills, 'house-style');
       fs.mkdirSync(dir, { recursive: true });
       fs.writeFileSync(path.join(dir, 'SKILL.md'), '---\ntitle: h\ndescription: d\nversion: 1\nlanguage: en\n---\nbody\n');
       fs.writeFileSync(path.join(dir, 'logo.png'), Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x00, 0x00, 0xff, 0xfe]));
-      const registry = SkillRegistry.load([{ dir: skills, source: 'user' }], { rescanTtlMs: 0 });
+      const registry = SkillRegistry.load({ rescanTtlMs: 0 });
+      registry.registerSource(new ProjectRootedSkillSource(skills));
       const resolver = new SkillResolver(registry, projectDir);
 
       // internal (the turn's server) and external (the c4s-reader surface) MCP

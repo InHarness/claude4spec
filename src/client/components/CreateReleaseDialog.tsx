@@ -38,6 +38,10 @@ export function CreateReleaseDialog({ onClose }: Props) {
   // lock, read afresh on every open. With a row the window prompts and the
   // submit carries the human's consent to exactly that run. A failed read
   // blocks nothing: a creation without consent is refused, then re-read.
+  // 2.2.43 (`1gm93tt7`): the holder may be the queue head being taken out,
+  // which has no run file yet — its row carries `runId` and `workflowProject`
+  // but no `threadId`, so the prompt shows no thread link. A free lock (a
+  // queued `deferred` entry only) gives no row and no prompt.
   const runLocks = useWorkflowRunLocks();
   const runningRun = runLocks.data?.[0] ?? null;
   const runInSibling = runningRun !== null && runningRun.projectId !== PROJECT_ID;
@@ -82,7 +86,7 @@ export function CreateReleaseDialog({ onClose }: Props) {
       navigate({ to: '/releases/$name', params: { name: release.name } });
     } catch (err) {
       if (err instanceof ApiError) {
-        // 2.1.139: no error bar — re-read the running run and prompt with it.
+        // 2.1.139: no error bar — re-read the lock holder and prompt with it.
         if (err.code === 'RELEASE_WORKFLOW_RUNNING') {
           await runLocks.refetch();
           return;

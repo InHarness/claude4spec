@@ -101,17 +101,10 @@ export const EXTERNAL_SKILLS_SETTINGS: SettingsContribution = {
   ],
 };
 
-/** M22 L17 `Teksty pomocnicze` — the helper of "Agent skills". */
-export const AGENT_SKILLS_HELPER =
-  "Overwrites these skills in this project's skills folder. Previous versions stay in the file history.";
 /** M22 `stegqpdx` — empty state without any `access` entry carrying `releases:read`. */
 export const AGENT_SKILLS_EMPTY_UNASSIGNED = 'Assign a spec project to generate skills.';
 /** M22 `stegqpdx` — empty state with entries, none of them usable. */
 export const AGENT_SKILLS_EMPTY_UNUSABLE = 'None of the assigned spec projects can be used to generate skills.';
-/** M22 `stegqpdx` — done. */
-export const AGENT_SKILLS_SAVED = 'Saved. New threads will list these skills.';
-/** M22 `stegqpdx` — error, `<reason>` = the server's message. */
-export const agentSkillsSaveError = (reason: string) => `Couldn't save skills: ${reason}`;
 
 function BlockHeading({ title, description }: { title: string; description: string }) {
   return (
@@ -126,24 +119,12 @@ function BlockHeading({ title, description }: { title: string; description: stri
   );
 }
 
-/** The refusal's reason from the server's error envelope, else the HTTP status. */
-async function refusalReason(res: Response): Promise<string> {
-  try {
-    const body = (await res.json()) as { error?: { message?: string; code?: string } };
-    return body.error?.message || body.error?.code || `HTTP ${res.status}`;
-  } catch {
-    return `HTTP ${res.status}`;
-  }
-}
-
-type SaveState = { kind: 'idle' } | { kind: 'saving' } | { kind: 'done' } | { kind: 'error'; reason: string };
-
 /**
- * M22 "Agent skills" (`stegqpdx`) — metadata from GET /api/external-skills, a
- * ZIP of the checked subset from GET /api/external-skills/bundle, and
- * `Save as local skills` → POST /api/external-skills/local, sent at once,
- * without a confirmation window. Both actions act outside the card's shared
- * save. The CLI counterpart is `c4s install-skills` with the SOURCE project's id.
+ * M22 "Agent skills" (`stegqpdx`) — metadata from GET /api/external-skills and
+ * a ZIP of the checked subset from GET /api/external-skills/bundle, the one
+ * action, outside the card's shared save. The CLI counterpart is
+ * `c4s install-skills` with the SOURCE project's id, named in the one note
+ * under the button.
  */
 function SkillsBlock({ config }: ElementContext) {
   const { data } = useQuery({
@@ -152,7 +133,6 @@ function SkillsBlock({ config }: ElementContext) {
   });
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [downloading, setDownloading] = useState(false);
-  const [save, setSave] = useState<SaveState>({ kind: 'idle' });
 
   useEffect(() => {
     if (data) setSelected(new Set(data.skills.map((s) => s.slug)));
@@ -187,27 +167,6 @@ function SkillsBlock({ config }: ElementContext) {
     }
   }
 
-  // No confirm(), no dialog: the click is the decision (M22 `stegqpdx`). The
-  // selection is left as it is in every outcome.
-  async function handleSaveLocal() {
-    if (selected.size === 0) return;
-    setSave({ kind: 'saving' });
-    try {
-      const res = await apiFetch('/api/external-skills/local', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ skills: [...selected] }),
-      });
-      if (!res.ok) {
-        setSave({ kind: 'error', reason: await refusalReason(res) });
-        return;
-      }
-      setSave({ kind: 'done' });
-    } catch (err) {
-      setSave({ kind: 'error', reason: err instanceof Error ? err.message : 'request failed' });
-    }
-  }
-
   const sourceProject = data?.sourceProject ?? null;
   // The empty state exists only with the subject `sources` (M22 `stegqpdx`,
   // L19 `8tvwx2ry`); without it an empty set has no source to assign. Unlike
@@ -216,7 +175,7 @@ function SkillsBlock({ config }: ElementContext) {
   // on a guess.
   const withSources = config.capabilities?.includes(SOURCES_SUBJECT) ?? false;
   const empty = data !== undefined && data.skills.length === 0 && sourceProject === null && withSources;
-  const busy = !data || selected.size === 0 || downloading || save.kind === 'saving';
+  const busy = !data || selected.size === 0 || downloading;
 
   return (
     <div data-testid="external-skills-agent-skills">
@@ -261,16 +220,6 @@ function SkillsBlock({ config }: ElementContext) {
             <button
               type="button"
               disabled={busy}
-              onClick={() => void handleSaveLocal()}
-              data-testid="external-skills-save-local"
-              className="rounded-md px-3 py-1.5 text-[12px] font-medium disabled:opacity-50"
-              style={{ border: '1px solid var(--c-hair)', color: 'var(--c-ink)', background: 'transparent' }}
-            >
-              {save.kind === 'saving' ? 'Saving skills…' : 'Save as local skills'}
-            </button>
-            <button
-              type="button"
-              disabled={busy}
               onClick={() => void handleDownload()}
               className="rounded-md px-3 py-1.5 text-[12px] font-medium disabled:opacity-50"
               style={{ background: 'var(--c-accent)', color: '#fff' }}
@@ -282,18 +231,6 @@ function SkillsBlock({ config }: ElementContext) {
                   : 'Download ZIP'}
             </button>
           </div>
-          <p className="text-[11.5px] text-right" style={{ color: 'var(--c-subtle)' }} data-testid="external-skills-helper">
-            {AGENT_SKILLS_HELPER}
-          </p>
-          {save.kind === 'done' ? (
-            <p className="text-[12px] text-right" style={{ color: 'var(--c-ink)' }} data-testid="external-skills-save-done">
-              {AGENT_SKILLS_SAVED}
-            </p>
-          ) : save.kind === 'error' ? (
-            <p className="text-[12px] text-right" style={{ color: 'var(--c-red)' }} data-testid="external-skills-save-error">
-              {agentSkillsSaveError(save.reason)}
-            </p>
-          ) : null}
           {/* ASSUMPTION:dev-9903 — no `--server <publicUrl>`: the client has no publicUrl without M12's route. */}
           <p className="text-[11.5px] text-right" style={{ color: 'var(--c-subtle)' }} data-testid="skills-cli-hint">
             Same from the terminal:{' '}

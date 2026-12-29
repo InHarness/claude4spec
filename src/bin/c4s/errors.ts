@@ -206,6 +206,8 @@ export type CliErrorCode =
   | 'PLAN_NOT_FOUND'
   | 'PLAN_ALREADY_APPLIED'
   | 'WORKFLOW_RUNNING'
+  // 2.2.43 (M66 `yevhwzus`): `409 WORKFLOW_RUN_DEFERRED` — the run has a live entry in the start queue.
+  | 'WORKFLOW_RUN_DEFERRED'
   | 'WORKFLOW_DONE'
   | 'WORKFLOW_DIR_IGNORED'
   | 'WORKFLOW_HEAD_MOVED'

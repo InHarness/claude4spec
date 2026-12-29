@@ -40,6 +40,8 @@ const KNOWN_BOOLEAN_FLAGS = new Set([
   'wait',
   // 2.1.129 — `c4s run-workflow --draft <workflow> <artefakt>` must not swallow the id as its value.
   'draft',
+  // 2.2.43 (M66) — `c4s run-workflow --queue <workflow> <artefakt>` must not swallow the id as its value.
+  'queue',
   // 2.1.112 (M31) — `c4s convert-to-workspace --yes --cwd <dir>` must not swallow `--cwd`'s neighbour.
   'yes',
   // 2.1.134 (M66) — `c4s run-overview --stat <id>` must not swallow the run id as its value.

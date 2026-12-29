@@ -260,7 +260,7 @@ describe('c4s run-workflow / stop-workflow', () => {
       expect(runWorkflowCommand.errorCodes).toContain(RUN_WORKFLOW_ARGS_CONFLICT);
     });
 
-    it('[entity:run-workflow] the flags are --input-project, --set, --draft, --release-sha, --new, --resume, --answer, --answered-by, --wait, --handoff, --progress-file; it renders the catalog operation run_workflow (cli direct)', () => {
+    it('[entity:run-workflow] the flags are --input-project, --set, --draft, --release-sha, --new, --resume, --answer, --answered-by, --queue, --wait, --handoff, --progress-file; it renders the catalog operation run_workflow (cli direct)', () => {
       expect([...runWorkflowCommand.flags].sort()).toEqual([
         'answer',
         'answered-by',
@@ -269,6 +269,7 @@ describe('c4s run-workflow / stop-workflow', () => {
         'input-project',
         'new',
         'progress-file',
+        'queue',
         'release-sha',
         'resume',
         'set',
@@ -286,6 +287,92 @@ describe('c4s run-workflow / stop-workflow', () => {
       expect(CATALOG.require('run_workflow').channels.cli.kind).toBe('direct');
       expect(validateCommandContributions([runWorkflowCommand], (n) => CATALOG.has(n))).toEqual([]);
       for (const code of CATALOG.require('run_workflow').errorCodes) expect(runWorkflowCommand.errorCodes, code).toContain(code);
+    });
+
+    it('[ac:ac-c4s-run-workflow-bez-queue-przy-zajet] [section:yevhwzus] without --queue no `queue` is sent and a busy repository ends with WORKFLOW_RUNNING, nothing printed', async () => {
+      status = 409;
+      reply = { error: { code: 'WORKFLOW_RUNNING', message: 'Another workflow run holds the loop lock of this repository.' } };
+      const err = await runRunWorkflow(runArgs('flow', 'p.md')).then(
+        () => null,
+        (e: unknown) => e,
+      );
+      expect(err).toBeInstanceOf(CliError);
+      expect((err as CliError).code).toBe('WORKFLOW_RUNNING');
+      expect(JSON.parse(seen[0]!.body)).toEqual({ workflowProject: 'flow', input: { projectId, path: 'p.md' } });
+      expect(stdout).toBe('');
+    });
+
+    it('[ac:ac-c4s-run-workflow-queue-przy-zajetym-r] [section:yevhwzus] --queue sends `queue: true` (and does not swallow the id); at a busy repository it prints `state: deferred` with `deferred: { ahead }`, threadId optional, without reading the run', async () => {
+      reply = { data: { id: 'p', state: 'deferred', deferred: { ahead: 2 } } };
+      await runRunWorkflow(runArgs('--queue', 'flow', 'p.md'));
+      expect(JSON.parse(seen[0]!.body)).toEqual({ workflowProject: 'flow', input: { projectId, path: 'p.md' }, queue: true });
+      expect(seen.filter((r) => r.method === 'GET')).toEqual([]);
+      expect(printed()).toEqual({ id: 'p', state: 'deferred', deferred: { ahead: 2 } });
+
+      seen = [];
+      stdout = '';
+      reply = { data: { id: 'silnik-workflow', threadId: 'wf-thread-1', state: 'deferred', deferred: { ahead: 0 } } };
+      await runRunWorkflow(runArgs('--resume', 'silnik-workflow', '--answer', 'tak', '--queue'));
+      expect(JSON.parse(seen[0]!.body)).toEqual({ id: 'silnik-workflow', answer: 'tak', queue: true });
+      expect(printed()).toEqual({ id: 'silnik-workflow', state: 'deferred', threadId: 'wf-thread-1', deferred: { ahead: 0 } });
+    });
+
+    it('[section:yevhwzus] without --wait a queued NEW start never prints threadId, even when the answer carries one; --queue goes with --draft', async () => {
+      reply = { data: { id: 'p', threadId: 'stray-thread', state: 'deferred', deferred: { ahead: 1 } } };
+      await runRunWorkflow(runArgs('flow', 'p.md', '--draft', '--queue'));
+      expect(JSON.parse(seen[0]!.body)).toEqual({ workflowProject: 'flow', input: { projectId, path: 'p.md' }, draft: true, queue: true });
+      expect(printed()).toEqual({ id: 'p', state: 'deferred', deferred: { ahead: 1 } });
+    });
+
+    it('[section:5mi1wft5] `--queue --wait` waits through `deferred`; a start that left the queue without starting (`not-started`) ends with a `failed` report carrying the refusal code, also in --handoff', async () => {
+      reply = { data: { id: 'plan', state: 'deferred', deferred: { ahead: 1 } } };
+      details = [
+        { state: 'deferred', queuePosition: { ahead: 1, kind: 'start' } },
+        { state: 'deferred', queuePosition: { ahead: 0, kind: 'start' } },
+        { state: 'not-started', queueExit: { exit: 'refused', code: 'WORKFLOW_SETTING_INVALID', message: 'bad setting' } },
+      ];
+      const handoff = path.join(projectDir, 'handoff-not-started.json');
+      await runRunWorkflow(runArgs('plan-execution', 'plan.md', '--queue', '--wait', '--handoff', handoff), { pollMs: 1 });
+      expect(JSON.parse(seen[0]!.body)).toMatchObject({ workflowProject: 'plan-execution', queue: true });
+      expect(seen.filter((r) => r.method === 'GET')).toHaveLength(3);
+      const report = printed();
+      expect(report).toMatchObject({
+        outcome: 'failed',
+        id: 'plan',
+        code: 'WORKFLOW_SETTING_INVALID',
+        message: 'bad setting',
+        commits: [],
+        decisions: [],
+        conflicts: [],
+      });
+      expect(report.summary).toContain('WORKFLOW_SETTING_INVALID');
+      expect(JSON.parse(fs.readFileSync(handoff, 'utf8'))).toEqual(report);
+    });
+
+    it('[section:ewp8o2w6] `--wait` on a queued start whose entry was cancelled ends with a `failed` report without a refusal code', async () => {
+      reply = { data: { id: 'plan', state: 'deferred', deferred: { ahead: 0 } } };
+      details = [{ state: 'not-started', queueExit: { exit: 'cancelled' } }];
+      await runRunWorkflow(runArgs('plan-execution', 'plan.md', '--queue', '--wait'), { pollMs: 1 });
+      const report = printed();
+      expect(report).toMatchObject({ outcome: 'failed', id: 'plan' });
+      expect(report.code).toBeUndefined();
+      expect(report.summary).toContain('cancelled');
+    });
+
+    it('[entity:run-workflow] the help describes --queue and --wait through `deferred`, with the example `run-workflow plan-execution plan.md --queue --wait`', () => {
+      // The source of the HELP template literal, its escaped backticks read as printed.
+      const help = fs
+        .readFileSync(new URL('../../c4s.ts', import.meta.url), 'utf8')
+        .replace(/\\`/g, '`')
+        .replace(/\s+/g, ' ');
+      expect(help).toContain('[--new] [--queue]');
+      expect(help).toContain('--resume <id> [--answer <text>] [--queue]');
+      expect(help).toContain('--queue (also with --draft and --resume)');
+      expect(help).toContain('Wait until the run is in a state other than `running` and `deferred`, and return the final report');
+      expect(help).toContain('run-workflow plan-execution plan.md --queue --wait');
+      expect(help).toContain('or cancels its entry in the start queue');
+      expect(help).toContain('{ id, state, cancelled?, cancelTooLate? }');
+      expect(help).toContain('stop-workflow silnik-workflow-2');
     });
 
     it('[entity:run-workflow] a refusal of the server is passed through under its own code (422 WORKFLOW_NOT_FOUND, 409 WORKFLOW_RUNNING)', async () => {
@@ -648,6 +735,23 @@ describe('c4s run-workflow / stop-workflow', () => {
       await runStopWorkflow(stopArgs('r-wait'));
       expect(seen[0]!.url).toBe(`${runsUrl()}/r-wait/stop`);
       expect(printed()).toEqual({ id: 'r-wait', state: 'waiting' });
+    });
+
+    it('[section:ewp8o2w6] `c4s stop-workflow silnik-workflow-2` on a queued new start prints `cancelled: true` and `not-started`; a head past its decided start prints `cancelTooLate: true` and `deferred`', async () => {
+      stopReply = { status: 200, body: { data: { id: 'silnik-workflow-2', state: 'not-started', cancelled: true } } };
+      await runStopWorkflow(stopArgs('silnik-workflow-2'));
+      expect(seen[0]!.url).toBe(`${runsUrl()}/silnik-workflow-2/stop`);
+      expect(printed()).toEqual({ id: 'silnik-workflow-2', state: 'not-started', cancelled: true });
+
+      stdout = '';
+      stopReply = { status: 200, body: { data: { id: 'silnik-workflow-2', state: 'deferred', cancelTooLate: true } } };
+      await runStopWorkflow(stopArgs('silnik-workflow-2'));
+      expect(printed()).toEqual({ id: 'silnik-workflow-2', state: 'deferred', cancelTooLate: true });
+
+      stdout = '';
+      stopReply = { status: 200, body: { data: { id: 'silnik-workflow-2', state: 'not-started' } } };
+      await runStopWorkflow(stopArgs('silnik-workflow-2'));
+      expect(printed()).toEqual({ id: 'silnik-workflow-2', state: 'not-started' });
     });
 
     it('[entity:stop-workflow] an unknown run is WORKFLOW_RUN_NOT_FOUND, passed through; no id or two ids are INVALID_ARGS before the server', async () => {

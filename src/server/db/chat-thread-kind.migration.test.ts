@@ -160,6 +160,8 @@ describe('chat_thread thread kinds (067)', () => {
       '078_chat_thread_delegated_by_repair',
       // M05 (`zn6f8ac3`): 079 recreates `idx_chat_thread_listed_at` for agent threads only.
       '079_chat_thread_listed_at_index_agent_only',
+      // M66 (`666gobpq`): 080 adds the start-queue payload table.
+      '080_workflow_run_queue_payload',
     ]);
 
     expect(columns(db).map((c) => c.name)).toEqual([

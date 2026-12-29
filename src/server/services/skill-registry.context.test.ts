@@ -2,7 +2,8 @@ import { describe, expect, it, beforeEach, afterEach, vi } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { SkillRegistry, SkillResolver, type SkillRoot } from './skill-registry.js';
+import { SkillRegistry, SkillResolver } from './skill-registry.js';
+import { ProjectRootedSkillSource } from './project-rooted-skills.js';
 import { checkWritingStyleAtStart } from './writing-style-start.js';
 import { PluginRegistryImpl } from '../core/plugin-host/registry.js';
 import { SPEC_PROJECT_TYPE } from '../project-types/entries.js';
@@ -10,22 +11,28 @@ import { HOST_API_VERSION, type PluginManifest } from '../../shared/plugin-host/
 import { disabledStyleCarrier, fanPluginSkills } from '../workspace/project-skills.js';
 import { DISABLED_PLUGINS_KEY } from '../core/plugin-host/disabled-plugins.js';
 
-/** Write a SKILL.md with arbitrary frontmatter overrides and return the root spec. */
+/** Write a SKILL.md into a project's `skills` root with arbitrary frontmatter overrides; returns the root dir. */
 function writeSkill(
   root: string,
   slug: string,
-  source: SkillRoot['source'],
   fm: { title?: string; description?: string; language?: string; scope?: string; injection?: string } = {},
-): SkillRoot {
-  const f = { title: slug, description: `from ${source}`, language: 'en', scope: 'writing-style', ...fm };
+): string {
+  const f = { title: slug, description: `from ${slug}`, language: 'en', scope: 'writing-style', ...fm };
   const dir = path.join(root, slug);
   fs.mkdirSync(dir, { recursive: true });
   const injectionLine = f.injection !== undefined ? `injection: ${f.injection}\n` : '';
   fs.writeFileSync(
     path.join(dir, 'SKILL.md'),
-    `---\ntitle: ${f.title}\ndescription: ${f.description}\nlanguage: ${f.language}\nscope: ${f.scope}\n${injectionLine}---\nbody from ${source}\n`,
+    `---\ntitle: ${f.title}\ndescription: ${f.description}\nlanguage: ${f.language}\nscope: ${f.scope}\n${injectionLine}---\nbody of ${slug}\n`,
   );
-  return { dir: root, source };
+  return root;
+}
+
+/** The registry with the `project-rooted` source over `skillsRoot` registered (M52). */
+function loadRooted(skillsRoot: string): SkillRegistry {
+  const registry = SkillRegistry.load();
+  registry.registerSource(new ProjectRootedSkillSource(skillsRoot));
+  return registry;
 }
 
 /** Write a minimal `.claude4spec/config.json` with just `writingStyle` set, for SkillResolver tests. */
@@ -35,15 +42,11 @@ function writeConfig(cwd: string, writingStyle: string | null): void {
   fs.writeFileSync(path.join(dir, 'config.json'), JSON.stringify({ writingStyle }));
 }
 
-/**
- * A contextual skill, which since 0.2.66 can ONLY be a package's contribution: the
- * FS roots admit `scope: 'writing-style'` and nothing else, and the in-package root
- * that used to carry one is gone.
- */
+/** A contextual skill contributed by a plugin package. */
 function pushContextual(
   registry: SkillRegistry,
   slug: string,
-  opts: { description?: string; contextTypes?: ('chat' | 'codebase_chat' | 'patch' | 'ask')[] } = {},
+  opts: { description?: string; contextTypes?: ('chat' | 'codebase_chat' | 'patch' | 'pages_reader')[] } = {},
 ): void {
   registry.addPluginSkill({
     slug,
@@ -67,8 +70,8 @@ describe('SkillRegistry — legacy `injection` frontmatter (0.2.19: retired)', (
   });
 
   it('loads a skill whose frontmatter still carries injection, ignoring the field', () => {
-    const root = writeSkill(path.join(tmp, 'styles'), 'my-style', 'user', { injection: 'available' });
-    const registry = SkillRegistry.load([root]);
+    const root = writeSkill(path.join(tmp, 'skills'), 'my-style', { injection: 'available' });
+    const registry = loadRooted(root);
     expect(registry.has('my-style')).toBe(true);
     expect(registry.isSelectable('my-style')).toBe(true);
     expect(registry.resolve('my-style').metadata).not.toHaveProperty('injection');
@@ -78,15 +81,15 @@ describe('SkillRegistry — legacy `injection` frontmatter (0.2.19: retired)', (
     // Pre-0.2.19 this threw during parse and dropped the style from selection.
     // Upgrading the host must not silently unselect a style authored against the
     // old frontmatter, so an invalid value of a retired field cannot be fatal.
-    const root = writeSkill(path.join(tmp, 'styles'), 'legacy-style', 'user', { injection: 'sometimes' });
-    const registry = SkillRegistry.load([root]);
+    const root = writeSkill(path.join(tmp, 'skills'), 'legacy-style', { injection: 'sometimes' });
+    const registry = loadRooted(root);
     expect(registry.has('legacy-style')).toBe(true);
     expect(registry.listSelectable().map((s) => s.slug)).toContain('legacy-style');
   });
 
   it('carries no injection into what a turn resolves', () => {
-    const root = writeSkill(path.join(tmp, 'styles'), 'house-style', 'user', { injection: 'forced' });
-    const registry = SkillRegistry.load([root]);
+    const root = writeSkill(path.join(tmp, 'skills'), 'house-style', { injection: 'forced' });
+    const registry = loadRooted(root);
     writeConfig(tmp, 'house-style');
     const { bindingSkill } = new SkillResolver(registry, tmp).resolveForContext('chat');
     expect(bindingSkill).toEqual({ slug: 'house-style', title: 'house-style', source: 'writing-style' });
@@ -106,15 +109,15 @@ describe('SkillRegistry — the whole package is held in memory (0.2.19; metrics
   it('collects every file except SKILL.md, whatever directory it sits in', () => {
     // The retired whitelist was ['templates','examples','workflows']; `reference/`
     // and a root-level file were silently invisible to the model.
-    const root = writeSkill(path.join(tmp, 'styles'), 'house-style', 'user');
-    const dir = path.join(root.dir, 'house-style');
+    const root = writeSkill(path.join(tmp, 'skills'), 'house-style');
+    const dir = path.join(root, 'house-style');
     fs.mkdirSync(path.join(dir, 'workflows'), { recursive: true });
     fs.mkdirSync(path.join(dir, 'reference', 'deep'), { recursive: true });
     fs.writeFileSync(path.join(dir, 'workflows', 'brief.md'), 'brief methodology');
     fs.writeFileSync(path.join(dir, 'reference', 'deep', 'glossary.md'), 'terms');
     fs.writeFileSync(path.join(dir, 'NOTES.md'), 'loose note at the package root');
 
-    const files = SkillRegistry.load([root]).resolve('house-style').files;
+    const files = loadRooted(root).resolve('house-style').files;
     expect(Object.keys(files).sort()).toEqual([
       'NOTES.md',
       'reference/deep/glossary.md',
@@ -126,12 +129,12 @@ describe('SkillRegistry — the whole package is held in memory (0.2.19; metrics
   });
 
   it('0.2.36: carries per-file metrics — the manifest load_skill_file emits', () => {
-    const root = writeSkill(path.join(tmp, 'styles'), 'house-style', 'user');
-    const dir = path.join(root.dir, 'house-style');
+    const root = writeSkill(path.join(tmp, 'skills'), 'house-style');
+    const dir = path.join(root, 'house-style');
     fs.mkdirSync(path.join(dir, 'workflows'), { recursive: true });
     fs.writeFileSync(path.join(dir, 'workflows', 'brief.md'), 'one\ntwo\nthree\n');
 
-    const entry = SkillRegistry.load([root]).resolve('house-style').files['workflows/brief.md'];
+    const entry = loadRooted(root).resolve('house-style').files['workflows/brief.md'];
     expect(entry).toEqual({
       path: 'workflows/brief.md',
       bytes: 14,
@@ -145,11 +148,11 @@ describe('SkillRegistry — the whole package is held in memory (0.2.19; metrics
     // It used to be dropped with a console warn, which made "the author never wrote
     // it" and "this channel will not serve it" the same observation from the model's
     // side. The manifest entry is what makes the later NOT_TEXT refusal predictable.
-    const root = writeSkill(path.join(tmp, 'styles'), 'house-style', 'user');
-    const dir = path.join(root.dir, 'house-style');
+    const root = writeSkill(path.join(tmp, 'skills'), 'house-style');
+    const dir = path.join(root, 'house-style');
     fs.writeFileSync(path.join(dir, 'diagram.png'), Buffer.from([0x89, 0x50, 0x4e, 0x00, 0x01]));
 
-    const entry = SkillRegistry.load([root]).resolve('house-style').files['diagram.png'];
+    const entry = loadRooted(root).resolve('house-style').files['diagram.png'];
     expect(entry).toMatchObject({ path: 'diagram.png', isText: false, content: '', lines: 0, bytes: 5 });
   });
 });
@@ -165,7 +168,7 @@ describe('SkillResolver.resolveForContext', () => {
   });
 
   it('returns an empty listing and no binding skill for a context type with neither', () => {
-    const registry = SkillRegistry.load([]);
+    const registry = SkillRegistry.load();
     const resolver = new SkillResolver(registry, tmp);
     expect(resolver.resolveForContext('codebase_chat')).toEqual({ listing: [], bindingSkill: null });
   });
@@ -174,8 +177,8 @@ describe('SkillResolver.resolveForContext', () => {
     // The whole point of the release: a turn costs one prompt line per skill, and
     // `registry.resolve()` (the only thing that reads a package off disk) has exactly
     // one consumer left, `load_skill_file`.
-    const root = writeSkill(path.join(tmp, 'styles'), 'house-style', 'user');
-    const registry = SkillRegistry.load([root]);
+    const root = writeSkill(path.join(tmp, 'skills'), 'house-style');
+    const registry = loadRooted(root);
     pushContextual(registry, 'writing-style-author', { description: 'from plugin' });
     writeConfig(tmp, 'house-style');
     const spy = vi.spyOn(registry, 'resolve');
@@ -188,8 +191,8 @@ describe('SkillResolver.resolveForContext', () => {
   });
 
   it('gives a patch thread the active writing style as its binding skill, and a brief thread none (2.1.121)', () => {
-    const root = writeSkill(path.join(tmp, 'styles'), 'house-style', 'user');
-    const registry = SkillRegistry.load([root]);
+    const root = writeSkill(path.join(tmp, 'skills'), 'house-style');
+    const registry = loadRooted(root);
     writeConfig(tmp, 'house-style');
     const resolver = new SkillResolver(registry, tmp);
 
@@ -206,8 +209,8 @@ describe('SkillResolver.resolveForContext', () => {
   });
 
   it('lists the contextual contributions, and the active writing style in its own field', () => {
-    const root = writeSkill(path.join(tmp, 'styles'), 'house-style', 'user');
-    const registry = SkillRegistry.load([root]);
+    const root = writeSkill(path.join(tmp, 'skills'), 'house-style');
+    const registry = loadRooted(root);
     pushContextual(registry, 'writing-style-author');
     writeConfig(tmp, 'house-style');
     const resolver = new SkillResolver(registry, tmp);
@@ -224,14 +227,14 @@ describe('SkillResolver.resolveForContext', () => {
    * the one row in the whole catalogue. An empty listing, never a fallback.
    */
   it('gives a chat turn an empty listing when no plugin is loaded — no hardcoded source is left', () => {
-    const registry = SkillRegistry.load([]);
+    const registry = SkillRegistry.load();
     const resolver = new SkillResolver(registry, tmp);
     expect(resolver.resolveForContext('chat')).toEqual({ listing: [], bindingSkill: null });
   });
 
   it('names the active writing style in its own field, never as a listing row', () => {
-    const root = writeSkill(path.join(tmp, 'styles'), 'house-style', 'user');
-    const registry = SkillRegistry.load([root]);
+    const root = writeSkill(path.join(tmp, 'skills'), 'house-style');
+    const registry = loadRooted(root);
     writeConfig(tmp, 'house-style');
     const resolver = new SkillResolver(registry, tmp);
 
@@ -247,10 +250,10 @@ describe('SkillResolver.resolveForContext', () => {
    * map of where to pin it.
    */
   describe('contextTypes — the package declares its own reach', () => {
-    const ALL = ['chat', 'codebase_chat', 'patch', 'ask'] as const;
+    const ALL = ['chat', 'codebase_chat', 'patch', 'pages_reader'] as const;
 
     it('omitting the field means ALL FOUR, not none — the default leans wide', () => {
-      const registry = SkillRegistry.load([]);
+      const registry = SkillRegistry.load();
       pushContextual(registry, 'everywhere');
       const resolver = new SkillResolver(registry, tmp);
 
@@ -260,25 +263,25 @@ describe('SkillResolver.resolveForContext', () => {
     });
 
     it("['chat'] lists the skill in chat and in no other context type", () => {
-      const registry = SkillRegistry.load([]);
+      const registry = SkillRegistry.load();
       pushContextual(registry, 'writing-style-author', { contextTypes: ['chat'] });
       const resolver = new SkillResolver(registry, tmp);
 
       expect(resolver.resolveForContext('chat').listing.map((x) => x.slug)).toEqual([
         'writing-style-author',
       ]);
-      for (const ct of ['codebase_chat', 'patch', 'ask'] as const) {
+      for (const ct of ['codebase_chat', 'patch', 'pages_reader'] as const) {
         expect(resolver.resolveForContext(ct).listing).toEqual([]);
       }
     });
 
     it('honours a proper subset of more than one type', () => {
-      const registry = SkillRegistry.load([]);
-      pushContextual(registry, 'two-of-four', { contextTypes: ['codebase_chat', 'ask'] });
+      const registry = SkillRegistry.load();
+      pushContextual(registry, 'two-of-four', { contextTypes: ['codebase_chat', 'pages_reader'] });
       const resolver = new SkillResolver(registry, tmp);
 
       const listed = ALL.filter((ct) => resolver.resolveForContext(ct).listing.length === 1);
-      expect(listed).toEqual(['codebase_chat', 'ask']);
+      expect(listed).toEqual(['codebase_chat', 'pages_reader']);
     });
 
     /**
@@ -288,7 +291,7 @@ describe('SkillResolver.resolveForContext', () => {
      * registry-level half of that guarantee.
      */
     it('leaves a skill hidden from a turn fully present in the registry', () => {
-      const registry = SkillRegistry.load([]);
+      const registry = SkillRegistry.load();
       pushContextual(registry, 'writing-style-author', { contextTypes: ['chat'] });
 
       expect(new SkillResolver(registry, tmp).resolveForContext('codebase_chat').listing).toEqual([]);
@@ -298,15 +301,15 @@ describe('SkillResolver.resolveForContext', () => {
 
     /**
      * Reach is the package's statement about its OWN contribution. 2.1.9: a
-     * same-slug user STYLE no longer overrides a contextual contribution at all —
+     * same-slug project-rooted STYLE does not override a contextual contribution —
      * a collision across scopes goes to the `contextual` entry (M37 `aw9kcadc`) —
      * so the row, and its reach, stay the contribution's.
      */
-    it('keeps the contribution\'s reach and row beside a same-slug user style', () => {
-      const userRoot = writeSkill(path.join(tmp, 'user'), 'writing-style-author', 'user', {
+    it('keeps the contribution\'s reach and row beside a same-slug project-rooted style', () => {
+      const skillsRoot = writeSkill(path.join(tmp, 'skills'), 'writing-style-author', {
         scope: 'writing-style',
       });
-      const registry = SkillRegistry.load([userRoot]);
+      const registry = loadRooted(skillsRoot);
       pushContextual(registry, 'writing-style-author', { contextTypes: ['chat'] });
       const resolver = new SkillResolver(registry, tmp);
 
@@ -317,7 +320,7 @@ describe('SkillResolver.resolveForContext', () => {
     });
 
     it('an empty array asks to appear nowhere, and is honoured rather than corrected', () => {
-      const registry = SkillRegistry.load([]);
+      const registry = SkillRegistry.load();
       pushContextual(registry, 'nowhere', { contextTypes: [] });
       const resolver = new SkillResolver(registry, tmp);
       for (const ct of ALL) expect(resolver.resolveForContext(ct).listing).toEqual([]);
@@ -326,7 +329,7 @@ describe('SkillResolver.resolveForContext', () => {
 
   describe('the unconditional plugin fan-out (0.2.19)', () => {
     it('attaches every plugin contextual skill to ALL FOUR context types, with no config entry', () => {
-      const registry = SkillRegistry.load([]);
+      const registry = SkillRegistry.load();
       registry.addPluginSkill({
         slug: 'house-rules',
         title: 'House Rules',
@@ -337,7 +340,7 @@ describe('SkillResolver.resolveForContext', () => {
       });
       const resolver = new SkillResolver(registry, tmp); // no config.writingStyle
 
-      for (const ct of ['chat', 'codebase_chat', 'patch', 'ask'] as const) {
+      for (const ct of ['chat', 'codebase_chat', 'patch', 'pages_reader'] as const) {
         expect(resolver.resolveForContext(ct).listing).toEqual([
           { slug: 'house-rules', description: 'always on', origin: 'plugin' },
         ]);
@@ -345,7 +348,7 @@ describe('SkillResolver.resolveForContext', () => {
     });
 
     it('attaches all of a plugin\'s contextual skills, not a selection of one', () => {
-      const registry = SkillRegistry.load([]);
+      const registry = SkillRegistry.load();
       for (const slug of ['rule-a', 'rule-b', 'rule-c']) {
         registry.addPluginSkill({
           slug,
@@ -357,13 +360,13 @@ describe('SkillResolver.resolveForContext', () => {
         });
       }
       const names = new SkillResolver(registry, tmp)
-        .resolveForContext('ask')
+        .resolveForContext('pages_reader')
         .listing.map((s) => s.slug);
       expect(names).toEqual(['rule-a', 'rule-b', 'rule-c']);
     });
 
     it('does NOT fan out a plugin WRITING-STYLE skill — that one is selected, not attached', () => {
-      const registry = SkillRegistry.load([]);
+      const registry = SkillRegistry.load();
       registry.addPluginStyle({
         slug: 'plugin-style',
         title: 'Plugin Style',
@@ -377,8 +380,8 @@ describe('SkillResolver.resolveForContext', () => {
     });
 
     it('advertises the WINNING description — the contextual entry wins a cross-scope collision (2.1.9)', () => {
-      const userRoot = writeSkill(path.join(tmp, 'user'), 'house-rules', 'user', { scope: 'writing-style' });
-      const registry = SkillRegistry.load([userRoot]);
+      const skillsRoot = writeSkill(path.join(tmp, 'skills'), 'house-rules', { scope: 'writing-style' });
+      const registry = loadRooted(skillsRoot);
       registry.addPluginSkill({
         slug: 'house-rules',
         title: 'House Rules',
@@ -390,7 +393,7 @@ describe('SkillResolver.resolveForContext', () => {
 
       // The listing is what the model decides from, and `load_skill_file` resolves
       // the same chain: the row and the body come from ONE entry — here the
-      // contextual contribution, which beats the same-slug user style.
+      // contextual contribution, which beats the same-slug project-rooted style.
       const { listing } = new SkillResolver(registry, tmp).resolveForContext('codebase_chat');
       expect(listing).toEqual([{ slug: 'house-rules', description: 'from the plugin', origin: 'plugin' }]);
       expect(registry.resolve('house-rules').content).toBe('PLUGIN BODY');
@@ -401,8 +404,8 @@ describe('SkillResolver.resolveForContext', () => {
       // entry and the style is skipped; start-up validation (M01) stops a project
       // whose config.writingStyle names it. The resolver's defensive path: no
       // binding block, and the contextual skill is an ordinary listing row.
-      const root = writeSkill(path.join(tmp, 'styles'), 'house-style', 'user');
-      const registry = SkillRegistry.load([root]);
+      const root = writeSkill(path.join(tmp, 'skills'), 'house-style');
+      const registry = loadRooted(root);
       registry.addPluginSkill({
         slug: 'house-style',
         title: 'House Style',
@@ -418,12 +421,12 @@ describe('SkillResolver.resolveForContext', () => {
       expect(listing).toEqual([{ slug: 'house-style', description: 'plugin copy', origin: 'plugin' }]);
     });
 
-    it("a same-slug user style is no override of a contribution — the row stays the contribution's", () => {
-      // A user root may only author `writing-style`-scoped skills; 2.1.9 sends a
-      // collision across scopes to the contextual entry, so the user's directory
-      // neither replaces the row nor claims the writing-style slot.
-      const userRoot = writeSkill(path.join(tmp, 'user'), 'writing-style-author', 'user', { scope: 'writing-style' });
-      const registry = SkillRegistry.load([userRoot]);
+    it("a same-slug project-rooted style is no override of a contribution — the row stays the contribution's", () => {
+      // 2.1.9 sends a collision across scopes to the contextual entry, so the
+      // project's style directory neither replaces the row nor claims the
+      // writing-style slot.
+      const skillsRoot = writeSkill(path.join(tmp, 'skills'), 'writing-style-author', { scope: 'writing-style' });
+      const registry = loadRooted(skillsRoot);
       pushContextual(registry, 'writing-style-author');
       const { listing, bindingSkill } = new SkillResolver(registry, tmp).resolveForContext('chat'); // no style selected
 
@@ -434,7 +437,7 @@ describe('SkillResolver.resolveForContext', () => {
     });
 
     it('emits one entry per slug even when two plugins contribute it', () => {
-      const registry = SkillRegistry.load([]);
+      const registry = SkillRegistry.load();
       pushContextual(registry, 'writing-style-author', { description: 'first' });
       pushContextual(registry, 'writing-style-author', { description: 'second' });
       const { listing } = new SkillResolver(registry, tmp).resolveForContext('chat');
@@ -454,16 +457,14 @@ describe('SkillRegistry.listSelectable', () => {
     fs.rmSync(tmp, { recursive: true, force: true });
   });
 
-  it('never offers a contextual skill, and an FS root cannot author one at all', () => {
-    const root = writeSkill(path.join(tmp, 'styles'), 'house-style', 'user');
-    // 0.2.66 admission rule: a contextual SKILL.md in an FS root is ignored outright,
-    // which is what stops a directory dropped into `.claude/skills` from swapping out
-    // an envelope's contribution.
-    writeSkill(root.dir, 'writing-style-author', 'user', { scope: 'contextual' });
-    const registry = SkillRegistry.load([root]);
+  it('never offers a contextual skill, whatever source holds it', () => {
+    const root = writeSkill(path.join(tmp, 'skills'), 'house-style');
+    writeSkill(root, 'rooted-rules', { scope: 'contextual' });
+    const registry = loadRooted(root);
     pushContextual(registry, 'plugin-rules');
 
-    expect(registry.has('writing-style-author')).toBe(false);
+    expect(registry.has('rooted-rules')).toBe(true);
+    expect(registry.has('plugin-rules')).toBe(true);
     expect(registry.listSelectable().map((s) => s.slug)).toEqual(['house-style']);
   });
 });
@@ -505,7 +506,7 @@ describe('plugin writing styles follow plugin activity (2.2.26)', () => {
       { writingStyle: config.writingStyle, [DISABLED_PLUGINS_KEY]: config.blacklisted ?? [] },
       SPEC_PROJECT_TYPE,
     );
-    const registry = SkillRegistry.load([]);
+    const registry = SkillRegistry.load();
     fanPluginSkills(registry, plugins, undefined, host);
     writeConfig(tmp, config.writingStyle);
     return { plugins, host, registry, resolver: new SkillResolver(registry, tmp) };

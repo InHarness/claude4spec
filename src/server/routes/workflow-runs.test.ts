@@ -17,10 +17,14 @@ import os from 'node:os';
 import path from 'node:path';
 import { workflowRunsRouter, type WorkflowRunsRouterDeps } from './workflow-runs.js';
 import { newWorkflowRunFile, writeWorkflowRunFile, type WorkflowRunsRoot } from '../workflows/run-file.js';
-import { WorkflowStartRefusalError, type WorkflowStartRequest } from '../workflows/start.js';
+import { WorkflowStartQueued, WorkflowStartRefusalError, type WorkflowStartRequest } from '../workflows/start.js';
 import type { StartedWorkflowRun } from '../workflows/loop.js';
 import type { WorkflowDescriptionSource } from '../workflows/workflow-candidates.js';
 import { loopRunOf, resetLoopLocksForTests, tryTakeLoopLock } from '../workflows/run-state.js';
+import Database from 'better-sqlite3';
+import { runMigrations } from '../db/migrate.js';
+import { runWorkspaceMigrations } from '../db/workspace-migrations.js';
+import { WorkflowRunQueue } from '../workflows/run-queue.js';
 import { WORKFLOW_REFUSALS, type WorkflowRunFile } from '../../shared/workflow-runs.js';
 
 const RUNS_DIR = '.claude4spec/workflow-runs';
@@ -57,6 +61,8 @@ let dir: string;
 let runsRoot: WorkflowRunsRoot;
 let requests: WorkflowStartRequest[];
 let refusal: WorkflowStartRefusalError | null;
+/** 2.2.43: the repository is busy — the stub admits like the engine: `queue` → queued, else WORKFLOW_RUNNING. */
+let busy: { ahead: number } | null;
 
 function git(...args: string[]): string {
   return execFileSync('git', ['-c', 'user.email=t@example.com', '-c', 'user.name=t', '-c', 'commit.gpgsign=false', ...args], {
@@ -88,6 +94,16 @@ function app(repo: string | null = null) {
       start: async (req) => {
         requests.push(req);
         if (refusal) throw refusal;
+        if (busy) {
+          if (req.queue !== true) throw new WorkflowStartRefusalError('WORKFLOW_RUNNING', 409, 'Another workflow run holds the loop lock of this repository.');
+          throw new WorkflowStartQueued({
+            id: req.kind === 'resume' ? req.id : 'r-new',
+            entryId: 7,
+            kind: req.kind === 'resume' ? 'resume' : 'start',
+            start: req.kind === 'resume' ? 'resume' : 'new',
+            deferred: { ahead: busy.ahead },
+          });
+        }
         const id = req.kind === 'resume' ? req.id : 'r-new';
         const never = new Promise<never>(() => {});
         return {
@@ -183,6 +199,7 @@ beforeEach(() => {
   fs.mkdirSync(runsRoot.dir, { recursive: true });
   requests = [];
   refusal = null;
+  busy = null;
   resetLoopLocksForTests();
 });
 afterEach(() => {
@@ -211,6 +228,39 @@ describe('POST /api/workflow-runs', () => {
       { kind: 'resume', id: 'r1' },
       { kind: 'resume', id: 'r1', answer: 'go on' },
     ]);
+  });
+
+  it('[ac:ac-post-api-workflow-runs-z-queue-true-p] [section:yevhwzus] [section:zr4pu38c] with `queue: true` at a busy repository answers 202 with `{ id, state: deferred, deferred: { ahead } }`, the engine asked to queue', async () => {
+    busy = { ahead: 1 };
+    const res = await request(app())
+      .post('/api/workflow-runs')
+      .send({ workflowProject: 'demo-flow', input: { kind: 'plan', projectId: 'spec', path: 'p.md' }, queue: true });
+    expect(res.status).toBe(202);
+    expect(res.body.data).toEqual({ id: 'r-new', state: 'deferred', deferred: { ahead: 1 } });
+    const resumed = await request(app()).post('/api/workflow-runs').send({ id: 'r1', answer: 'go on', queue: true });
+    expect(resumed.status).toBe(202);
+    expect(resumed.body.data).toEqual({ id: 'r1', state: 'deferred', deferred: { ahead: 1 } });
+    expect(requests).toEqual([
+      { kind: 'new', workflowProject: 'demo-flow', input: { kind: 'plan', projectId: 'spec', path: 'p.md' }, queue: true },
+      { kind: 'resume', id: 'r1', answer: 'go on', queue: true },
+    ]);
+  });
+
+  it('[section:yevhwzus] without `queue` at a busy repository answers 409 WORKFLOW_RUNNING; `queue: false` is no request to queue; a non-boolean `queue` is 400 VALIDATION', async () => {
+    busy = { ahead: 0 };
+    for (const body of [
+      { workflowProject: 'demo-flow', input: { projectId: 'spec', path: 'p.md' } },
+      { workflowProject: 'demo-flow', input: { projectId: 'spec', path: 'p.md' }, queue: false },
+      { id: 'r1' },
+    ]) {
+      const res = await request(app()).post('/api/workflow-runs').send(body);
+      expect(res.status).toBe(409);
+      expect(res.body.error.code).toBe('WORKFLOW_RUNNING');
+    }
+    expect(requests.every((r) => r.queue === undefined)).toBe(true);
+    const bad = await request(app()).post('/api/workflow-runs').send({ id: 'r1', queue: 'yes' });
+    expect(bad.status).toBe(400);
+    expect(bad.body.error.code).toBe('VALIDATION');
   });
 
   it('refuses a malformed body with 400 VALIDATION', async () => {
@@ -537,6 +587,83 @@ describe('GET /api/workflow-runs/:id', () => {
     const unknown = await request(app()).get('/api/workflow-runs/nope').query({ view: 'operation' });
     expect(unknown.status).toBe(404);
     expect(unknown.body.error.code).toBe('WORKFLOW_RUN_NOT_FOUND');
+  });
+});
+
+/**
+ * 2.2.43 — M66 "Odczyt pozycji" (`hh5isgym`), "Wyjście bez startu i jego ślad"
+ * (`5mi1wft5`), dto `workflow-run-overview-response`: `view=operation` of a run
+ * of the start queue, over a real start-queue store in in-memory databases.
+ */
+describe('GET /api/workflow-runs/:id?view=operation — the start queue (hh5isgym)', () => {
+  let queue: WorkflowRunQueue;
+  let queueClock: number;
+
+  beforeEach(() => {
+    const ws = new Database(':memory:');
+    runWorkspaceMigrations(ws);
+    const slots = new Map<string, Database.Database>();
+    const slot = (projectId: string) => {
+      let d = slots.get(projectId);
+      if (!d) {
+        d = new Database(':memory:');
+        runMigrations(d);
+        slots.set(projectId, d);
+      }
+      return d;
+    };
+    queueClock = Date.parse('2026-12-01T01:00:00.000Z');
+    // `code` and `neighbour` are two projects of one repository: they share one start queue.
+    queue = new WorkflowRunQueue({
+      workspaceDb: () => ws,
+      projectDb: slot,
+      repoRootOf: (id) => (id === 'code' || id === 'neighbour' ? dir : null),
+      now: () => new Date((queueClock += 60_000)),
+    });
+  });
+
+  function queuedApp() {
+    const deps: WorkflowRunsRouterDeps = {
+      runsRoot,
+      project: project(),
+      start: async () => {
+        throw new Error('not used');
+      },
+      workflowThreadOf: () => null,
+      queue: { store: queue, projectId: 'code' },
+    };
+    return express().use('/api/workflow-runs', workflowRunsRouter(deps));
+  }
+
+  const INPUT = { kind: 'briefs', projectId: 'code', path: 'briefs/b.md' };
+  const queueStart = (projectId: string, runId: string) =>
+    queue.admit({ runProjectId: projectId, runId, kind: 'start', workflowProjectId: 'wf', payload: { input: INPUT, createdBy: 'agent' } });
+
+  it('[entity:get-api-workflow-runs-id] [entity:workflow-run-overview-response] `view=operation` of a run without a file answers the header alone; of a run with a file it carries the queue field', async () => {
+    const a = queuedApp();
+    queueStart('neighbour', 'neighbour-secret-run');
+    const entry = queueStart('code', 'q3');
+    const res = await request(a).get('/api/workflow-runs/q3?view=operation');
+    expect(res.status).toBe(200);
+    expect(res.body.data).toEqual({ id: 'q3', state: 'deferred', queuePosition: { ahead: 1, kind: 'start' }, nodes: [], truncated: false });
+    expect(JSON.stringify(res.body)).not.toContain('neighbour');
+    queue.markExit(entry.id, 'refused', { code: 'PROJECT_NOT_READY', message: 'not ready' });
+    const trace = await request(a).get('/api/workflow-runs/q3?view=operation&stat=true');
+    expect(trace.body.data).toEqual({
+      id: 'q3',
+      state: 'not-started',
+      queueExit: { exit: 'refused', code: 'PROJECT_NOT_READY', message: 'not ready' },
+      nodes: [],
+      truncated: false,
+    });
+    run('r4');
+    queue.admit({ runProjectId: 'code', runId: 'r4', kind: 'resume', payload: { createdBy: 'user' } });
+    const withFile = await request(a).get('/api/workflow-runs/r4?view=operation&stat=true');
+    expect(withFile.body.data).toMatchObject({ id: 'r4', state: 'deferred', queuePosition: { ahead: 1, kind: 'resume' } });
+    const keys = Object.keys(withFile.body.data);
+    expect(keys.indexOf('queuePosition')).toBe(Math.max(keys.indexOf('state'), keys.indexOf('cursor')) + 1);
+    const unknown = await request(a).get('/api/workflow-runs/nope?view=operation');
+    expect(unknown.status).toBe(404);
   });
 });
 

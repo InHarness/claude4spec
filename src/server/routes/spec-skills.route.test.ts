@@ -10,6 +10,7 @@ import { registerCoreOperations } from '../operations/core-operations.js';
 import { expectOperationMatchesRecord } from '../../../tests/helpers/operation-records.js';
 import { listExposedProjectRows } from '../services/exposed-projects.js';
 import { specSkillsRouter } from './spec-skills.js';
+import type { SkillMetadata, SkillRegistry } from '../services/skill-registry.js';
 
 /**
  * 2.1.9 — M52 L4: `GET /api/spec-skills/exposed-projects` (endpoint
@@ -233,11 +234,31 @@ describe('GET /api/spec-skills/exposed-projects (M52 L4, 2.1.9)', () => {
  * (sheet `katalog-operacji-m52`, row 3).
  *
  * The rig is a project as `project-context.ts` builds it: the registry roots
- * mounted (the `skills` root with its facade), the project registry with the
- * `.claude/skills` root, the `project-rooted` source and the builtin envelopes
+ * mounted (the `skills` root with its facade), the project registry with its
+ * `project-rooted` source and the builtin envelopes
  * pushed by the real loader — the reference style `layered-vertical-slices`
  * comes from a plugin, with its `workflows/` and `templates/` files.
  */
+/**
+ * A writing style that does not come from a plugin: one entry of a minimal
+ * `project-exposed` registration (an attached exposed project's style), read
+ * from memory.
+ */
+function exposeStyle(registry: SkillRegistry, slug: string, title: string): void {
+  const meta: SkillMetadata = { slug, title, description: 'Ours.', language: 'en', scope: 'writing-style', source: 'project-exposed', path: '', project: 'billing' };
+  registry.registerSource({
+    name: `project-exposed:test:${slug}`,
+    source: 'project-exposed',
+    scopes: ['writing-style'],
+    rank: { 'writing-style': 'project-exposed' },
+    writable: false,
+    scan: 'push',
+    list: () => ({ entries: [meta], skipped: [] }),
+    read: () => ({ content: `# ${title}\n`, files: {} }),
+    unresolved: () => [],
+  });
+}
+
 describe('POST /api/spec-skills/style-forks (M52 L4, 2.1.9)', () => {
   const PLUGIN_STYLE = 'layered-vertical-slices';
   const INACTIVE_PLUGIN_STYLE = 'plain-notes';
@@ -264,9 +285,7 @@ describe('POST /api/spec-skills/style-forks (M52 L4, 2.1.9)', () => {
     const mounted = await mountRegistryRoots({ cwd, registry: roots, userRoots, w: runtime.scoped('context:style-forks#1') });
     const skills = mounted.rootRuntimes.find((rt) => rt.root.id === 'skills');
     expect(skills, 'the skills root has a facade').toBeDefined();
-    const registry = SkillRegistry.load([{ dir: path.join(cwd, '.claude', 'skills'), source: 'user', registration: 'user-project' }], {
-      rescanTtlMs: 0,
-    });
+    const registry = SkillRegistry.load({ rescanTtlMs: 0 });
     registerProjectRootedSkills(registry, roots, cwd);
     const plugins = new PluginRegistryImpl();
     await loadBuiltinEnvelopes(plugins);
@@ -324,13 +343,8 @@ describe('POST /api/spec-skills/style-forks (M52 L4, 2.1.9)', () => {
       expect(unknown.status).toBe(404);
       expect(unknown.body.error.code).toBe('SKILL_NOT_FOUND');
 
-      // A style of the `.claude/skills` root is not a plugin's.
-      const userStyle = path.join(r.cwd, '.claude', 'skills', 'team-voice');
-      fs.mkdirSync(userStyle, { recursive: true });
-      fs.writeFileSync(
-        path.join(userStyle, 'SKILL.md'),
-        ['---', 'title: Team Voice', 'description: Ours.', 'version: 1', 'language: en', '---', '', '# Team Voice', ''].join('\n'),
-      );
+      // A style of an attached exposed project is not a plugin's.
+      exposeStyle(r.registry, 'team-voice', 'Team Voice');
       const notPlugin = await request(r.app).post('/api/spec-skills/style-forks').send({ slug: 'team-voice' });
       expect(notPlugin.status).toBe(400);
       expect(notPlugin.body.error.code).toBe('INVALID_ARGUMENT');
@@ -427,12 +441,7 @@ describe('POST /api/spec-skills/style-forks (M52 L4, 2.1.9)', () => {
       expect(fs.readFileSync(path.join(own, 'notes.md'), 'utf8')).toBe('mine\n');
 
       // The record's `zachowanie`: a style that does not come from a plugin is INVALID_ARGUMENT.
-      const userStyle = path.join(r.cwd, '.claude', 'skills', 'house-voice');
-      fs.mkdirSync(userStyle, { recursive: true });
-      fs.writeFileSync(
-        path.join(userStyle, 'SKILL.md'),
-        ['---', 'title: House Voice', 'description: Ours.', 'version: 1', 'language: en', '---', '', '# House Voice', ''].join('\n'),
-      );
+      exposeStyle(r.registry, 'house-voice', 'House Voice');
       const notPlugin = await request(r.app).post('/api/spec-skills/style-forks').send({ slug: 'house-voice' });
       expect(notPlugin.status).toBe(400);
       expect(notPlugin.body.error.code).toBe('INVALID_ARGUMENT');
@@ -634,7 +643,7 @@ describe('a forked style is not merged with upstream (M52 f1nbs7qy, 2.1.57)', ()
       const roots = new RootRegistry(userRoots);
       const mounted = await mountRegistryRoots({ cwd, registry: roots, userRoots, w: runtime.scoped('context:style-no-merge#1') });
       const skills = mounted.rootRuntimes.find((rt) => rt.root.id === 'skills')!;
-      const registry = SkillRegistry.load([], { rescanTtlMs: 0 });
+      const registry = SkillRegistry.load({ rescanTtlMs: 0 });
       registerProjectRootedSkills(registry, roots, cwd);
       registry.addPluginStyle({
         slug: 'plain-notes',

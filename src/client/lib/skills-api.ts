@@ -8,7 +8,7 @@ import { handle, apiFetch } from './api-core.js';
  */
 
 /** Where the winning entry of a slug comes from (`SkillSource` on the server). */
-export type SkillOrigin = 'user' | 'plugin' | 'project-rooted' | 'project-exposed';
+export type SkillOrigin = 'plugin' | 'project-rooted' | 'project-exposed';
 
 export interface SkillListingRow {
   slug: string;

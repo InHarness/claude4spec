@@ -4361,7 +4361,7 @@ describe('runAgentTurn — writing-style-author scaffolds through update_skill_f
     const mounted = await mountRegistryRoots({ cwd, registry: roots, userRoots, w: runtime.scoped('context:style-author#1') });
     const skillsRoot = mounted.rootRuntimes.find((rt) => rt.root.id === 'skills');
     expect(skillsRoot, 'the skills root has a facade').toBeDefined();
-    const registry = SkillRegistry.load([], { rescanTtlMs: 0 });
+    const registry = SkillRegistry.load({ rescanTtlMs: 0 });
     registerProjectRootedSkills(registry, roots, cwd);
     const element = new SpecSkillTools({ skillsRoot: () => ({ pages: skillsRoot!.pages }) }, 'p1');
     const builds: Array<ReturnType<SpecSkillTools['build']>> = [];
@@ -5923,7 +5923,7 @@ describe('runAgentTurn — the turn argument: host pool, handler servers, profil
   /** A real skill registry holding one writing style whose package carries both workflow subfiles. */
   async function styleRig(opts: { styleActive: boolean; extraContextual?: { slug: string; content: string } }) {
     const { SkillRegistry } = await import('../services/skill-registry.js');
-    const registry = SkillRegistry.load([], { rescanTtlMs: 0 });
+    const registry = SkillRegistry.load({ rescanTtlMs: 0 });
     registry.addPluginStyle({
       slug: 'house-style',
       title: 'House Style',
@@ -5971,7 +5971,7 @@ describe('runAgentTurn — the turn argument: host pool, handler servers, profil
     const { SkillRegistry, SkillResolver } = await import('../services/skill-registry.js');
     const { registerBriefAuthoringSkill } = await import('../services/brief-authoring-skill.js');
     const os = await import('node:os');
-    const registry = SkillRegistry.load([], { rescanTtlMs: 0 });
+    const registry = SkillRegistry.load({ rescanTtlMs: 0 });
     registry.addPluginStyle({
       slug: 'house-style',
       title: 'House Style',

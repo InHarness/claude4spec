@@ -14,7 +14,8 @@
  * in its context.
  *
  *  - `run_workflow` returns as soon as the start is accepted, before the loop's
- *    first node: `{ project, runId, threadId }`. A new run writes its
+ *    first node: `{ project, runId, threadId?, deferred? }` (2.2.43: at a busy
+ *    repository the start is queued, `deferred: { ahead }`). A new run writes its
  *    dispatcher — the turn's project and its top-level thread — to the dispatch
  *    index, so every `waiting` and every end of the run comes back to this
  *    thread as a dispatch message (`0inanmbo`). An answer is written with
@@ -66,9 +67,9 @@ export const DISPATCH_TOOLS = ['run_workflow', 'stop_workflow', 'get_run_overvie
 // ── the records' text, verbatim ────────────────────────────────────────────────
 
 export const DISPATCH_RUN_WORKFLOW_DESCRIPTION =
-  "Starts a workflow run in a project of this workspace, resumes one, or answers the question it is waiting on. The run executes locally, on this machine, in the version of the Workflow project's latest release. The call returns as soon as the run is accepted, before its first step: do not wait and do not poll. Every `waiting` and the end of the run come back to this thread as a message. To start, pass `workflowProject` and `input`; to resume or answer, pass `runId`, and `answer` when the run is waiting on a question. You can resume, answer or stop only runs dispatched from this project. A project that needs activation is refused with PROJECT_NOT_READY: tell the user, you do not activate another project.";
+  "Starts a workflow run in a project of this workspace, resumes one, or answers the question it is waiting on. The run executes locally, on this machine, in the version of the Workflow project's latest release. When the repository is busy, the run is queued and starts by itself when it frees up; the call returns `deferred` with the number of runs ahead. Every outcome still comes back to this thread as a message — including a run that could not start from the queue. Do not wait and do not poll: every `waiting` and the end of the run come back the same way. To start, pass `workflowProject` and `input`; to resume or answer, pass `runId`, and `answer` when the run is waiting on a question. You can resume, answer or stop only runs dispatched from this project. A project that needs activation is refused with PROJECT_NOT_READY: tell the user, you do not activate another project.";
 export const DISPATCH_STOP_WORKFLOW_DESCRIPTION =
-  "Stops a workflow run dispatched from this project at the next checkpoint of its loop. The run becomes interrupted and can be resumed with run_workflow and its `runId`; a run that is not running is returned unchanged with its state. Stop a run only when the user asks for it or when the run's result is no longer needed.";
+  "Stops a workflow run dispatched from this project at the next checkpoint of its loop, or removes it from the queue when it has not started yet. A stopped run becomes interrupted and can be resumed with run_workflow and its `runId`; a run that is neither running nor waiting in the queue is returned unchanged with its state. If the response has `cancelTooLate` instead of `cancelled`, the run has already started and will be interrupted; its Run update arrives as `interrupted`. Stop a run only when the user asks for it or when the run's result is no longer needed.";
 export const DISPATCH_GET_RUN_OVERVIEW_DESCRIPTION =
   'Read a workflow run by its id — a run this project dispatched, or any run of this project: its state, the question it is waiting on, its report, and its node instances. Start with `stat: true`: every node instance in execution order with its `path`, `status` and `size`, without results. Then read what you need with `scope` — one instance path or a list of them. Instances past the response budget come back without content, marked `truncated: true`, and `truncationHint` gives the ready `scope` list to read them next. You do not need it to learn that a run you dispatched is waiting or finished: that comes to this thread as a message.';
 
@@ -243,7 +244,17 @@ export function buildDispatchToolsServer(ctx: DispatchToolsContext): CapturedMcp
             ? { ...request, input: { ...request.input, projectId: target.projectId } }
             : request;
         const started = await runs.start(req, { project: ctx.projectId, threadId: ctx.threadId });
-        return { project: target.projectId, data: { project: target.projectId, runId: started.id, threadId: started.threadId } };
+        // 2.2.43 (M66 `yevhwzus`): the channel always queues at a busy repository — then
+        // `deferred: { ahead }` and no `threadId` until the run leaves the queue.
+        return {
+          project: target.projectId,
+          data: {
+            project: target.projectId,
+            runId: started.id,
+            ...(started.threadId !== undefined ? { threadId: started.threadId } : {}),
+            ...(started.deferred !== undefined ? { deferred: { ahead: started.deferred.ahead } } : {}),
+          },
+        };
       });
     }),
     {},
@@ -261,7 +272,17 @@ export function buildDispatchToolsServer(ctx: DispatchToolsContext): CapturedMcp
       ctx.admitCall?.('stop_workflow', args);
       return ctx.dispatchIn(projectArg(args), async (target) => {
         const stopped = await runsOf(ctx, target).stop(String(args.runId), ctx.projectId);
-        return { project: target.projectId, data: { project: target.projectId, runId: stopped.id, state: stopped.state } };
+        return {
+          project: target.projectId,
+          data: {
+            project: target.projectId,
+            runId: stopped.id,
+            state: stopped.state,
+            // 2.2.43 (M66 `ewp8o2w6`): the cancel of a queue entry, or too late to cancel.
+            ...(stopped.cancelled ? { cancelled: true } : {}),
+            ...(stopped.cancelTooLate ? { cancelTooLate: true } : {}),
+          },
+        };
       });
     }),
     STOP_HINTS,

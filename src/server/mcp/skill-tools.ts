@@ -23,7 +23,7 @@
  *
  * Every package file except `SKILL.md` is addressed by the pair `(slug, file)`,
  * relative to the package dir. The DISK PATH IS NOT PART OF THE CONTRACT and
- * never enters a payload — a style referring to `~/.claude/skills/foo/x.md` is
+ * never enters a payload — a style referring to `/home/me/skills/foo/x.md` is
  * broken, and gets `INVALID_ARGUMENT` rather than a silent success that would
  * only work on the authoring machine.
  *

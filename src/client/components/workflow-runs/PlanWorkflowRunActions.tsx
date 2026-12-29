@@ -26,12 +26,20 @@
  * 2.2.8 (M66 `9n0avtp1`): in a project without the subject `plans` the
  * action, the badge and `Cancel` are gone with their provider — on the plan
  * page and on the plans list ({@link useHasPlanWorkflowRuns}).
+ *
+ * 2.2.43 (M66 L5 `k4f5501k`, `nw105qb4`, `5mi1wft5`): the shared
+ * `ArtifactWorkflowRunBadges` shows „Queued” for `deferred` and „Not started”
+ * for `not-started`; a click on the badge of a new start without a workflow
+ * thread opens its run screen in the „Workflow runs” tab. The badge goes from
+ * „Queued” to „Not started” with the list closed, through the polling of
+ * `['workflow-runs', rootId]` in `useWorkflowRunsList`, the query it reads.
+ * `Cancel` stays the Remote Run's.
  */
 import type { WorkflowRunInput } from '../../../shared/workflow-runs.js';
 import { PROJECT_ID } from '../../lib/api-core.js';
 import { hasPlansCapability } from '../../lib/capabilities.js';
 import { useConfig } from '../../hooks/useConfig.js';
-import { useWorkflowRunsList } from './WorkflowRunsList.js';
+import { useWorkflowRunsList } from '../../lib/workflow-runs-api.js';
 import { ArtifactWorkflowRunBadges, artifactRemoteRun, lastArtifactRun, type ArtifactRef } from './RunWorkflowAction.js';
 
 /** The artifact kind key of a plan — the `plans` root kind (M66 `vhzwphy5`). */
@@ -74,7 +82,7 @@ export function PlanWorkflowRunBadges({ planPath, projectId = PROJECT_ID }: { pl
 
   return (
     <span data-plan-workflow-runs={planPath} className="inline-flex items-center gap-2 shrink-0">
-      <ArtifactWorkflowRunBadges lastRun={lastRun} run={run} dataPrefix="plan" />
+      <ArtifactWorkflowRunBadges lastRun={lastRun} run={run} dataPrefix="plan" projectId={projectId} />
     </span>
   );
 }

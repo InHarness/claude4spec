@@ -1,106 +1,98 @@
-import { describe, expect, it, beforeEach, afterEach } from 'vitest';
-import fs from 'node:fs';
-import os from 'node:os';
-import path from 'node:path';
-import { SkillRegistry, type SkillRoot } from './skill-registry.js';
+import { describe, expect, it } from 'vitest';
+import {
+  SkillRegistry,
+  type SkillMetadata,
+  type SkillSourceRegistration,
+} from './skill-registry.js';
 
-/** Write `<root>/<slug>/SKILL.md` on disk and return the root spec. */
-function writeSkill(
-  root: string,
-  slug: string,
-  source: SkillRoot['source'],
-  opts: { scope?: string; body?: string } = {},
-): SkillRoot {
-  const { scope = 'writing-style', body = 'body' } = opts;
-  const dir = path.join(root, slug);
-  fs.mkdirSync(dir, { recursive: true });
-  fs.writeFileSync(
-    path.join(dir, 'SKILL.md'),
-    `---\ntitle: ${slug}\ndescription: from ${source}\nversion: 1\nlanguage: en\nscope: ${scope}\n---\n${body}\n`,
-  );
-  return { dir: root, source };
+/**
+ * The registry rebuilds its views from the registered sources on demand (M37
+ * `klj37apv`): a source declaring `changeStamp()` is rebuilt on the first read
+ * after its stamp changes, whatever the coalescing window says; a source without
+ * one is coalesced by the window alone (`SkillRegistryOptions.rescanTtlMs`). The
+ * registry scans no directory of its own — disk pickup of the project's `skills`
+ * root is covered in `project-rooted-skills.test.ts`.
+ */
+
+function entry(slug: string): SkillMetadata {
+  return { slug, title: slug, description: `about ${slug}`, language: 'en', scope: 'writing-style', source: 'project-exposed', path: '' };
 }
 
-describe('SkillRegistry — on-demand user-root re-scan (0.1.87)', () => {
-  let tmp: string;
-  let userDir: string;
-  let globalDir: string;
+/** A mutable in-memory source; `stamped` declares `changeStamp()` over its entry list. */
+type MutableSource = SkillSourceRegistration & { slugs: string[]; scans: number };
 
-  beforeEach(() => {
-    tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'c4s-skill-rescan-'));
-    userDir = path.join(tmp, 'user');
-    globalDir = path.join(tmp, 'global');
-  });
-  afterEach(() => {
-    fs.rmSync(tmp, { recursive: true, force: true });
-  });
+function mutableSource(stamped: boolean): MutableSource {
+  const state = { slugs: [] as string[], scans: 0 };
+  const src: MutableSource = {
+    name: 'mutable',
+    source: 'project-exposed',
+    scopes: ['writing-style'],
+    rank: { 'writing-style': 'project-exposed' },
+    writable: false,
+    scan: 'live',
+    get slugs(): string[] {
+      return state.slugs;
+    },
+    get scans(): number {
+      return state.scans;
+    },
+    list: () => {
+      state.scans++;
+      return { entries: state.slugs.map(entry), skipped: [] };
+    },
+    read: () => ({ content: '', files: {} }),
+    unresolved: () => [],
+    ...(stamped ? { changeStamp: (): string => state.slugs.join('|') } : {}),
+  };
+  return src;
+}
 
-  it('picks up a style dropped into a user root after load — no reload', () => {
-    // Load over a user root that does not exist yet (treated as empty).
-    const registry = SkillRegistry.load([{ dir: userDir, source: 'user' }], { rescanTtlMs: 0 });
+describe('SkillRegistry — on-demand rebuild from its sources', () => {
+  it('sees a change a stamping source reports on the next read, inside a long coalescing window', () => {
+    const registry = SkillRegistry.load({ rescanTtlMs: 60_000 });
+    const src = mutableSource(true);
+    registry.registerSource(src);
     expect(registry.has('terse')).toBe(false);
-    expect(registry.listSelectable()).toHaveLength(0);
 
-    // Author a style on disk while the registry is live.
-    writeSkill(userDir, 'terse', 'user', { body: 'Be terse.' });
-
+    src.slugs.push('terse');
     expect(registry.has('terse')).toBe(true);
-    expect(registry.isSelectable('terse')).toBe(true);
-    expect(registry.listSelectable().map((s) => s.slug)).toContain('terse');
-    expect(registry.resolve('terse').content).toContain('Be terse.');
+    expect(registry.listSelectable().map((s) => s.slug)).toEqual(['terse']);
+
+    src.slugs.length = 0;
+    expect(registry.has('terse')).toBe(false);
   });
 
-  it('drops a user style removed from disk after load', () => {
-    const root = writeSkill(userDir, 'terse', 'user');
-    const registry = SkillRegistry.load([root], { rescanTtlMs: 0 });
+  it('coalesces a burst of reads of a source without changeStamp within the window', () => {
+    const registry = SkillRegistry.load({ rescanTtlMs: 60_000 });
+    const src = mutableSource(false);
+    registry.registerSource(src);
+    expect(registry.has('terse')).toBe(false);
+    const scansAfterFirstRead = src.scans;
+
+    src.slugs.push('terse');
+    expect(registry.has('terse')).toBe(false); // coalesced — still serving the last rebuild
+    expect(registry.listSelectable()).toHaveLength(0);
+    expect(src.scans).toBe(scansAfterFirstRead);
+  });
+
+  it('rescanTtlMs: 0 rebuilds on every read', () => {
+    const registry = SkillRegistry.load({ rescanTtlMs: 0 });
+    const src = mutableSource(false);
+    registry.registerSource(src);
+    expect(registry.has('terse')).toBe(false);
+
+    src.slugs.push('terse');
     expect(registry.has('terse')).toBe(true);
+  });
 
-    fs.rmSync(path.join(userDir, 'terse'), { recursive: true, force: true });
-
+  it('a registration change is seen by the next read, whatever the window', () => {
+    const registry = SkillRegistry.load({ rescanTtlMs: 60_000 });
     expect(registry.has('terse')).toBe(false);
-    expect(registry.listSelectable()).toHaveLength(0);
-  });
-
-  /**
-   * 0.2.66 — this used to assert the OPPOSITE for the in-package root, which was
-   * scanned once at boot and cached for the process's life. That root is gone, and
-   * with it the second cadence: every root the registry reads from disk is now
-   * on-demand, so "ship a skill, restart the server" is no longer a step anyone has
-   * to know about.
-   */
-  it('re-scans the global root too — there is no cached-at-boot root left', () => {
-    const global = writeSkill(globalDir, 'b', 'user');
-    const registry = SkillRegistry.load([{ dir: userDir, source: 'user' }, global], { rescanTtlMs: 0 });
-    expect(registry.has('b')).toBe(true);
-
-    fs.rmSync(path.join(globalDir, 'b'), { recursive: true, force: true });
-    writeSkill(globalDir, 'b2', 'user');
-
-    expect(registry.has('b')).toBe(false); // dropped with the directory
-    expect(registry.has('b2')).toBe(true); // and the new one is seen without a restart
-  });
-
-  it('a project style added on disk overrides a same-slug global style', () => {
-    const global = writeSkill(globalDir, 'terse', 'user', { body: 'GLOBAL body' });
-    const registry = SkillRegistry.load([{ dir: userDir, source: 'user' }, global], { rescanTtlMs: 0 });
-    expect(registry.resolve('terse').content).toContain('GLOBAL body');
-
-    writeSkill(userDir, 'terse', 'user', { body: 'PROJECT body' });
-
-    const resolved = registry.resolve('terse');
-    expect(resolved.metadata.source).toBe('user');
-    expect(resolved.content).toContain('PROJECT body');
-  });
-
-  it('coalesces a burst of reads within the TTL window into a single disk scan', () => {
-    // Large window: the warm scan at load() wins; a style added immediately after is
-    // not re-scanned until the window elapses, so repeated reads stay cheap.
-    const registry = SkillRegistry.load([{ dir: userDir, source: 'user' }], { rescanTtlMs: 10_000 });
+    const src = mutableSource(false);
+    src.slugs.push('terse');
+    registry.registerSource(src);
+    expect(registry.has('terse')).toBe(true);
+    registry.unregisterSource('mutable');
     expect(registry.has('terse')).toBe(false);
-
-    writeSkill(userDir, 'terse', 'user');
-
-    expect(registry.has('terse')).toBe(false); // coalesced — still serving the warm scan
-    expect(registry.listSelectable()).toHaveLength(0);
   });
 });

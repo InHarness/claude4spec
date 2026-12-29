@@ -19,12 +19,21 @@ import {
   workflowRunRelPath,
 } from './run-file.js';
 import {
+  clearHeadInDequeue,
+  handOverLoopLock,
+  headInDequeueOf,
+  isRepositoryBusy,
+  loopLockHolder,
+  markHeadInDequeue,
   releaseLoopLock,
   resetLoopLocksForTests,
   resumeTransition,
   tryTakeLoopLock,
+  tryTakeLoopLockForHead,
   workflowRunState,
+  type RunQueueReader,
 } from './run-state.js';
+import type { WorkflowRunQueueEntry } from './run-queue.js';
 import { nextWorkflowRunId } from './start.js';
 import { WORKFLOW_NODE_TYPES, workflowRunFileFields } from './node-types.js';
 
@@ -251,5 +260,91 @@ describe('derived run state (M66 wkck84tf)', () => {
     // M66 `1rjdg8u6`: a `done` run is never resumed — there are no closing actions to retry.
     expect(resumeTransition('done')).toEqual({ ok: false, code: 'WORKFLOW_DONE' });
     expect(resumeTransition('done', { answer: 'go' })).toEqual({ ok: false, code: 'WORKFLOW_DONE' });
+    // 2.2.43 (M66 `yevhwzus`): a live entry refuses every admission, an answer too.
+    expect(resumeTransition('deferred')).toEqual({ ok: false, code: 'WORKFLOW_RUN_DEFERRED' });
+    expect(resumeTransition('deferred', { answer: 'go' })).toEqual({ ok: false, code: 'WORKFLOW_RUN_DEFERRED' });
+    // A trace without a file has nothing to resume.
+    expect(resumeTransition('not-started')).toEqual({ ok: false, code: 'WORKFLOW_RUN_NOT_FOUND' });
+  });
+
+  /** A queue store over a fixed list of entries of project `app`. */
+  const queueOf = (entries: Array<Pick<WorkflowRunQueueEntry, 'id' | 'runId' | 'exit'>>): RunQueueReader => {
+    const full = entries.map((e) => ({ ...e, runProjectId: 'app' }) as WorkflowRunQueueEntry);
+    return {
+      liveEntryOf: (projectId, runId) => full.find((e) => e.runProjectId === projectId && e.runId === runId && e.exit === null) ?? null,
+      lastEntryOf: (projectId, runId) =>
+        full.filter((e) => e.runProjectId === projectId && e.runId === runId).sort((a, b) => b.id - a.id)[0] ?? null,
+    };
+  };
+
+  it('[section:wkck84tf] orders the rules done → deferred → waiting → running → interrupted → not-started', () => {
+    const run = { id: 'r1', done: false, waiting: null };
+    const waiting = { at: 's', since: '', reason: 'max-rounds' as const, question: '' };
+    const live = { queue: queueOf([{ id: 1, runId: 'r1', exit: null }]), projectId: 'app' };
+    // `done` wins over a live entry.
+    expect(workflowRunState({ ...run, done: true }, repo, live)).toBe('done');
+    // A queued answer does not change the file: `deferred` before `waiting`.
+    expect(workflowRunState({ ...run, waiting }, repo, live)).toBe('deferred');
+    // The head in dequeue holds the lock but does not run yet: `deferred` before `running`.
+    expect(tryTakeLoopLockForHead(repo, { runId: 'r1', entryId: 1 })).toBe(true);
+    expect(workflowRunState(run, repo, live)).toBe('deferred');
+    expect(workflowRunState(null, repo, { ...live, runId: 'r1' })).toBe('deferred');
+    releaseLoopLock(repo, 'r1');
+
+    const traced = { queue: queueOf([{ id: 2, runId: 'r1', exit: 'refused' }]), projectId: 'app' };
+    // A trace does not change the state from the file.
+    expect(workflowRunState({ ...run, waiting }, repo, traced)).toBe('waiting');
+    expect(workflowRunState(run, repo, traced)).toBe('interrupted');
+    tryTakeLoopLock(repo, 'r1');
+    expect(workflowRunState(run, repo, traced)).toBe('running');
+    releaseLoopLock(repo, 'r1');
+    // No file, the last entry a trace: `not-started`.
+    expect(workflowRunState(null, repo, { ...traced, runId: 'r1' })).toBe('not-started');
+    // No file, no entry, no lock: no such run.
+    expect(workflowRunState(null, repo, { queue: queueOf([]), projectId: 'app', runId: 'r1' })).toBeNull();
+  });
+
+  it('[section:yevhwzus] the repository is busy when the lock is held or its queue has a live entry', () => {
+    let live = false;
+    const queue = { hasLiveEntry: () => live };
+    expect(isRepositoryBusy(repo, queue)).toBe(false);
+    live = true;
+    // A head waiting for its project context keeps the repository busy with the lock free.
+    expect(isRepositoryBusy(repo, queue)).toBe(true);
+    live = false;
+    tryTakeLoopLock(repo, 'r1');
+    expect(isRepositoryBusy(repo, queue)).toBe(true);
+    expect(isRepositoryBusy(repo)).toBe(true);
+  });
+
+  it('[section:cghmo2ps] hands the lock over to the head in one step, with its marker', () => {
+    tryTakeLoopLock(repo, 'r1');
+    expect(handOverLoopLock(repo, 'r1', { runId: 'r2', entryId: 7 })).toBe(true);
+    expect(loopLockHolder(repo)).toBe('r2');
+    expect(headInDequeueOf(repo)).toEqual({ entryId: 7, mark: null });
+    // The take at a free lock does nothing while the lock is held.
+    expect(tryTakeLoopLockForHead(repo, { runId: 'r3', entryId: 8 })).toBe(false);
+    // The mark is set once, in one step with the check.
+    expect(markHeadInDequeue(repo, 7, 'cancel')).toBe('cancel');
+    expect(markHeadInDequeue(repo, 7, 'start-committed')).toBe('cancel');
+    expect(markHeadInDequeue(repo, 8, 'cancel')).toBeNull();
+    // A head's exit without start moves the lock to the next head.
+    expect(handOverLoopLock(repo, 'r2', { runId: 'r3', entryId: 8 })).toBe(true);
+    expect(loopLockHolder(repo)).toBe('r3');
+    expect(headInDequeueOf(repo)).toEqual({ entryId: 8, mark: null });
+    // The live entry ends (start commit): the marker goes, the lock stays.
+    clearHeadInDequeue(repo, 8);
+    expect(headInDequeueOf(repo)).toBeNull();
+    expect(loopLockHolder(repo)).toBe('r3');
+    // Without a head the hand-over is a plain release.
+    expect(handOverLoopLock(repo, 'r3', null)).toBe(false);
+    expect(loopLockHolder(repo)).toBeNull();
+  });
+
+  it('the marker of the head goes with the release of its lock', () => {
+    tryTakeLoopLockForHead(repo, { runId: 'r1', entryId: 3 });
+    releaseLoopLock(repo, 'r1');
+    expect(headInDequeueOf(repo)).toBeNull();
+    expect(loopLockHolder(repo)).toBeNull();
   });
 });

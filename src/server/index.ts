@@ -56,8 +56,13 @@ import {
   workspaceWorkflowRunsRouter,
 } from './routes/workspace-workflow-runs.js';
 import { listRuns, type RunListDeps } from './runs/run-list.js';
-import { isValidWorkflowRunId, readWorkflowRunFile, workflowRunsRoot } from './workflows/run-file.js';
-import { WorkflowRunDispatch } from './workflows/run-dispatch.js';
+import { isValidWorkflowRunId, readWorkflowRunFile, workflowRunAbsPath, workflowRunsRoot } from './workflows/run-file.js';
+import { isLoopLockHeldBy } from './workflows/run-state.js';
+import { WorkflowRunDispatch, readRunUpdateWithResumeEntry } from './workflows/run-dispatch.js';
+import { WorkflowRunQueue } from './workflows/run-queue.js';
+import { WorkflowRunDequeue } from './workflows/run-dequeue.js';
+import { workflowRunDispatcherAdmission, workspaceAccessSourceOf } from './workflows/run-dequeue-checks.js';
+import { gitToplevelSync } from './workspace/project-repo.js';
 import { runUpdateFromFile } from './workflows/run-agent-channel.js';
 import { deliverToDispatcher } from './services/dispatch-delivery.js';
 import { SYSTEM_ROOTS } from '../shared/root-kinds.js';
@@ -549,19 +554,103 @@ export async function startServer(opts: StartOptions): Promise<ServerHandle> {
    * or activating. Its review runs before listen; its retry queue closes at
    * shutdown.
    */
+  const systemRunsRootOf = (projectId: string) => {
+    const record = (registry.getWorkspace(workspace.name) ?? workspace).projects.find((p) => p.id === projectId);
+    if (!record) return { record: null, runsRoot: null };
+    return { record, runsRoot: workflowRunsRoot(record.cwd, { byKind: (kind) => SYSTEM_ROOTS.filter((r) => r.kind === kind) }) };
+  };
+  const readRunUpdateFromFile = (runProjectId: string, runId: string) => {
+    const { record, runsRoot } = systemRunsRootOf(runProjectId);
+    // A project gone from the workspace: its run is gone with it.
+    if (!record) return { kind: 'gone' as const };
+    if (!runsRoot) return null;
+    return runUpdateFromFile(runProjectId, isValidWorkflowRunId(runId) ? readWorkflowRunFile(runsRoot, runId) : null);
+  };
   const workflowDispatch = new WorkflowRunDispatch({
     db: () => openWorkspaceDb(registry.getWorkspace(workspace.name) ?? workspace),
     readRunUpdate: async (runProjectId, runId) => {
       const live = cache.getLive(runProjectId);
-      if (live?.workflowRunsAgentChannel) return live.workflowRunsAgentChannel.readUpdate(runId);
-      const record = (registry.getWorkspace(workspace.name) ?? workspace).projects.find((p) => p.id === runProjectId);
-      // A project gone from the workspace: its run is gone with it.
-      if (!record) return { kind: 'gone' };
-      const runsRoot = workflowRunsRoot(record.cwd, { byKind: (kind) => SYSTEM_ROOTS.filter((r) => r.kind === kind) });
-      if (!runsRoot) return null;
-      return runUpdateFromFile(runProjectId, isValidWorkflowRunId(runId) ? readWorkflowRunFile(runsRoot, runId) : null);
+      if (live?.workflowRunsAgentChannel) {
+        // 2.2.43 (M66 `zy9c8p6x`): a resume entry's run gets the state of its file (readRunUpdateWithResumeEntry).
+        return readRunUpdateWithResumeEntry({
+          channelRead: await live.workflowRunsAgentChannel.readUpdate(runId),
+          lastEntryOf: () => workflowQueue.lastEntryOf(runProjectId, runId),
+          lockHeld: () => {
+            const record = (registry.getWorkspace(workspace.name) ?? workspace).projects.find((p) => p.id === runProjectId);
+            const repoRoot = record ? gitToplevelSync(record.cwd) : null;
+            return !repoRoot || isLoopLockHeldBy(repoRoot, runProjectId, runId);
+          },
+          readFromFile: () => readRunUpdateFromFile(runProjectId, runId),
+        });
+      }
+      return readRunUpdateFromFile(runProjectId, runId);
+    },
+    // 2.2.43 (M66 `qwnu3zlx`, `zy9c8p6x`): the run file read before listen, without the project's context.
+    runFileExists: (runProjectId, runId) => {
+      const { runsRoot } = systemRunsRootOf(runProjectId);
+      if (!runsRoot || !isValidWorkflowRunId(runId)) return false;
+      return fs.existsSync(workflowRunAbsPath(runsRoot, runId));
     },
     deliver: (dispatcher, eventKey, content) => deliverToDispatcher((id) => cache.getLive(id), dispatcher, eventKey, content),
+    // 2.2.43 (M66 `5mi1wft5`): the exits without start — the queue's register and payload.
+    queue: () => workflowQueue,
+    projectInWorkspace: (projectId) =>
+      (registry.getWorkspace(workspace.name) ?? workspace).projects.some((p) => p.id === projectId),
+    log: (message, err) => console.warn(`[workflow] ${message}`, err ?? ''),
+  });
+  /**
+   * 2.2.43 (M66 `be15nmos`, `666gobpq`): the start queue's store — its register
+   * in the workspace DB, the payload in the slot of the run's project, reached
+   * only through the project's READY context (the dequeue builds, activates or
+   * opens no project). The repository queue's key is the loop lock's key of
+   * the project's repository.
+   */
+  const workflowQueue = new WorkflowRunQueue({
+    workspaceDb: () => openWorkspaceDb(registry.getWorkspace(workspace.name) ?? workspace),
+    projectDb: (projectId) => {
+      const live = cache.getLive(projectId);
+      if (!live) throw new Error(`the project ${projectId} has no ready context`);
+      return live.db.handle;
+    },
+    repoRootOf: (projectId) => {
+      const record = (registry.getWorkspace(workspace.name) ?? workspace).projects.find((p) => p.id === projectId);
+      return record ? gitToplevelSync(record.cwd) : null;
+    },
+  });
+  /**
+   * 2.2.43 (M66 `cghmo2ps`, `4x1gaif3`, `vzidc3ls`; L10 `stke4n4t`): the dequeue
+   * of the repositories' start queues. The head starts in its project's READY
+   * context, read without waiting and without activation; a context in build
+   * keeps the head waiting without the lock (its readiness, or the retry queue
+   * every 60 s, triggers the take at a free lock); `needs-activation` or
+   * `failed` lets it leave without start with `PROJECT_NOT_READY`.
+   */
+  const workflowDequeue = new WorkflowRunDequeue({
+    store: workflowQueue,
+    contextOf: (projectId) => {
+      const record = (registry.getWorkspace(workspace.name) ?? workspace).projects.find((p) => p.id === projectId);
+      if (!record) return { unavailable: 'not-in-workspace' };
+      const release = cache.releaseContext(projectId);
+      if (release.state === 'ready') {
+        const dequeueContext = release.context.workflowDequeueContext?.();
+        // A ready context that cannot start a run of the project counts as one gone from service.
+        return dequeueContext ?? { unavailable: 'not-ready', message: `The project ${projectId} cannot start workflow runs (disposed).` };
+      }
+      if (release.state === 'needs-activation' || release.state === 'failed') {
+        return { unavailable: 'not-ready', message: `The project ${projectId} is not ready (${release.state}).` };
+      }
+      // `building` (queued or being built) or not taken in by the cache yet: the head waits.
+      return null;
+    },
+    admitDispatcher: workflowRunDispatcherAdmission({
+      dispatchRowOf: (runProjectId, runId) => workflowDispatch.index.get(runProjectId, runId),
+      sourceOf: workspaceAccessSourceOf({
+        workspaceProjects: () => (registry.getWorkspace(workspace.name) ?? workspace).projects,
+        typeOfCopy: (copy) => projectTypes.typeOfCopy(copy),
+      }),
+    }),
+    // 2.2.43 (M66 `5mi1wft5`): a head left without start — its `not-started` message to the dispatcher.
+    onExited: (entry, refusal) => void workflowDispatch.onQueueExit(entry, refusal),
     log: (message, err) => console.warn(`[workflow] ${message}`, err ?? ''),
   });
   const activated = new ActivatedProjects();
@@ -623,6 +712,13 @@ export async function startServer(opts: StartOptions): Promise<ServerHandle> {
       liveContext: (id) => cache.getLive(id),
       // 2.1.193 (M66 `1o5r047d`): the workspace's dispatch index of workflow runs.
       workflowDispatch,
+      // 2.2.43 (M66 `be15nmos`, `cghmo2ps`): the start queue and the hand-over of the lock to its head.
+      workflowQueue: {
+        store: workflowQueue,
+        handOverLock: (repoRoot, runId) => {
+          workflowDequeue.handOver(repoRoot, runId);
+        },
+      },
       onContextConfigChanged: (opts) => cache.invalidate(project.id, opts),
       // 2.1.9 (M52 `1v62dbhb`): a provider's context, on request, from this cache
       // — the `project-exposed` source of a consumer holds no handle of its own.
@@ -644,6 +740,13 @@ export async function startServer(opts: StartOptions): Promise<ServerHandle> {
   // `setProjectTrust` — invalidates the project's
   // context. A write from a CLI process (another registry instance) does not.
   const offConsentChanged = invalidateOnConsentChange(registry, workspace, cache);
+  // 2.2.43 (M66 `cghmo2ps`, `vzidc3ls`): a project context leaving its build — ready, or a
+  // state it cannot leave on its own — triggers the take at a free lock for every head that
+  // waits for its context. Deferred out of the cache's own state step.
+  const offDequeueOnContext = cache.onStateChange((change) => {
+    if (change.state === 'queued' || change.state === 'building') return;
+    queueMicrotask(() => workflowDequeue.contextChanged(change.projectId));
+  });
 
   // M33 phase 3: process-global base (workspace/npm) plugin hot-reload watcher.
   // The base catalog is shared across projects, so a reload mutates the shared
@@ -793,7 +896,9 @@ export async function startServer(opts: StartOptions): Promise<ServerHandle> {
             const live = cache.getLive(p.id);
             if (live) return live.workflowRunsSource ? readRunsInContext(live.workflowRunsSource) : null;
             const runsRoot = workflowRunsRoot(p.cwd, { byKind: (kind) => SYSTEM_ROOTS.filter((r) => r.kind === kind) });
-            return runsRoot ? readRunsWithoutContext(runsRoot) : null;
+            // 2.2.43 (M66 `hh5isgym`): its start-queue entries from the workspace's register; the
+            // payload, in the project's slot, is out of reach without a ready context.
+            return runsRoot ? readRunsWithoutContext(runsRoot, { store: workflowQueue, projectId: p.id }) : null;
           }),
         })),
       // 2.1.193 (endpoint `get-api-workspace-workflow-runs`): the row carries no shadow status, so no shadow
@@ -881,7 +986,9 @@ export async function startServer(opts: StartOptions): Promise<ServerHandle> {
 
   runnerHosts.start();
   // 2.1.193 (M66 `zy9c8p6x`): the review of the dispatch index, eager before listen —
-  // a dispatcher with no ready context yet goes to the retry queue.
+  // a dispatcher with no ready context yet goes to the retry queue. 2.2.43 (M66 `qwnu3zlx`):
+  // first the start queue is put in order (started entries, projects outside the workspace,
+  // overdue exits, traces past 7 days), then the rows of the index.
   await workflowDispatch.review().catch((err) => console.warn('[workflow] the review of the dispatch index failed', err));
   // 2.1.193 (M55 `unpryb0o`): the first cycle right at the start, then every 60 s.
   remoteRunWake.start();
@@ -894,6 +1001,20 @@ export async function startServer(opts: StartOptions): Promise<ServerHandle> {
   // first, whether or not the start opens a browser, then the composition order.
   const startView = registry.getWorkspace(workspace.name) ?? workspace;
   cache.start(startView.projects, startView.lastOpenedProject);
+  // 2.2.43 (M66 `qwnu3zlx`, `cghmo2ps`): after listen every repository's start queue takes the
+  // free lock for its head and dequeues it, without a new call. The marker of the head in
+  // dequeue is not restored: after a restart no head is in dequeue.
+  try {
+    const queueRoots = new Set<string>();
+    for (const entry of workflowQueue.liveEntries()) {
+      const record = startView.projects.find((p) => p.id === entry.runProjectId);
+      const root = record ? gitToplevelSync(record.cwd) : null;
+      if (root) queueRoots.add(root);
+    }
+    workflowDequeue.dequeueAfterListen(queueRoots);
+  } catch (err) {
+    console.warn('[workflow] the dequeue of the start queues after listen failed', err);
+  }
   // The LOCAL address (loopback, or a concrete bindHost) — what the launcher
   // opens in the browser. Never `publicUrl`.
   const url = localServerUrl({ defaultPort: port, bindHost: host });
@@ -928,6 +1049,9 @@ export async function startServer(opts: StartOptions): Promise<ServerHandle> {
       await runnerHosts.close();
       // M66 `stke4n4t`: the retry queue of Run updates is released.
       workflowDispatch.close();
+      // 2.2.43 (M66 `stke4n4t`): the retry queue of the heads waiting for their project context too.
+      offDequeueOnContext();
+      workflowDequeue.close();
       // M55 `yopfnuxs`: the observer of Remote Runs ordered from a thread is released.
       remoteRunWake.close();
       offConsentChanged();

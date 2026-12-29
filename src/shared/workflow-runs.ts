@@ -110,12 +110,43 @@ export const WORKFLOW_NODE_INSTANCE_STATUSES = ['pending', 'running', 'done'] as
 export type WorkflowNodeInstanceStatus = (typeof WORKFLOW_NODE_INSTANCE_STATUSES)[number];
 
 /**
- * The derived state of a run (M66 `wkck84tf`): `done` when the file has
- * `done: true`; `waiting` when it has `waiting`; `running` when the loop lock of
- * the repository is held for this run; `interrupted` otherwise.
+ * The derived state of a run (M66 `wkck84tf`), in this order: `done` when the
+ * file has `done: true`; 2.2.43 `deferred` when the run has a live entry in the
+ * start queue (`be15nmos`); `waiting` when the file has `waiting`; `running`
+ * when the loop lock of the repository is held for this run; `interrupted`
+ * when the file exists; 2.2.43 `not-started` when there is no file and the
+ * run's last queue entry is the trace of an exit without start.
  */
-export const WORKFLOW_RUN_STATES = ['running', 'waiting', 'interrupted', 'done'] as const;
+export const WORKFLOW_RUN_STATES = ['running', 'waiting', 'interrupted', 'done', 'deferred', 'not-started'] as const;
 export type WorkflowRunState = (typeof WORKFLOW_RUN_STATES)[number];
+
+/** 2.2.43 (M66 `be15nmos`, database-table `workflow-run-queue-entry`): the kind of a start-queue entry. */
+export const WORKFLOW_RUN_QUEUE_KINDS = ['start', 'resume'] as const;
+export type WorkflowRunQueueKind = (typeof WORKFLOW_RUN_QUEUE_KINDS)[number];
+
+/** 2.2.43 (M66 `5mi1wft5`): how an entry left the queue without starting. */
+export const WORKFLOW_RUN_QUEUE_EXITS = ['refused', 'cancelled'] as const;
+export type WorkflowRunQueueExit = (typeof WORKFLOW_RUN_QUEUE_EXITS)[number];
+
+/**
+ * 2.2.43 (M66 `hh5isgym`): the position of a run with a live start-queue
+ * entry — how many entries stand ahead of it and the entry's kind. No ids of
+ * the entries ahead.
+ */
+export interface WorkflowRunQueuePosition {
+  ahead: number;
+  kind: WorkflowRunQueueKind;
+}
+
+/**
+ * 2.2.43 (M66 `5mi1wft5`): the trace of an exit without start — refused at
+ * dequeue (with the refusal's code and message) or cancelled.
+ */
+export interface WorkflowRunQueueExitTrace {
+  exit: WorkflowRunQueueExit;
+  code?: string;
+  message?: string;
+}
 
 /** The trailers of every run commit (M66 `g7e2ozoz`). */
 export const TRAILER_WORKFLOW_RUN = 'C4s-Workflow-Run';
@@ -150,6 +181,8 @@ export const END_REASON_STOPPED_AT_GATE = 'stopped-at-gate';
 /** The engine's refusals of a start or a read (M66 `1rjdg8u6`) with their HTTP status. */
 export const WORKFLOW_REFUSALS = {
   WORKFLOW_RUNNING: 409,
+  /** 2.2.43 (M66 `be15nmos`): a second admission for a run that already has a live start-queue entry. */
+  WORKFLOW_RUN_DEFERRED: 409,
   WORKFLOW_DONE: 409,
   WORKFLOW_DIR_IGNORED: 409,
   WORKFLOW_HEAD_MOVED: 409,
@@ -349,6 +382,10 @@ export interface WorkflowRunListRow {
    * with its thread deleted).
    */
   threadId?: string;
+  /** 2.2.43 (M66 `hh5isgym`): present for a run with a live start-queue entry. */
+  queuePosition?: WorkflowRunQueuePosition;
+  /** 2.2.43 (M66 `5mi1wft5`): present for a run whose last entry is the trace of an exit without start. */
+  queueExit?: WorkflowRunQueueExitTrace;
 }
 
 /** 2.1.113: the state of a Run whose host did not answer (`get-api-workflow-runs`) — not a refusal of the list. */
@@ -405,9 +442,11 @@ export type WorkflowRunStartRequest =
       draft?: boolean;
       releaseSha?: string;
       new?: boolean;
+      /** 2.2.43 (M66 `be15nmos`): queue the start when the repository is busy. */
+      queue?: boolean;
     }
-  | { id: string }
-  | { id: string; answer: string };
+  | { id: string; queue?: boolean }
+  | { id: string; answer: string; answeredBy?: string; queue?: boolean };
 
 /** The report of a run that is not running, in the runner's handoff shape plus its outcome (M66 `6eai970x`). */
 export interface WorkflowRunReportView {
@@ -464,6 +503,30 @@ export interface WorkflowRunDetail extends Omit<WorkflowRunFile, 'settings' | 'n
   threads: WorkflowRunThread[];
   /** Present when `state` is not `running`. */
   report?: WorkflowRunReportView;
+  /** 2.2.43 (M66 `hh5isgym`): present for a run with a live start-queue entry. */
+  queuePosition?: WorkflowRunQueuePosition;
+  /** 2.2.43 (M66 `5mi1wft5`): present for a run whose last entry is the trace of an exit without start. */
+  queueExit?: WorkflowRunQueueExitTrace;
+}
+
+/**
+ * 2.2.43 (endpoint `get-api-workflow-runs-id`, default view; M66 `hh5isgym`):
+ * the body's `data` for a run WITHOUT a file — a queued new start
+ * (`deferred`) or the trace of its exit without start (`not-started`). Only
+ * the header and the one queue field: no file content, no report, no threads.
+ * `createdAt` is the moment the entry was admitted; `input` comes from the
+ * entry's payload.
+ */
+export interface WorkflowRunQueuedDetail {
+  id: string;
+  workflowProject: string;
+  input: WorkflowRunInput;
+  createdAt: string;
+  state: Extract<WorkflowRunState, 'deferred' | 'not-started'>;
+  /** Present with `state: 'deferred'`. */
+  queuePosition?: WorkflowRunQueuePosition;
+  /** Present with `state: 'not-started'`. */
+  queueExit?: WorkflowRunQueueExitTrace;
 }
 
 /** One changed file of {@link WorkflowRunDiffResponse}; `from` only for a `renamed` one. */
@@ -523,9 +586,14 @@ export interface WorkflowRunOverviewResponse
   id: string;
   /** Derived at the moment of the answer. */
   state: WorkflowRunState;
-  cursor: WorkflowInstancePath | null;
-  /** The run's report at a state other than `running`; only without `scope`. */
+  /** 2.2.43: optional — absent for a run without a file (a queued new start or an exit trace). */
+  cursor?: WorkflowInstancePath | null;
+  /** The run's report at a state other than `running`; only without `scope`, only for a run with a file. */
   report?: WorkflowRunReportView;
+  /** 2.2.43 (M66 `hh5isgym`): present for a run with a live start-queue entry. */
+  queuePosition?: WorkflowRunQueuePosition;
+  /** 2.2.43 (M66 `5mi1wft5`): present for a run whose last entry is the trace of an exit without start. */
+  queueExit?: WorkflowRunQueueExitTrace;
   /** The instances in scope, in execution order. */
   nodes: WorkflowRunOverviewInstance[];
   /** `true` when something was left out and can be read on. */
@@ -562,15 +630,18 @@ export interface WorkflowStageRow {
  * step, with the run's workflow thread already made sure of by the start.
  */
 export interface WorkflowRunStartResponse {
-  /** The run's id: the run file's name without `.json`. */
+  /** The run's id: the run file's name without `.json`; for a queued start, the reserved id. */
   id: string;
   /**
    * 2.1.114: the run's workflow thread on this machine — founded at a new run,
-   * at a resume found by the run pin or founded anew.
+   * at a resume found by the run pin or founded anew. 2.2.43: optional — absent
+   * for a queued new start.
    */
-  threadId: string;
-  /** The state at the moment of the order (the loop already holds the lock). */
+  threadId?: string;
+  /** The state at the moment of the order (the loop already holds the lock, or `deferred`). */
   state: WorkflowRunState;
+  /** 2.2.43 (M66 `be15nmos`): present when the start was admitted to the queue — entries ahead of it. */
+  deferred?: { ahead: number };
 }
 
 /**
@@ -584,6 +655,10 @@ export interface WorkflowRunStopResponse {
   id: string;
   /** The run's state at the moment of the answer. */
   state: WorkflowRunState;
+  /** 2.2.43 (M66 `ewp8o2w6`): `true` only when this call cancelled the run's queue entry and the run will not start. */
+  cancelled?: boolean;
+  /** 2.2.43: the entry was already being dequeued, too late to cancel; excludes {@link cancelled}. */
+  cancelTooLate?: boolean;
 }
 
 /**

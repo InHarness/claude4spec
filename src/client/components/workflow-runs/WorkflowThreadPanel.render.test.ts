@@ -36,6 +36,7 @@ let list: WorkflowRunsListResponse;
 let detail: WorkflowRunDetail;
 let posts: Array<{ path: string; body: unknown }>;
 let stopAnswer: { status: number; body: unknown };
+let startAnswers: Array<{ status: number; body: unknown }>;
 let toasts: ToastRequest[];
 let qc: QueryClient;
 
@@ -106,6 +107,7 @@ beforeEach(() => {
   detail = makeDetail('running');
   posts = [];
   stopAnswer = { status: 200, body: { data: { id: 'rollout', state: 'interrupted' } } };
+  startAnswers = [];
   toasts = [];
   useChatStore.setState({ chatThreadId: 'wf-1', chatOpen: true });
   window.addEventListener(UI_EVENTS.TOAST, onToast);
@@ -116,6 +118,8 @@ beforeEach(() => {
       if (init?.method === 'POST') {
         posts.push({ path: u.pathname, body: init.body ? JSON.parse(String(init.body)) : null });
         if (u.pathname.endsWith('/stop')) return json(stopAnswer.status, stopAnswer.body);
+        const queued = startAnswers.shift();
+        if (queued) return json(queued.status, queued.body);
         return json(202, { data: { id: 'rollout', threadId: 'wf-1', state: 'running' } });
       }
       if (u.pathname === '/api/projects/app/workflow-runs') return json(200, list);
@@ -126,6 +130,7 @@ beforeEach(() => {
   host = document.createElement('div');
   document.body.appendChild(host);
   root = createRoot(host);
+  mounted = false;
 });
 
 afterEach(() => {
@@ -144,7 +149,16 @@ async function flush(): Promise<void> {
   }
 }
 
+let mounted = false;
+
 async function render(component: FC<{ thread: ChatThread }> = WorkflowThreadPanel) {
+  // A fresh mount per render: a query observer stays bound to the client it was created with,
+  // so swapping the QueryClient under a mounted panel would keep showing the old client's data.
+  if (mounted) {
+    act(() => root.unmount());
+    root = createRoot(host);
+  }
+  mounted = true;
   qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   await act(async () => {
     root.render(createElement(QueryClientProvider, { client: qc }, createElement(component, { thread: THREAD })));
@@ -316,6 +330,98 @@ describe('the workflow thread panel body (M66 k4f5501k, 2.1.114)', () => {
     await type(field(), 'chat_thread');
     await click(button('Send'));
     expect(keysOf(invalidate)).toEqual(expect.arrayContaining(expected));
+  });
+
+  describe('2.2.43 start queue (M66 k4f5501k „Sloty”, ewp8o2w6)', () => {
+    const RUNNING_REFUSAL = {
+      status: 409,
+      body: { error: { code: 'WORKFLOW_RUNNING', message: 'Another workflow run is running in this repository.' } },
+    };
+    const keysOf = (spy: { mock: { calls: unknown[][] } }) =>
+      spy.mock.calls.map(([f]) => (f as { queryKey: unknown[] }).queryKey);
+    const expected = [['workflow-run'], ['workflow-runs'], ['workspace-workflow-runs']];
+
+    async function clickToastAction(t: ToastRequest | undefined): Promise<void> {
+      expect(t?.action?.label).toBe('Queue');
+      await act(async () => {
+        t!.action!.onClick();
+      });
+      await flush();
+    }
+
+    it('[section:k4f5501k] a `WORKFLOW_RUNNING` refusal of „Resume” is a toast with „Queue”, which repeats the request with `queue: true`', async () => {
+      list = { ...list, data: [row('interrupted')] };
+      detail = makeDetail('interrupted');
+      startAnswers = [RUNNING_REFUSAL];
+      await render();
+      await click(button('Resume'));
+      expect(toasts.map((t) => [t.variant, t.message, t.action?.label])).toEqual([
+        ['error', 'Another workflow run is running in this repository.', 'Queue'],
+      ]);
+      const invalidate = vi.spyOn(qc, 'invalidateQueries');
+      startAnswers = [{ status: 202, body: { data: { id: 'rollout', threadId: 'wf-1', state: 'deferred', deferred: { ahead: 1 } } } }];
+      await clickToastAction(toasts[0]);
+      expect(posts).toEqual([
+        { path: '/api/projects/app/workflow-runs', body: { id: 'rollout' } },
+        { path: '/api/projects/app/workflow-runs', body: { id: 'rollout', queue: true } },
+      ]);
+      expect(keysOf(invalidate)).toEqual(expect.arrayContaining(expected));
+      expect(toasts).toHaveLength(1);
+    });
+
+    it('[section:k4f5501k] a `WORKFLOW_RUNNING` refusal of the answer offers „Queue” with the same answer and `queue: true`; the field clears once queued', async () => {
+      list = { ...list, data: [row('waiting')] };
+      detail = makeDetail('waiting', {
+        waiting: { at: 'waves[0]/fix[1]/builder', since: '2026-12-03T10:05:00Z', reason: 'role-question', question: 'Which table?' },
+      });
+      startAnswers = [RUNNING_REFUSAL];
+      await render();
+      await type(field(), 'chat_thread');
+      await click(button('Send'));
+      expect(field().value).toBe('chat_thread');
+      expect(toasts[0]?.action?.label).toBe('Queue');
+      await clickToastAction(toasts[0]);
+      expect(posts.map((p) => p.body)).toEqual([
+        { id: 'rollout', answer: 'chat_thread' },
+        { id: 'rollout', answer: 'chat_thread', queue: true },
+      ]);
+      expect(field().value).toBe('');
+    });
+
+    it('another refusal is a plain toast, without „Queue”', async () => {
+      list = { ...list, data: [row('interrupted')] };
+      detail = makeDetail('interrupted');
+      startAnswers = [{ status: 409, body: { error: { code: 'WORKFLOW_RUN_DEFERRED', message: 'The run is already queued.' } } }];
+      await render();
+      await click(button('Resume'));
+      expect(toasts.map((t) => [t.message, t.action])).toEqual([['The run is already queued.', undefined]]);
+    });
+
+    it('[section:k4f5501k] `deferred`: the panel shows „Queued” and „Cancel” in place of „Stop”, calling the stop route and invalidating the three prefixes', async () => {
+      list = { ...list, data: [row('deferred', { queuePosition: { ahead: 2, kind: 'resume' } })] };
+      detail = makeDetail('deferred', { queuePosition: { ahead: 2, kind: 'resume' } });
+      stopAnswer = { status: 200, body: { data: { id: 'rollout', state: 'interrupted', cancelled: true } } };
+      await render();
+      expect(host.querySelector('[data-workflow-thread-panel]')?.getAttribute('data-workflow-thread-panel')).toBe('deferred');
+      expect(host.querySelector('[data-workflow-run-state-badge]')?.textContent).toBe('Queued');
+      expect(host.querySelector('[data-workflow-thread-queue]')?.textContent).toBe('Queued · 2 ahead');
+      expect(button('Stop')).toBeUndefined();
+      expect(button('Resume')).toBeUndefined();
+      expect(field().disabled).toBe(true);
+      const invalidate = vi.spyOn(qc, 'invalidateQueries');
+      await click(button('Cancel'));
+      expect(posts).toEqual([{ path: '/api/projects/app/workflow-runs/rollout/stop', body: null }]);
+      expect(keysOf(invalidate)).toEqual(expect.arrayContaining(expected));
+      expect(toasts).toEqual([]);
+    });
+
+    it('[section:5mi1wft5] a resume whose queue entry was refused shows the refusal\'s code and message', async () => {
+      list = { ...list, data: [row('interrupted')] };
+      detail = makeDetail('interrupted', { queueExit: { exit: 'refused', code: 'WORKFLOW_NOT_RELEASED', message: 'No release.' } });
+      await render();
+      expect(host.querySelector('[data-workflow-thread-queue]')?.textContent).toBe('WORKFLOW_NOT_RELEASED: No release.');
+      expect(button('Resume')).toBeDefined();
+    });
   });
 
   it('a thread no run row carries shows that there is no run on this machine', async () => {

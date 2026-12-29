@@ -15,8 +15,20 @@ import type { WorkflowRunReportView } from '../../../shared/workflow-runs.js';
  * a workflow module brings no start command of its own.
  *
  *   c4s run-workflow <workflow> <artefakt> [--input-project <id>] [--set <klucz=wartość>]...
- *                    [--draft | --release-sha <sha>] [--new] [--wait [--handoff <file>] [--progress-file <file>]]
- *   c4s run-workflow --resume <id> [--answer <text> [--answered-by user|agent]] [--wait [--handoff <file>] [--progress-file <file>]]
+ *                    [--draft | --release-sha <sha>] [--new] [--queue] [--wait [--handoff <file>] [--progress-file <file>]]
+ *   c4s run-workflow --resume <id> [--answer <text> [--answered-by user|agent]] [--queue] [--wait [--handoff <file>] [--progress-file <file>]]
+ *
+ * 2.2.43 (M66 `yevhwzus`): `--queue` sends `queue: true` (also with `--draft`
+ * and `--resume`) — at a busy repository the start is admitted to the start
+ * queue and the command prints `{ id, state: deferred, threadId?, deferred: {
+ * ahead } }`; `threadId` is absent for a queued new start (no thread exists
+ * before the dequeue). Without it the server refuses `WORKFLOW_RUNNING`.
+ * `--wait`: Wait until the run is in a state other than `running` and
+ * `deferred`, and return the final report. A queued new start that left the
+ * queue without starting (`not-started`, M66 `5mi1wft5`) gives a `failed`
+ * report with the refusal's code (`queueExit.code`).
+ *
+ *   c4s run-workflow plan-execution plan.md --queue --wait
  *
  * 2.1.129 (M66 `1rjdg8u6`, cli-command `run-workflow`): `<workflow>` is the id
  * of a Workflow project of the registry; a new run sends `{ workflowProject,
@@ -38,7 +50,7 @@ import type { WorkflowRunReportView } from '../../../shared/workflow-runs.js';
  *  - Without `--wait` it reads the run's state once (`GET
  *    /api/workflow-runs/:id`) and prints `{ id, state, threadId }`.
  *  - With `--wait` it polls `GET /api/workflow-runs/:id` until the state is not
- *    `running` (`done`, `waiting`, `interrupted`) and prints the final report the
+ *    `running` nor `deferred` (`done`, `waiting`, `interrupted`, `not-started`) and prints the final report the
  *    server carries (`outcome`, `id`, `summary`, `decisions`, `conflicts`,
  *    `commits`). The waiting follows the state of the run, not a turn: the role
  *    turns run in the server's workflow engine, so no wait limit of the turn
@@ -186,8 +198,10 @@ export type RunWorkflowRequest =
       draft?: true;
       releaseSha?: string;
       new: boolean;
+      /** 2.2.43 (M66 `yevhwzus`): `--queue` — at a busy repository, queue the start. */
+      queue?: true;
     }
-  | { kind: 'resume'; id: string; answer?: string; answeredBy?: 'user' | 'agent' };
+  | { kind: 'resume'; id: string; answer?: string; answeredBy?: 'user' | 'agent'; queue?: true };
 
 /**
  * The report file of one command: written at most once. `fail` writes the
@@ -278,7 +292,7 @@ async function orderAndReport(
   onSignal: ReturnType<typeof stopWorkflowOnSignal> | null,
   progressFile?: string,
 ): Promise<void> {
-  let started: { id?: unknown; state?: unknown; threadId?: unknown };
+  let started: { id?: unknown; state?: unknown; threadId?: unknown; deferred?: unknown };
   try {
     const body =
       request.kind === 'new'
@@ -289,11 +303,13 @@ async function orderAndReport(
             ...(request.draft ? { draft: true } : {}),
             ...(request.releaseSha !== undefined ? { releaseSha: request.releaseSha } : {}),
             ...(request.new ? { new: true } : {}),
+            ...(request.queue ? { queue: true } : {}),
           }
         : {
             id: request.id,
             ...(request.answer !== undefined ? { answer: request.answer } : {}),
             ...(request.answeredBy !== undefined ? { answeredBy: request.answeredBy } : {}),
+            ...(request.queue ? { queue: true } : {}),
           };
     started = ((await delegatePost(args, '/workflow-runs', body)) ?? {}) as typeof started;
   } catch (err) {
@@ -320,6 +336,15 @@ async function orderAndReport(
   if (!wait) {
     if (id === undefined) {
       throw new CliError('AGENT_ERROR', 'the server ordered the workflow run but returned no run id');
+    }
+    // 2.2.43 (M66 `yevhwzus`): a start admitted to the start queue — `state: deferred`, with the
+    // entries ahead of it; no loop runs it yet, so its thread may be absent.
+    const deferred = deferredOf(started.deferred);
+    if (deferred) {
+      // A queued new start has no thread before its dequeue: `threadId` is never printed for it.
+      const threadId = request.kind === 'resume' && typeof started.threadId === 'string' ? started.threadId : undefined;
+      writeOutput({ id, state: 'deferred', ...(threadId !== undefined ? { threadId } : {}), deferred }, args);
+      return;
     }
     // `logic` 4: the run's state is read from the run, next to the order's answer.
     const detail = (await delegateGet(args, runUrl(id))) as { state?: unknown; threadId?: unknown } | undefined;
@@ -373,6 +398,9 @@ export function runWorkflowRequest(args: ParsedArgs): RunWorkflowRequest {
   const sets = repeatedStrings(args, 'set');
   const draft = args.flags.get('draft') === true;
   const releaseSha = optionalString(args, 'release-sha');
+  // 2.2.43 (M66 `yevhwzus`): the CLI queues only on request; without it a busy repository
+  // refuses `WORKFLOW_RUNNING`.
+  const queue = args.flags.get('queue') === true;
 
   if (answer !== undefined && resume === undefined) {
     throw new CliError(RUN_WORKFLOW_ARGS_CONFLICT, '--answer goes only with --resume', FIX);
@@ -403,6 +431,7 @@ export function runWorkflowRequest(args: ParsedArgs): RunWorkflowRequest {
       id: resume,
       ...(answer !== undefined ? { answer } : {}),
       ...(answeredBy === 'user' || answeredBy === 'agent' ? { answeredBy } : {}),
+      ...(queue ? { queue: true as const } : {}),
     };
   }
   if (workflow === undefined) {
@@ -425,6 +454,7 @@ export function runWorkflowRequest(args: ParsedArgs): RunWorkflowRequest {
     ...(draft ? { draft: true as const } : {}),
     ...(releaseSha !== undefined ? { releaseSha } : {}),
     new: isNew,
+    ...(queue ? { queue: true as const } : {}),
   };
 }
 
@@ -450,6 +480,13 @@ export function runWorkflowSettings(sets: readonly string[]): Record<string, str
   return settings;
 }
 
+/** 2.2.43: `deferred: { ahead }` of the start's answer; `null` when the start was not queued. */
+function deferredOf(v: unknown): { ahead: number } | null {
+  if (!v || typeof v !== 'object' || Array.isArray(v)) return null;
+  const ahead = (v as Record<string, unknown>).ahead;
+  return typeof ahead === 'number' ? { ahead } : null;
+}
+
 function runUrl(id: string): string {
   return `/workflow-runs/${encodeURIComponent(id)}`;
 }
@@ -469,12 +506,15 @@ export async function waitForWorkflowReport(
   progressFile?: string,
 ): Promise<RunWorkflowReport> {
   for (;;) {
-    const detail = (await delegateGet(args, runUrl(id))) as { state?: unknown; report?: unknown } | undefined;
+    const detail = (await delegateGet(args, runUrl(id))) as { state?: unknown; report?: unknown; queueExit?: unknown } | undefined;
     if (progressFile !== undefined) await writeProgressMirror(args, id, progressFile);
     const state = detail?.state;
-    if (state !== 'running') {
+    // 2.2.43 (M66 `wkck84tf`): a queued run has not run yet — the wait goes on.
+    if (state !== 'running' && state !== 'deferred') {
       const report = pickWorkflowReport(detail?.report);
       if (report) return withRunId(report, id);
+      // 2.2.43 (M66 `5mi1wft5`): a queued new start that left the queue without starting.
+      if (state === 'not-started') return notStartedReport(id, detail?.queueExit);
       throw new CliError(
         'AGENT_ERROR',
         `workflow run '${id}' is ${typeof state === 'string' ? `'${state}'` : 'in an unknown state'}, but the server returned no final report`,
@@ -482,6 +522,31 @@ export async function waitForWorkflowReport(
     }
     await new Promise((resolve) => setTimeout(resolve, pollMs));
   }
+}
+
+/**
+ * 2.2.43 (M66 `5mi1wft5`): the `failed` report of a run that left the start
+ * queue without starting — the trace's refusal `code` and `message`; a
+ * cancelled entry carries no refusal code, so the report has none either.
+ */
+export function notStartedReport(id: string, queueExit: unknown): RunWorkflowReport {
+  const trace = queueExit && typeof queueExit === 'object' && !Array.isArray(queueExit) ? (queueExit as Record<string, unknown>) : {};
+  const code = typeof trace.code === 'string' ? trace.code : undefined;
+  const message = typeof trace.message === 'string' ? trace.message : undefined;
+  const summary =
+    trace.exit === 'cancelled'
+      ? `Workflow run '${id}' was not started: its entry in the start queue was cancelled`
+      : `Workflow run '${id}' was not started: it left the start queue${code !== undefined ? ` refused (${code})` : ''}${message !== undefined ? `: ${message}` : ''}`;
+  return {
+    outcome: 'failed',
+    id,
+    summary,
+    decisions: [],
+    conflicts: [],
+    commits: [],
+    ...(code !== undefined ? { code } : {}),
+    ...(message !== undefined ? { message } : {}),
+  };
 }
 
 /**
@@ -577,9 +642,9 @@ export const runWorkflowCommand: CliCommandContribution = {
   operation: 'run_workflow',
   output: {
     unit: 'one ordered workflow run; with --wait its final report',
-    fields: ['id', 'state', 'threadId', 'outcome', 'summary', 'decisions', 'conflicts', 'commits', 'runState', 'code', 'message'],
+    fields: ['id', 'state', 'threadId', 'deferred', 'outcome', 'summary', 'decisions', 'conflicts', 'commits', 'runState', 'code', 'message'],
   },
-  flags: ['input-project', 'set', 'draft', 'release-sha', 'new', 'resume', 'answer', 'answered-by', 'wait', 'handoff', 'progress-file'],
+  flags: ['input-project', 'set', 'draft', 'release-sha', 'new', 'resume', 'answer', 'answered-by', 'queue', 'wait', 'handoff', 'progress-file'],
   errorCodes: [
     ...SERVER_DELEGATING_CODES,
     'INVALID_ARGS',
@@ -587,6 +652,8 @@ export const runWorkflowCommand: CliCommandContribution = {
     'RUN_WORKFLOW_ARGS_CONFLICT',
     'HANDOFF_WRITE_FAILED',
     'WORKFLOW_RUNNING',
+    // 2.2.43 (M66 `yevhwzus`): the run has a live entry in the start queue.
+    'WORKFLOW_RUN_DEFERRED',
     'WORKFLOW_DONE',
     'WORKFLOW_DIR_IGNORED',
     'WORKFLOW_HEAD_MOVED',

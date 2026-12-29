@@ -993,7 +993,8 @@ function isPathSafeRelative(dir: string): boolean {
 }
 
 /**
- * 2.1.8 (D4): overlap of NAMESPACES, not of directories. A root's namespace is
+ * 2.1.8 (D4 — the pairwise write-target rule): overlap of NAMESPACES, not of
+ * directories. A root's namespace is
  * the files under its `dir`, excluding every subtree passing through a
  * dot-segment. The collision set is the namespace of every registry root — user
  * and system — plus `.claude4spec/plugins`. Only pairs involving a USER root are
@@ -1001,7 +1002,8 @@ function isPathSafeRelative(dir: string): boolean {
  *
  * Consequences: a user root at `.` passes (it does not reach `.claude4spec/`,
  * and neither does CLI `--pages .`); a root at or under `.claude4spec/plans` is
- * refused; `.claude/skills` is not in the set (it is a lazy skill reader).
+ * refused; a root inside a dot-directory (`.notes`) passes next to a root at
+ * `.`, whose namespace never reaches it.
  *
  * 2.1.169 (M01 `m01rootsval` pt 3): the rule is pairwise over EVERY user root,
  * whatever its kind — so a code root × code root pair (`.` and `api`) and a

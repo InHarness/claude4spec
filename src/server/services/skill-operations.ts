@@ -52,7 +52,7 @@ export interface SkillListingResponse {
 export interface SkillPackageResponse {
   slug: string;
   /**
-   * Opening: `SKILL.md` in the form the entry's source reads it (`user`/`plugin`:
+   * Opening: `SKILL.md` in the form the entry's source reads it (`plugin`/`host`:
    * body without frontmatter; `project-rooted`: the raw file). Subfile: that
    * file's text. Optional in the shared structure only because an invalid
    * `project-rooted` package without `SKILL.md` opens without it.

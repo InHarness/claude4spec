@@ -107,7 +107,7 @@ describe('the binding skill is no row of the listing of the same turn (M37, 2.1.
 
   it('[ac:ac-skill-wskazany-jako-wiazacy-w-bloku-b] the skill named in <binding_skill> is not a <skill> row of <available_skills> in the same prompt', () => {
     // 2.1.122 (M37 `fgehgc8h`): the one host entry is M21's `brief-authoring`.
-    const registry = SkillRegistry.load([]);
+    const registry = SkillRegistry.load();
     registerBriefAuthoringSkill(registry);
     // 2.1.151 (M74 `t6h0l0p3`): the `codebase_chat` row declares no binding skill, so the
     // host entry IS a listing row of that value …
@@ -129,7 +129,7 @@ describe('the binding skill is no row of the listing of the same turn (M37, 2.1.
   it('[ac:ac-przy-config-writingstyle-null-blok-pr] with config.writingStyle === null no value of the registry gets a <binding_skill> naming a writing style', () => {
     fs.mkdirSync(path.join(dir, '.claude4spec'), { recursive: true });
     fs.writeFileSync(path.join(dir, '.claude4spec', 'config.json'), JSON.stringify({ writingStyle: null }));
-    const resolver = new SkillResolver(SkillRegistry.load([]), dir);
+    const resolver = new SkillResolver(SkillRegistry.load(), dir);
     for (const row of CONTEXT_TYPE_ROWS) {
       const { listing, bindingSkill } = resolver.resolveForContext(row.value);
       expect(bindingSkill, row.value).toBeNull();

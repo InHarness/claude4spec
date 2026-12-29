@@ -21,12 +21,17 @@
  * M66 `9n0avtp1` (2.2.8): in a project without the subject `patches` all of
  * it is gone ({@link useHasPatchWorkflowRuns}) — here and at the patch rows
  * of the releases screen, which render {@link PatchWorkflowRunBadges}.
+ *
+ * 2.2.43 (M66 L5 `k4f5501k`): the shared `ArtifactWorkflowRunBadges` shows
+ * „Queued” for `deferred`, „Not started” for `not-started`, and a new start
+ * without a workflow thread opens its run screen in the „Workflow runs” tab;
+ * `Cancel` stays the Remote Run's.
  */
 import type { WorkflowRunInput } from '../../../shared/workflow-runs.js';
 import { PROJECT_ID } from '../../lib/api-core.js';
 import { hasPatchesCapability } from '../../lib/capabilities.js';
 import { useConfig } from '../../hooks/useConfig.js';
-import { useWorkflowRunsList } from './WorkflowRunsList.js';
+import { useWorkflowRunsList } from '../../lib/workflow-runs-api.js';
 import {
   ArtifactWorkflowRunBadges,
   artifactRemoteRun,
@@ -99,7 +104,7 @@ export function PatchWorkflowRunBadges({ patchPath, projectId = PROJECT_ID }: { 
 
   return (
     <span data-patch-workflow-runs={patchPath} className="inline-flex items-center gap-2 shrink-0">
-      <ArtifactWorkflowRunBadges lastRun={lastRun} run={run} dataPrefix="patch" />
+      <ArtifactWorkflowRunBadges lastRun={lastRun} run={run} dataPrefix="patch" projectId={projectId} />
     </span>
   );
 }

@@ -48,27 +48,23 @@ function header(fields: Record<string, string | number | string[]>): string {
 // 2.1.127 (M37 `2k3yrou1`) — a valid header needs no `compatVersion`.
 const VALID = { title: 'Reviewer', description: 'Reviews a module page.', language: 'en' };
 
-/** A project dir with its `skills` root (found by kind in the root registry), plus the two `.claude/skills` roots. */
-function project() {
+/**
+ * A project dir with its `skills` root (found by kind in the root registry). The
+ * registry scans no directory of its own: `project-rooted` registers itself.
+ * `rescanTtlMs` defaults to 0 here; pass `undefined` explicitly for the registry's
+ * default coalescing window.
+ */
+function project(opts: { rescanTtlMs?: number } = { rescanTtlMs: 0 }) {
   const cwd = tmp();
-  const home = tmp();
   const roots = new RootRegistry([{ id: 'pages', name: 'Pages', dir: 'pages', kind: 'pages', builtin: true }]);
   const skillsDir = path.join(cwd, roots.byKind('skills')[0]!.dir);
-  const userProject = path.join(cwd, '.claude', 'skills');
-  const userGlobal = path.join(home, '.claude', 'skills');
-  const registry = SkillRegistry.load(
-    [
-      { dir: userProject, source: 'user', registration: 'user-project' },
-      { dir: userGlobal, source: 'user', registration: 'user-global' },
-    ],
-    { rescanTtlMs: 0 },
-  );
+  const registry = SkillRegistry.load(opts);
   const source = registerProjectRootedSkills(registry, roots, cwd)!;
   const resolver = new SkillResolver(registry, cwd);
   // A thread's listing: what the resolver hands the FIRST turn of a new thread.
   const nextThreadListing = (ct: 'chat' | 'codebase_chat' | 'patch' | 'ask' = 'chat') =>
     resolver.resolveForContext(ct, { writingStyle: null }).listing;
-  return { cwd, skillsDir, userProject, userGlobal, registry, source, resolver, nextThreadListing };
+  return { cwd, skillsDir, registry, source, resolver, nextThreadListing };
 }
 
 describe('M52 — the project-rooted source declaration', () => {
@@ -89,22 +85,21 @@ describe('M52 — the project-rooted source declaration', () => {
 });
 
 describe('M52 — packages of the skills root in the registry', () => {
-  it('[ac:ac-roota-user-claude-skills-projekt-g] a source scanned on demand (both `.claude/skills` roots and `project-rooted`) shows a new package at the next list(), without a restart', () => {
+  it('[ac:ac-roota-user-claude-skills-projekt-g] a new package in the project skills root (project-rooted) is in list() from the next call, without a restart', () => {
     vi.spyOn(console, 'warn').mockImplementation(() => {});
-    const { registry, skillsDir, userProject, userGlobal } = project();
+    // The registry's default coalescing window: a change the source stamps is never hidden by it.
+    const { registry, skillsDir } = project({});
     expect(registry.list()).toEqual([]);
 
-    put(path.join(userProject, 'house-style', 'SKILL.md'), header({ ...VALID, title: 'House' }) + 'body\n');
-    expect(registry.list().map((m) => [m.slug, m.source])).toEqual([['house-style', 'user']]);
-
-    put(path.join(userGlobal, 'global-style', 'SKILL.md'), header({ ...VALID, title: 'Global' }) + 'body\n');
-    expect(registry.list().map((m) => m.slug).sort()).toEqual(['global-style', 'house-style']);
+    put(path.join(skillsDir, 'house-style', 'SKILL.md'), header({ ...VALID, title: 'House' }) + 'body\n');
+    expect(registry.list().map((m) => [m.slug, m.source, m.scope])).toEqual([['house-style', 'project-rooted', 'writing-style']]);
 
     put(path.join(skillsDir, 'reviewer', 'SKILL.md'), header({ ...VALID, scope: 'contextual' }) + '# Reviewer\n');
     const after = registry.list();
-    expect(after.map((m) => m.slug).sort()).toEqual(['global-style', 'house-style', 'reviewer']);
+    expect(after.map((m) => m.slug).sort()).toEqual(['house-style', 'reviewer']);
     expect(after.find((m) => m.slug === 'reviewer')).toMatchObject({ source: 'project-rooted', scope: 'contextual' });
     expect(registry.has('reviewer')).toBe(true);
+    expect(registry.isSelectable('house-style')).toBe(true);
   });
 
   it('[ac:m52-new-package-listed-next-thread] a new skill package is on the listing from the next thread', () => {

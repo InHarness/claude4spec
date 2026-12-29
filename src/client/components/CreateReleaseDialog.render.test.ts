@@ -421,13 +421,14 @@ describe('create-release dialog — a failed git operation keeps the release (M2
 });
 
 /**
- * 2.1.139 (M17 m17ui001 „Okna” `release-create`, `1gm93tt7`) — the running-run
- * prompt. The window reads `['workflow-run-locks']` afresh on every open; with
+ * 2.1.139 (M17 m17ui001 „Okna” `release-create`, `1gm93tt7`) — the prompt for
+ * the run holding the loop lock (2.2.43: also the queue head without a run
+ * file, which has no `threadId` and so no thread link). The window reads `['workflow-run-locks']` afresh on every open; with
  * a row it shows which run is in progress and what the release absorbs, the
  * submit reads „Create release anyway” and sends `acknowledgedRunId`. A `409
  * RELEASE_WORKFLOW_RUNNING` gives no error bar: the window re-reads and prompts.
  */
-describe('create-release dialog — the running workflow run prompt (2.1.139)', () => {
+describe('create-release dialog — the prompt for the run holding the loop lock (2.1.139, 2.2.43)', () => {
   const RUN_ID = 'rollout-2026-12-10';
   const ownRun: WorkflowRunLockRow = { runId: RUN_ID, workflowProject: 'brief-implementation', projectId: 'app-spec', threadId: 'wf-thread-1' };
   const siblingRun: WorkflowRunLockRow = { runId: RUN_ID, workflowProject: 'brief-implementation', projectId: 'code-app' };
@@ -436,7 +437,7 @@ describe('create-release dialog — the running workflow run prompt (2.1.139)', 
   const prompt = () => host.querySelector('[data-testid="create-release-run-prompt"]');
   const title = () => host.querySelector('[data-testid="create-release-run-prompt-title"]')?.textContent;
 
-  it('[ac:ac-okno-tworzenia-wydania-przy-przebiegu] a running run of the current project: the prompt names the run and its Workflow project, links its thread, says what the release absorbs; "Create release anyway" sends acknowledgedRunId', async () => {
+  it('[ac:ac-okno-tworzenia-wydania-przy-przebiegu] a run holding the loop lock in the current project: the prompt names the run and its Workflow project, links its thread, says what the release absorbs; "Create release anyway" sends acknowledgedRunId', async () => {
     createResponse = releaseWith(null);
     lockAnswers = [[ownRun]];
     await mountDialog();
@@ -480,7 +481,7 @@ describe('create-release dialog — the running workflow run prompt (2.1.139)', 
     expect(link.textContent).toBe('Open workflow thread');
   });
 
-  it('[ac:ac-okno-tworzenia-wydania-przy-przebiegu] a running run of a sibling project of the repository: the prompt adds "in project {project}"; without threadId no thread link', async () => {
+  it('[ac:ac-okno-tworzenia-wydania-przy-przebiegu] a run holding the loop lock in a sibling project of the repository: the prompt adds "in project {project}"; without threadId no thread link', async () => {
     lockAnswers = [[siblingRun]];
     await mountDialog();
 
@@ -489,7 +490,46 @@ describe('create-release dialog — the running workflow run prompt (2.1.139)', 
     expect(submitLabel()).toBe('Create release anyway');
   });
 
-  it('[ac:ac-okno-tworzenia-wydania-bez-trwajacego] no running run: no prompt, the submit reads "Create" and sends no acknowledgedRunId', async () => {
+  it('[ac:ac-okno-tworzenia-wydania-przy-przebiegu] a run holding the loop lock that is the queue head without a run file: the prompt takes runId and Workflow project from the lock row, has no thread link; "Create release anyway" sends the head\'s acknowledgedRunId', async () => {
+    const HEAD_ID = 'queued-head-2026-12-28';
+    const head: WorkflowRunLockRow = { runId: HEAD_ID, workflowProject: 'release-train', projectId: 'app-spec' };
+    createResponse = releaseWith(null);
+    lockAnswers = [[head]];
+    await mountDialog();
+
+    expect(prompt()).not.toBeNull();
+    expect(prompt()!.getAttribute('data-run-id')).toBe(HEAD_ID);
+    expect(title()).toBe(`Workflow run ${HEAD_ID} of release-train is in progress`);
+    expect(prompt()!.textContent).toContain(SO_FAR);
+    expect(prompt()!.textContent).toContain(AFTER);
+    expect(host.querySelector('[data-testid="create-release-run-thread"]')).toBeNull();
+    expect(host.textContent).not.toContain('Open workflow thread');
+    expect(submitLabel()).toBe('Create release anyway');
+
+    await fillAndSubmit();
+    expect(createBodies).toEqual([{ name: 'v2.1.14', description: 'Git gates', acknowledgedRunId: HEAD_ID }]);
+    expect(closed).toBe(1);
+  });
+
+  it('[ac:ac-okno-tworzenia-wydania-bez-trwajacego] a free loop lock with only a waiting (deferred) queue entry: the lock read has no row, so no prompt; "Create" sends no acknowledgedRunId', async () => {
+    // The queued entry waits for the project context and holds no lock: the
+    // lock read answers with no row.
+    createResponse = releaseWith(null);
+    lockAnswers = [[]];
+    await mountDialog();
+
+    expect(lockReads()).toBe(1);
+    expect(prompt()).toBeNull();
+    expect(host.textContent).not.toContain('is in progress');
+    expect(host.querySelector('[data-testid="create-release-run-thread"]')).toBeNull();
+    expect(submitLabel()).toBe('Create');
+
+    await fillAndSubmit();
+    expect(createBodies).toEqual([{ name: 'v2.1.14', description: 'Git gates' }]);
+    expect(closed).toBe(1);
+  });
+
+  it('[ac:ac-okno-tworzenia-wydania-bez-trwajacego] a free loop lock: no prompt, the submit reads "Create" and sends no acknowledgedRunId', async () => {
     createResponse = releaseWith(null);
     lockAnswers = [[]];
     await mountDialog();
@@ -504,7 +544,7 @@ describe('create-release dialog — the running workflow run prompt (2.1.139)', 
     expect('acknowledgedRunId' in createBodies[0]!).toBe(false);
   });
 
-  it('[ac:ac-okno-tworzenia-wydania-po-odpowiedzi] a 409 RELEASE_WORKFLOW_RUNNING gives no error bar: the window re-reads the running run and prompts with it; the next submit carries the consent', async () => {
+  it('[ac:ac-okno-tworzenia-wydania-po-odpowiedzi] a 409 RELEASE_WORKFLOW_RUNNING gives no error bar: the window re-reads the run holding the loop lock and prompts with it; the next submit carries the consent', async () => {
     createResponse = releaseWith(null);
     // At open no run was running; by the submit one is.
     lockAnswers = [[], [ownRun]];

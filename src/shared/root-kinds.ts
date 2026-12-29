@@ -741,8 +741,9 @@ export const RESERVED_WRITE_TARGETS = ['.claude4spec/plugins'] as const;
  * plus {@link RESERVED_WRITE_TARGETS}. Never the roots one project has: a root
  * at or under `.claude4spec/plans` is refused also in a project without the
  * subject `plans` — the address of a `code` kind is fixed, only the root's
- * presence follows the subject. `.claude/skills` is not in the set (M37 is a
- * lazy reader). The user roots complete the set pairwise (`validateRootDirs`).
+ * presence follows the subject. The set is the fixed directories of the `code`
+ * kinds plus `.claude4spec/plugins`; the pairwise write-target rule completes it
+ * with the user roots (`validateRootDirs`).
  * Shared by the server's validator and the client mirror.
  */
 export const FIXED_COLLISION_TARGETS: readonly { id: string; dir: string }[] = [

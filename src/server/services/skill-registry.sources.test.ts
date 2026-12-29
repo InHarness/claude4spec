@@ -10,13 +10,13 @@ import {
   SkillRegistry,
   SkillResolver,
   type SkillMetadata,
-  type SkillRoot,
   type SkillScope,
   type SkillSource,
   type SkillSourceRegistration,
   type SkillRung,
 } from './skill-registry.js';
 import { checkWritingStyleAtStart } from './writing-style-start.js';
+import { ProjectRootedSkillSource } from './project-rooted-skills.js';
 import { loadWorkspacePlugins } from '../core/plugin-host/loader.js';
 import { PluginRegistryImpl } from '../core/plugin-host/registry.js';
 import { fanPluginSkills, loadOverlayLayer } from '../workspace/project-skills.js';
@@ -104,19 +104,20 @@ function memorySource(opts: {
 
 describe('M37 — skill sources, precedence and unresolved slugs (2.1.9)', () => {
   let tmp: string;
+  /** The project's `skills` root, read by the `project-rooted` source (M52). */
   let projectRoot: string;
-  let globalRoot: string;
-  let roots: SkillRoot[];
   let warn: ReturnType<typeof vi.spyOn>;
+
+  /** The registry (own source: `plugin`) with the project's `project-rooted` source registered. */
+  const loadWithRooted = (): SkillRegistry => {
+    const registry = SkillRegistry.load({ rescanTtlMs: 0 });
+    registry.registerSource(new ProjectRootedSkillSource(projectRoot));
+    return registry;
+  };
 
   beforeEach(() => {
     tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'c4s-skill-sources-'));
-    projectRoot = path.join(tmp, 'project', '.claude', 'skills');
-    globalRoot = path.join(tmp, 'home', '.claude', 'skills');
-    roots = [
-      { dir: projectRoot, source: 'user', registration: 'user-project' },
-      { dir: globalRoot, source: 'user', registration: 'user-global' },
-    ];
+    projectRoot = path.join(tmp, 'project', 'skills');
     warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
   });
   afterEach(() => {
@@ -128,15 +129,15 @@ describe('M37 — skill sources, precedence and unresolved slugs (2.1.9)', () =>
 
   it('[entity:kontrakt-skillregistry-skillmetadata-resolvedskill] list() is the full non-deduplicated set; listSelectable(), has() and resolve() follow the precedence winner', () => {
     writeSkill(projectRoot, 'house-style', { title: 'Project House' }, 'PROJECT BODY');
-    writeSkill(globalRoot, 'house-style', { title: 'Global House' }, 'GLOBAL BODY');
-    const registry = SkillRegistry.load(roots, { rescanTtlMs: 0 });
+    const registry = loadWithRooted();
+    registry.addPluginStyle(style('house-style', { title: 'Envelope House' }));
     registry.addPluginSkill(contextual('mockups', { contextTypes: ['chat'], files: { 'a.md': 'x' } }));
 
     // SkillMetadata — every field of the contract, `source` from the declaration of the registration.
     const all = registry.list();
     expect(all.filter((m) => m.slug === 'house-style').map((m) => [m.source, m.title])).toEqual([
-      ['user', 'Project House'],
-      ['user', 'Global House'],
+      ['plugin', 'Envelope House'],
+      ['project-rooted', 'Project House'],
     ]);
     const mockups = all.find((m) => m.slug === 'mockups')!;
     expect(mockups).toEqual({
@@ -149,7 +150,9 @@ describe('M37 — skill sources, precedence and unresolved slugs (2.1.9)', () =>
       contextTypes: ['chat'],
       path: '',
     });
-    expect(all.find((m) => m.slug === 'house-style')!.path).toBe(path.join(projectRoot, 'house-style'));
+    expect(all.find((m) => m.slug === 'house-style' && m.source === 'project-rooted')!.path).toBe(
+      path.join(projectRoot, 'house-style'),
+    );
 
     // 2.1.88 — `contextTypes` omitted is never the empty set. In the envelope it is
     // the whole ContextType set of the declared Host API version: the plugin entry
@@ -164,17 +167,19 @@ describe('M37 — skill sources, precedence and unresolved slugs (2.1.9)', () =>
     expect(registry.has('mockups')).toBe(true);
     expect(registry.has('nope')).toBe(false);
 
-    // ResolvedSkill — metadata of the winner, body without frontmatter, the package files.
+    // ResolvedSkill — metadata of the winner, `SKILL.md` in the form its source reads it
+    // (`project-rooted`: the raw file and its disk hash), the package files.
     const resolved = registry.resolve('house-style');
-    expect(resolved.metadata.title).toBe('Project House');
-    expect(resolved.content).toBe('PROJECT BODY\n');
+    expect(resolved.metadata).toMatchObject({ title: 'Project House', source: 'project-rooted' });
+    expect(resolved.content).toMatch(/^---\n[\s\S]*\n---\nPROJECT BODY\n$/);
+    expect(resolved.hash).toMatch(/^[0-9a-f]{64}$/);
     expect(resolved.files).toEqual({});
     expect(registry.resolve('mockups').files['a.md']).toMatchObject({ path: 'a.md', isText: true, content: 'x' });
     expect(() => registry.resolve('nope')).toThrow(/unknown slug "nope"/);
   });
 
   it('a registered source is known only by its declaration: source value, admitted scopes, rung, read with hash', () => {
-    const registry = SkillRegistry.load([], { rescanTtlMs: 0 });
+    const registry = SkillRegistry.load({ rescanTtlMs: 0 });
     registry.registerSource(
       memorySource({
         name: 'rooted',
@@ -197,7 +202,7 @@ describe('M37 — skill sources, precedence and unresolved slugs (2.1.9)', () =>
     // A rank must cite a rung of the admitted scope's chain; a name is an identity.
     expect(() =>
       registry.registerSource(
-        memorySource({ name: 'bad', source: 'user', scopes: ['contextual'], rank: { contextual: 'user-global' }, entries: [] }),
+        memorySource({ name: 'bad', source: 'host', scopes: ['writing-style'], rank: { 'writing-style': 'host' }, entries: [] }),
       ),
     ).toThrow(/cites no rung/);
     expect(() =>
@@ -213,14 +218,12 @@ describe('M37 — skill sources, precedence and unresolved slugs (2.1.9)', () =>
 
   it('keeps one precedence chain per scope, and a collision across scopes goes to the contextual entry', () => {
     expect(SKILL_PRECEDENCE).toEqual({
-      'writing-style': ['project-rooted', 'user-project', 'project-exposed', 'user-global', 'plugin'],
+      'writing-style': ['project-rooted', 'project-exposed', 'plugin'],
       // 2.1.103: the `host` registration (M37 `zscui1qz`) ranks first among contextual entries.
       contextual: ['host', 'plugin', 'project-rooted', 'project-exposed'],
     });
     const entry = (slug: string, scope: SkillScope) => ({ slug, title: slug, description: slug, language: 'en' as const, scope });
-    writeSkill(projectRoot, 'ws');
-    writeSkill(globalRoot, 'ws');
-    const registry = SkillRegistry.load(roots, { rescanTtlMs: 0 });
+    const registry = SkillRegistry.load({ rescanTtlMs: 0 });
     registry.addPluginStyle(style('ws'));
     registry.registerSource(
       memorySource({
@@ -247,7 +250,8 @@ describe('M37 — skill sources, precedence and unresolved slugs (2.1.9)', () =>
     // contextual: plugin first.
     expect(registry.resolve('ctx').metadata.source).toBe('plugin');
     // The lower entries are skipped with a warning.
-    expect(warnings()).toMatch(/ws: writing-style entry of source "user-project" skipped/);
+    expect(warnings()).toMatch(/ws: writing-style entry of source "exposed" skipped — "rooted" ranks higher/);
+    expect(warnings()).toMatch(/ws: writing-style entry of source "plugin" skipped — "rooted" ranks higher/);
     expect(warnings()).toMatch(/ctx: contextual entry of source "rooted" skipped/);
 
     // Across scopes: the contextual entry wins, the style is skipped with a warning.
@@ -266,7 +270,7 @@ describe('M37 — skill sources, precedence and unresolved slugs (2.1.9)', () =>
   });
 
   it('a listing row carries the origin of the entry that won the contextual chain', () => {
-    const registry = SkillRegistry.load([], { rescanTtlMs: 0 });
+    const registry = SkillRegistry.load({ rescanTtlMs: 0 });
     registry.registerSource(
       memorySource({
         name: 'rooted',
@@ -288,24 +292,8 @@ describe('M37 — skill sources, precedence and unresolved slugs (2.1.9)', () =>
     ]);
   });
 
-  it('[ac:ac-claude-skills-lub-cwd-claude-sk] a missing or unreadable .claude/skills root is an empty root — zero skills, no error', () => {
-    // projectRoot does not exist; globalRoot is a FILE, so reading it as a directory fails.
-    fs.mkdirSync(path.dirname(globalRoot), { recursive: true });
-    fs.writeFileSync(globalRoot, 'not a directory');
-
-    let registry: SkillRegistry | undefined;
-    expect(() => {
-      registry = SkillRegistry.load(roots, { rescanTtlMs: 0 });
-    }).not.toThrow();
-    expect(registry!.list()).toEqual([]);
-    expect(registry!.listSelectable()).toEqual([]);
-    expect(registry!.has('anything')).toBe(false);
-    expect(checkWritingStyleAtStart(registry!, null)).toEqual({ ok: true });
-  });
-
   it('[ac:ac-katalog-skilli-contextual-zawiera-wyl] a contextual skill enters the registry only from a source whose declaration admits that scope', () => {
-    writeSkill(projectRoot, 'dropped-ctx', { scope: 'contextual' });
-    const registry = SkillRegistry.load(roots, { rescanTtlMs: 0 });
+    const registry = SkillRegistry.load({ rescanTtlMs: 0 });
     registry.addPluginSkill(contextual('pushed-ctx'));
     registry.registerSource(
       memorySource({
@@ -328,31 +316,12 @@ describe('M37 — skill sources, precedence and unresolved slugs (2.1.9)', () =>
 
     const contextualSlugs = registry.list().filter((m) => m.scope === 'contextual').map((m) => m.slug);
     expect(contextualSlugs.sort()).toEqual(['admitted-ctx', 'pushed-ctx']);
-    expect(registry.has('dropped-ctx')).toBe(false);
     expect(registry.has('refused-ctx')).toBe(false);
-  });
-
-  it('[ac:ac-katalog-stylu-dodany-do-claude-skills] a style directory added while the server runs appears in GET /api/writing-styles and is selectable, without a restart', async () => {
-    const cwd = path.join(tmp, 'project');
-    fs.mkdirSync(path.join(cwd, '.claude4spec'), { recursive: true });
-    fs.writeFileSync(path.join(cwd, '.claude4spec', 'config.json'), JSON.stringify({ $schemaVersion: 3, writingStyle: null }));
-    const registry = SkillRegistry.load(roots, { rescanTtlMs: 0 });
-    const app = express().use(express.json()).use(configRouter({ cwd, skillRegistry: registry }));
-
-    const before = await request(app).get('/writing-styles');
-    expect((before.body.available as Array<{ slug: string }>).map((s) => s.slug)).not.toContain('late-style');
-
-    writeSkill(projectRoot, 'late-style');
-
-    const after = await request(app).get('/writing-styles');
-    expect(after.status).toBe(200);
-    expect(after.body.available).toContainEqual(expect.objectContaining({ slug: 'late-style', source: 'user' }));
-    expect(registry.isSelectable('late-style')).toBe(true);
   });
 
   it('[ac:ac-config-writingstyle-ustawiony-na-slug] config.writingStyle on a slug absent from listSelectable() stops the start with a readable message', () => {
     writeSkill(projectRoot, 'house-style');
-    const registry = SkillRegistry.load(roots, { rescanTtlMs: 0 });
+    const registry = loadWithRooted();
 
     const verdict = checkWritingStyleAtStart(registry, 'hous-style');
     expect(verdict.ok).toBe(false);
@@ -372,7 +341,7 @@ describe('M37 — skill sources, precedence and unresolved slugs (2.1.9)', () =>
   });
 
   it('[ac:ac-config-writingstyle-ustawiony-na-slug-2] config.writingStyle on a contextual skill stops the start — rejected like an unknown slug', () => {
-    const registry = SkillRegistry.load(roots, { rescanTtlMs: 0 });
+    const registry = SkillRegistry.load({ rescanTtlMs: 0 });
     registry.addPluginSkill(contextual('mockups'));
     expect(registry.has('mockups')).toBe(true);
 
@@ -393,32 +362,13 @@ describe('M37 — skill sources, precedence and unresolved slugs (2.1.9)', () =>
     const { records } = await loadWorkspacePlugins(plugins, ['pkg-first', 'pkg-second'], importer);
     expect(records.map((r) => r.status)).toEqual(['loaded', 'loaded']);
 
-    const registry = SkillRegistry.load([], { rescanTtlMs: 0 });
+    const registry = SkillRegistry.load({ rescanTtlMs: 0 });
     fanPluginSkills(registry, plugins);
 
     expect(warnings()).toMatch(/plugin skill slug "dup" is contributed more than once; keeping the first/);
     expect(registry.resolve('dup').content).toBe('FIRST');
     // The loser's package kept loading: its other skill is there.
     expect(registry.has('other')).toBe(true);
-  });
-
-  it('[ac:ac-malformed-user-skill-md-brak-frontmat] a malformed user SKILL.md is skipped with a warning — no crash, absent from available', () => {
-    const noFm = path.join(projectRoot, 'no-frontmatter');
-    fs.mkdirSync(noFm, { recursive: true });
-    fs.writeFileSync(path.join(noFm, 'SKILL.md'), 'just a body, no frontmatter\n');
-    writeSkill(projectRoot, 'blank-description', { description: '' });
-    writeSkill(projectRoot, 'good-style');
-
-    let registry: SkillRegistry | undefined;
-    expect(() => {
-      registry = SkillRegistry.load(roots, { rescanTtlMs: 0 });
-    }).not.toThrow();
-    const available = registry!.listSelectable().map((s) => s.slug);
-    expect(available).toEqual(['good-style']);
-    expect(registry!.has('no-frontmatter')).toBe(false);
-    expect(registry!.has('blank-description')).toBe(false);
-    expect(warnings()).toMatch(/no-frontmatter \(user-project\): frontmatter 'title' must be a non-empty string, skipping/);
-    expect(warnings()).toMatch(/blank-description \(user-project\): frontmatter 'description' must be a non-empty string, skipping/);
   });
 
   it('[ac:ac-niezaufany-plugin-project-local-brak-zg] an untrusted project-local plugin brings no style: absent from listSelectable() and GET /api/writing-styles', async () => {
@@ -438,7 +388,7 @@ describe('M37 — skill sources, precedence and unresolved slugs (2.1.9)', () =>
     expect(untrusted.overlayResult).toBeUndefined();
     expect(untrusted.records[0]).toMatchObject({ code: 'PLUGIN_PROJECT_UNTRUSTED', trust: 'untrusted' });
     expect(importer).not.toHaveBeenCalled();
-    const registry = SkillRegistry.load(roots, { rescanTtlMs: 0 });
+    const registry = SkillRegistry.load({ rescanTtlMs: 0 });
     fanPluginSkills(registry, base, untrusted.overlayResult);
 
     expect(registry.listSelectable().map((s) => s.slug)).not.toContain('local-style');
@@ -447,27 +397,9 @@ describe('M37 — skill sources, precedence and unresolved slugs (2.1.9)', () =>
 
     // Contrast: the same package on the trusted path does contribute the style.
     const trusted = await loadOverlayLayer(cwd, true, importer);
-    const trustedRegistry = SkillRegistry.load(roots, { rescanTtlMs: 0 });
+    const trustedRegistry = SkillRegistry.load({ rescanTtlMs: 0 });
     fanPluginSkills(trustedRegistry, base, trusted.overlayResult);
     expect(trustedRegistry.listSelectable().find((s) => s.slug === 'local-style')?.source).toBe('plugin');
-  });
-
-  it('[ac:ac-skill-scope-contextual-upuszczony-d] a contextual skill in <cwd>/.claude/skills or ~/.claude/skills does not reach contextual resolution', () => {
-    writeSkill(projectRoot, 'ctx-in-project', { scope: 'contextual' });
-    writeSkill(globalRoot, 'ctx-in-global', { scope: 'contextual' });
-    const registry = SkillRegistry.load(roots, { rescanTtlMs: 0 });
-    registry.addPluginSkill(contextual('from-plugin'));
-    const resolver = new SkillResolver(registry, tmp);
-
-    // 2.1.176 (M44 `3f5ej79s`): 'pages_reader' replaced the retired value 'ask'.
-    for (const ct of ['chat', 'codebase_chat', 'patch', 'pages_reader'] as const) {
-      expect(resolver.resolveForContext(ct, { writingStyle: null }).listing.map((s) => s.slug)).toEqual(['from-plugin']);
-    }
-    expect(resolver.resolveAll().listing.map((s) => s.slug)).toEqual(['from-plugin']);
-    expect(registry.has('ctx-in-project')).toBe(false);
-    expect(registry.has('ctx-in-global')).toBe(false);
-    expect(warnings()).toMatch(/ctx-in-project: scope "contextual" is not admitted by source "user-project"/);
-    expect(warnings()).toMatch(/ctx-in-global: scope "contextual" is not admitted by source "user-global"/);
   });
 
   it('[ac:ac-styl-wniesiony-przez-pakiet-pominiety] a style of a package skipped by the hostApiVersion gate resolves with "envelope not loaded", not "outside the registry"', async () => {
@@ -479,7 +411,7 @@ describe('M37 — skill sources, precedence and unresolved slugs (2.1.9)', () =>
     expect(records[0]).toMatchObject({ code: 'PLUGIN_HOST_API_MISMATCH' });
     expect(records[1]).toMatchObject({ code: 'PLUGIN_IMPORT_FAILED' });
 
-    const registry = SkillRegistry.load(roots, { rescanTtlMs: 0 });
+    const registry = SkillRegistry.load({ rescanTtlMs: 0 });
     fanPluginSkills(registry, plugins);
 
     expect(registry.has('old-style')).toBe(false);
@@ -503,7 +435,7 @@ describe('M37 — skill sources, precedence and unresolved slugs (2.1.9)', () =>
         skills: [contextual('bad-reach', { contextTypes: ['review' as never] }), contextual('fine')],
       }),
     );
-    const registry = SkillRegistry.load([], { rescanTtlMs: 0 });
+    const registry = SkillRegistry.load({ rescanTtlMs: 0 });
     fanPluginSkills(registry, plugins);
 
     expect(registry.unresolvedReason('bad-reach')).toMatchObject({ reason: 'envelope-not-loaded' });
@@ -525,7 +457,7 @@ describe('M37 — skill sources, precedence and unresolved slugs (2.1.9)', () =>
 
     const build = (blacklist: string[]) => {
       const host = plugins.consolidate({ ...pluginBlacklistEntry(blacklist), writingStyle: null }, SPEC_PROJECT_TYPE);
-      const registry = SkillRegistry.load([], { rescanTtlMs: 0 });
+      const registry = SkillRegistry.load({ rescanTtlMs: 0 });
       fanPluginSkills(registry, plugins, undefined, host);
       return { registry, resolver: new SkillResolver(registry, tmp) };
     };
@@ -558,13 +490,13 @@ describe('M37 — skill sources, precedence and unresolved slugs (2.1.9)', () =>
 
     // Specification: a plugin carrying writing styles is active only with one of them selected.
     const filtered = plugins.consolidate({ writingStyle: null }, SPEC_PROJECT_TYPE);
-    const registry = SkillRegistry.load([], { rescanTtlMs: 0 });
+    const registry = SkillRegistry.load({ rescanTtlMs: 0 });
     fanPluginSkills(registry, plugins, undefined, filtered);
     expect(registry.has('styled-rules')).toBe(false);
     expect(registry.listSelectable().map((s) => s.slug)).toEqual(['styled-style']);
 
     const active = plugins.consolidate({ writingStyle: 'styled-style' }, SPEC_PROJECT_TYPE);
-    const activeRegistry = SkillRegistry.load([], { rescanTtlMs: 0 });
+    const activeRegistry = SkillRegistry.load({ rescanTtlMs: 0 });
     fanPluginSkills(activeRegistry, plugins, undefined, active);
     expect(activeRegistry.has('styled-rules')).toBe(true);
     expect(activeRegistry.listSelectable().map((s) => s.slug)).toEqual(['styled-style']);
@@ -574,30 +506,20 @@ describe('M37 — skill sources, precedence and unresolved slugs (2.1.9)', () =>
       { ...pluginBlacklistEntry(['@acme/styled']), writingStyle: null },
       SPEC_PROJECT_TYPE,
     );
-    const disabledRegistry = SkillRegistry.load([], { rescanTtlMs: 0 });
+    const disabledRegistry = SkillRegistry.load({ rescanTtlMs: 0 });
     fanPluginSkills(disabledRegistry, plugins, undefined, disabled);
     expect(disabledRegistry.list()).toEqual([]);
   });
 
-  it('[ac:ac-ten-sam-slug-w-cwd-claude-skills-i] the same slug in <cwd>/.claude/skills and ~/.claude/skills — the project wins and the skipped global entry is logged', () => {
-    writeSkill(projectRoot, 'terse', { title: 'Project Terse' }, 'PROJECT');
-    writeSkill(globalRoot, 'terse', { title: 'Global Terse' }, 'GLOBAL');
-    const registry = SkillRegistry.load(roots, { rescanTtlMs: 0 });
-
-    expect(registry.listSelectable().filter((s) => s.slug === 'terse').map((s) => s.title)).toEqual(['Project Terse']);
-    expect(registry.resolve('terse').content).toBe('PROJECT\n');
-    expect(warnings()).toMatch(
-      /terse: writing-style entry of source "user-global" skipped — "user-project" ranks higher in the "writing-style" chain/,
-    );
-  });
-
-  it('[ac:ac-user-skill-o-tym-samym-slugu-co-bundled] a user style with the slug of an envelope style shadows it — listSelectable() returns the user entry', () => {
-    writeSkill(globalRoot, 'layered', { title: 'Mine' });
-    const registry = SkillRegistry.load(roots, { rescanTtlMs: 0 });
-    registry.addPluginStyle(style('layered', { title: 'Envelope' }));
-
-    const selectable = registry.listSelectable().filter((s) => s.slug === 'layered');
-    expect(selectable).toHaveLength(1);
-    expect(selectable[0]).toMatchObject({ source: 'user', title: 'Mine' });
+  it('the registry scans no directory of its own: load() registers only the plugin source', () => {
+    const registry = SkillRegistry.load();
+    expect(registry.list()).toEqual([]);
+    expect(registry.listSelectable()).toEqual([]);
+    expect(registry.has('anything')).toBe(false);
+    expect(checkWritingStyleAtStart(registry, null)).toEqual({ ok: true });
+    // The one own registration is `plugin`: a second one of that name is refused.
+    expect(() =>
+      registry.registerSource(memorySource({ name: 'plugin', source: 'plugin', scopes: [], rank: {}, entries: [] })),
+    ).toThrow(/already registered/);
   });
 });

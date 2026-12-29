@@ -6,6 +6,7 @@ import request from 'supertest';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { skillsRouter } from './skills.js';
 import { SkillRegistry, SkillResolver } from '../services/skill-registry.js';
+import { ProjectRootedSkillSource } from '../services/project-rooted-skills.js';
 import { DEFAULT_BUDGET_CHARS } from '../discovery/budget.js';
 
 /**
@@ -20,7 +21,7 @@ describe('skillsRouter', () => {
   let registry: SkillRegistry;
 
   function writeStyle(slug: string): string {
-    const dir = path.join(tmp, '.claude', 'skills', slug);
+    const dir = path.join(tmp, 'skills', slug);
     fs.mkdirSync(dir, { recursive: true });
     fs.writeFileSync(
       path.join(dir, 'SKILL.md'),
@@ -39,7 +40,8 @@ describe('skillsRouter', () => {
     fs.mkdirSync(path.join(tmp, '.claude4spec'), { recursive: true });
     fs.writeFileSync(path.join(tmp, '.claude4spec', 'config.json'), JSON.stringify({ writingStyle: 'house-style' }));
 
-    registry = SkillRegistry.load([{ dir: path.join(tmp, '.claude', 'skills'), source: 'user' }], { rescanTtlMs: 0 });
+    registry = SkillRegistry.load({ rescanTtlMs: 0 });
+    registry.registerSource(new ProjectRootedSkillSource(path.join(tmp, 'skills')));
     registry.addPluginSkill({
       slug: 'mockups',
       title: 'Mockups',
@@ -78,7 +80,7 @@ describe('skillsRouter', () => {
         expect(res.body.writingStyle).toEqual({ slug: 'house-style', title: 'house-style title' });
       }
       // Empty set for a legal value is a true answer, with the style still beside it.
-      expect((await request(app).get('/api/skills?contextType=ask')).body).toEqual({
+      expect((await request(app).get('/api/skills?contextType=patch')).body).toEqual({
         listing: [],
         writingStyle: { slug: 'house-style', title: 'house-style title' },
       });
@@ -86,14 +88,14 @@ describe('skillsRouter', () => {
 
     it('narrows to the resolver set of a context type', async () => {
       expect((await request(app).get('/api/skills?contextType=chat')).body.listing).toHaveLength(1);
-      expect((await request(app).get('/api/skills?contextType=brief')).body.listing).toEqual([]);
+      expect((await request(app).get('/api/skills?contextType=patch')).body.listing).toEqual([]);
     });
 
     it('answers 400 INVALID_ARGUMENT listing the legal values for an unknown contextType', async () => {
       const res = await request(app).get('/api/skills?contextType=breif');
       expect(res.status).toBe(400);
       expect(res.body.error.code).toBe('INVALID_ARGUMENT');
-      expect(res.body.error.message).toContain('chat, brief, patch, ask');
+      expect(res.body.error.message).toContain('chat, codebase_chat, patch, pages_reader');
     });
 
     /**
@@ -118,13 +120,13 @@ describe('skillsRouter', () => {
       expect((await request(narrow).get('/api/skills?contextType=chat')).body.listing.map((r: { slug: string }) => r.slug)).toEqual(['mockups']);
       expect((await request(narrow).get('/api/skills?contextType=pages_reader')).body.listing).toEqual([]);
 
-      // `brief` is a Host API value, but not one of THIS project's registry.
-      const res = await request(narrow).get('/api/skills?contextType=brief');
+      // `codebase_chat` is a context type, but not one of THIS project's registry.
+      const res = await request(narrow).get('/api/skills?contextType=codebase_chat');
       expect(res.status).toBe(400);
       expect(res.body.error.code).toBe('INVALID_ARGUMENT');
       expect(res.body.error.message).toContain('expected one of chat, pages_reader');
       // In a project that registers it, the same value is legal.
-      expect((await request(app).get('/api/skills?contextType=brief')).status).toBe(200);
+      expect((await request(app).get('/api/skills?contextType=codebase_chat')).status).toBe(200);
     });
   });
 
@@ -140,20 +142,23 @@ describe('skillsRouter', () => {
     it('[entity:skill-package-response] opening shape: slug, title, description, scope, source, content, files (no hash from a read-only source); subfile shape: slug, path, content', async () => {
       const opened = await request(app).get('/api/skills/house-style');
       expect(opened.status).toBe(200);
-      expect(Object.keys(opened.body).sort()).toEqual(['content', 'description', 'files', 'scope', 'slug', 'source', 'title']);
+      // `project-rooted` is writable: its opening adds the disk `hash` and serves the raw SKILL.md.
+      expect(Object.keys(opened.body).sort()).toEqual(['content', 'description', 'files', 'hash', 'scope', 'slug', 'source', 'title']);
       expect(opened.body).toMatchObject({
         slug: 'house-style',
         title: 'house-style title',
         description: 'about house-style',
         scope: 'writing-style',
-        source: 'user',
+        source: 'project-rooted',
       });
       expect(opened.body.content).toContain('the body');
-      expect(opened.body.content).not.toContain('version: 1');
       for (const f of opened.body.files) {
         expect(Object.keys(f).sort()).toEqual(['bytes', 'isText', 'lines', 'path']);
       }
-      expect((await request(app).get('/api/skills/mockups')).body.source).toBe('plugin');
+      // A read-only source (`plugin`) answers no hash.
+      const plugin = await request(app).get('/api/skills/mockups');
+      expect(plugin.body.source).toBe('plugin');
+      expect(Object.keys(plugin.body).sort()).toEqual(['content', 'description', 'files', 'scope', 'slug', 'source', 'title']);
 
       const sub = await request(app).get('/api/skills/house-style').query({ file: 'workflows/brief.md' });
       expect(Object.keys(sub.body).sort()).toEqual(['content', 'path', 'slug']);

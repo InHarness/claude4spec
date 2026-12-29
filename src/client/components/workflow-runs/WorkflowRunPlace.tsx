@@ -1,11 +1,17 @@
 import { useState } from 'react';
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Dialog } from '../../host-ui-kit/overlay/Dialog.js';
 import type { ModalFormProps } from '../../ui/ModalHost.js';
 import { ApiError, PROJECT_ID } from '../../lib/api-core.js';
 import { RUNNER_HOSTS_QUERY_KEY, connectedRunnerHosts, runnerHostName, runnerHostsApi } from '../../lib/runner-hosts.js';
 import { runsApi } from '../../lib/runs-api.js';
-import { workflowRunsApi } from '../../lib/workflow-runs-api.js';
+import {
+  invalidateWorkflowRunQueries,
+  isWorkflowRunningRefusal,
+  queuedWorkflowRunStart,
+  workflowRunsApi,
+} from '../../lib/workflow-runs-api.js';
+import { toast } from '../../ui/events.js';
 import {
   changedSettings,
   workflowUnavailableReasonText,
@@ -15,7 +21,7 @@ import {
   type WorkflowSettingView,
 } from '../../lib/workflows-api.js';
 import type { RunStartedResponse } from '../../../shared/runs.js';
-import type { WorkflowRunInput, WorkflowRunStartResponse } from '../../../shared/workflow-runs.js';
+import type { WorkflowRunInput, WorkflowRunStartRequest, WorkflowRunStartResponse } from '../../../shared/workflow-runs.js';
 
 /** The value of the `Locally` option; a host option's value is the host record's id. */
 export const WORKFLOW_RUN_PLACE_LOCAL = 'local';
@@ -81,6 +87,37 @@ export function parseTimeoutMinutes(text: string): number | undefined | null {
   return Number.isFinite(n) && n > 0 ? n : null;
 }
 
+/** 2.2.43 (M66 L5 `k4f5501k` „Okna”): the window's action at a `WORKFLOW_RUNNING` refusal of a local start. */
+export const QUEUE_RUN_ACTION_LABEL = 'Queue run';
+
+/** 2.2.43 (M66 L5 `k4f5501k` „Okna”): the toast of a local start admitted to the start queue. */
+export function runQueuedToastText(ahead: number | null): string {
+  return ahead === null ? 'Run queued' : `Run queued (${ahead} ahead)`;
+}
+
+/**
+ * 2.2.43 (M66 `yevhwzus`, `hh5isgym`): the entries ahead of a start admitted
+ * to the queue — from the answer's `deferred.ahead`, else from the run's read
+ * (`queuePosition.ahead`), else from its row of the list; `null` when none of
+ * them tells.
+ */
+export async function queuedStartAhead(started: WorkflowRunStartResponse): Promise<number | null> {
+  if (typeof started.deferred?.ahead === 'number') return started.deferred.ahead;
+  try {
+    const ahead = (await workflowRunsApi.get(started.id)).queuePosition?.ahead;
+    if (typeof ahead === 'number') return ahead;
+  } catch {
+    // The list below may still carry the row.
+  }
+  try {
+    const row = ((await workflowRunsApi.list()).data ?? []).find((r) => r.id === started.id);
+    if (typeof row?.queuePosition?.ahead === 'number') return row.queuePosition.ahead;
+  } catch {
+    // No count to show.
+  }
+  return null;
+}
+
 /** The form's starting values: every setting at its `default`. */
 function defaultValues(settings: readonly WorkflowSettingView[]): Record<string, unknown> {
   const out: Record<string, unknown> = {};
@@ -125,6 +162,12 @@ function settingProblem(s: WorkflowSettingView, v: unknown): string | null {
  * - `Timeout (minutes)` is active only with a host; empty, the host's default.
  * - `New run`, unchecked by default, goes as `new` to the local start and the order.
  * - A refused start or order shows the route's `message` in the window, which stays open.
+ * - 2.2.43: a `WORKFLOW_RUNNING` refusal of a local start (also with `Draft`)
+ *   adds „Queue run”, which repeats the same start with `queue: true`. Admitted
+ *   to the start queue (`deferred`), the window closes with the toast „Run
+ *   queued ({ahead} ahead)” and a start without `threadId`, so the opener opens
+ *   no workflow thread; a queued start that ran at once (`threadId`) closes as
+ *   before. The prefixes of a run action are invalidated right after the answer.
  */
 export function WorkflowRunPlace({ request, onClose }: ModalFormProps<'workflow-run-place'>) {
   const { input } = request.props;
@@ -136,6 +179,9 @@ export function WorkflowRunPlace({ request, onClose }: ModalFormProps<'workflow-
   const [newRun, setNewRun] = useState(false);
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  /** The local start refused with `WORKFLOW_RUNNING` — what „Queue run” repeats with `queue: true`. */
+  const [queueable, setQueueable] = useState<WorkflowRunStartRequest | null>(null);
+  const qc = useQueryClient();
 
   const workflowsQuery = useQuery({
     queryKey: workflowsQueryKey(PROJECT_ID, input.kind),
@@ -179,17 +225,20 @@ export function WorkflowRunPlace({ request, onClose }: ModalFormProps<'workflow-
     if (local) {
       setSending(true);
       setError(null);
+      setQueueable(null);
+      const body: WorkflowRunStartRequest = {
+        workflowProject: selected.workflowProject,
+        input,
+        ...(Object.keys(settings).length > 0 ? { settings } : {}),
+        ...(draft ? { draft: true } : {}),
+        ...(newRun ? { new: true } : {}),
+      };
       try {
-        const started: WorkflowRunStartResponse = await workflowRunsApi.start({
-          workflowProject: selected.workflowProject,
-          input,
-          ...(Object.keys(settings).length > 0 ? { settings } : {}),
-          ...(draft ? { draft: true } : {}),
-          ...(newRun ? { new: true } : {}),
-        });
+        const started: WorkflowRunStartResponse = await workflowRunsApi.start(body);
         onClose({ place: 'local', started });
       } catch (err) {
         setError(err instanceof ApiError ? err.message : err instanceof Error ? err.message : String(err));
+        if (isWorkflowRunningRefusal(err)) setQueueable(body);
         setSending(false);
       }
       return;
@@ -206,6 +255,30 @@ export function WorkflowRunPlace({ request, onClose }: ModalFormProps<'workflow-
       onClose({ place: 'run', run });
     } catch (err) {
       setError(err instanceof ApiError ? err.message : err instanceof Error ? err.message : String(err));
+      setSending(false);
+    }
+  }
+
+  /** „Queue run”: the refused start again with `queue: true`. */
+  async function queueRun() {
+    if (sending || !queueable) return;
+    setSending(true);
+    setError(null);
+    try {
+      const started = await workflowRunsApi.start(queuedWorkflowRunStart(queueable));
+      invalidateWorkflowRunQueries(qc);
+      if (started.deferred || !started.threadId) {
+        toast.success(runQueuedToastText(await queuedStartAhead(started)));
+        // The run has no workflow thread to open yet: the opener opens none.
+        const { threadId: _threadId, ...queued } = started;
+        onClose({ place: 'local', started: queued });
+        return;
+      }
+      onClose({ place: 'local', started });
+    } catch (err) {
+      invalidateWorkflowRunQueries(qc);
+      setError(err instanceof ApiError ? err.message : err instanceof Error ? err.message : String(err));
+      if (!isWorkflowRunningRefusal(err)) setQueueable(null);
       setSending(false);
     }
   }
@@ -441,6 +514,26 @@ export function WorkflowRunPlace({ request, onClose }: ModalFormProps<'workflow-
           style={{ fontSize: 12.5, color: 'var(--c-red, #c45a3b)', border: '1px solid var(--c-hair)', whiteSpace: 'pre-wrap' }}
         >
           {error}
+        </div>
+      )}
+      {error && queueable && (
+        <div className="mt-2 flex justify-end">
+          <button
+            type="button"
+            data-workflow-run-place-queue-run
+            disabled={sending}
+            onClick={() => void queueRun()}
+            style={{
+              fontSize: 12,
+              padding: '4px 10px',
+              borderRadius: 4,
+              background: 'var(--c-accent)',
+              color: '#fff',
+              opacity: sending ? 0.4 : 1,
+            }}
+          >
+            {QUEUE_RUN_ACTION_LABEL}
+          </button>
         </div>
       )}
     </Dialog>

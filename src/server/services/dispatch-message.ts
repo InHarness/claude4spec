@@ -7,10 +7,15 @@
  * Pure: no store, no turn — so the turn runtime can render a held message it
  * appends to a person's turn (M05 `c82l2zuv`) without importing the delivery.
  */
+import type { WorkflowRunQueueKind } from '../../shared/workflow-runs.js';
 import type { DispatchSourceKind } from './chat.js';
 
-/** The state of the dispatched work at the "end" being reported. */
-export type DispatchMessageState = 'waiting' | 'done' | 'interrupted' | 'finished' | 'unknown';
+/**
+ * The state of the dispatched work at the "end" being reported. 2.2.43 (M05
+ * `7eom6hnt`, M66 `5mi1wft5`): `not-started` — a local run that left the start
+ * queue without starting.
+ */
+export type DispatchMessageState = 'waiting' | 'done' | 'interrupted' | 'not-started' | 'finished' | 'unknown';
 
 /** The fields of a dispatch message (M05 `7eom6hnt`). */
 export interface DispatchMessageContent {
@@ -23,15 +28,23 @@ export interface DispatchMessageContent {
   workflow?: string | null;
   artifact?: string | null;
   /**
-   * `waiting`, `done` or `interrupted` for a local run; for a Remote Run
-   * `finished` (with `outcome` and `runState`) or `unknown`.
+   * `waiting`, `done`, `interrupted` or `not-started` for a local run; for a
+   * Remote Run `finished` (with `outcome` and `runState`) or `unknown`.
    */
   state: DispatchMessageState;
+  /**
+   * 2.2.43 (M66 `5mi1wft5`): `not-started` only — the kind of the start-queue
+   * entry that left without starting (from the queue's register).
+   */
+  queueKind?: WorkflowRunQueueKind | null;
   /** Remote Run, `finished` only. */
   outcome?: string | null;
   /** Remote Run, `finished` only. */
   runState?: string | null;
-  /** `waiting` only. */
+  /**
+   * `waiting` and `not-started` only; at `not-started` the refusal's code and
+   * message, or `cancelled`.
+   */
   reason?: string | null;
   /** `waiting` only. */
   question?: string | null;
@@ -75,6 +88,8 @@ export function renderDispatchMessage(c: DispatchMessageContent): string {
     if (present(c.reason)) lines.push(`Waiting on: ${c.reason}`);
     if (present(c.question)) lines.push(`Question: ${c.question}`);
   }
+  // 2.2.43 (M05 `7eom6hnt`): in the same place, only at `not-started`.
+  if (c.state === 'not-started' && present(c.reason)) lines.push(`Not started because: ${c.reason}`);
   if (present(c.reportSummary)) lines.push(`Report: ${c.reportSummary}`);
   if (c.answerHint && present(c.answerHint.tool)) {
     const params =

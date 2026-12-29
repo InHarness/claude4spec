@@ -5,6 +5,8 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import {
   buildDispatchToolsServer,
+  DISPATCH_RUN_WORKFLOW_DESCRIPTION,
+  DISPATCH_STOP_WORKFLOW_DESCRIPTION,
   DISPATCH_TOOLS,
   DISPATCH_TOOLS_SERVER,
   INVALID_ARGS,
@@ -13,7 +15,9 @@ import {
 } from './dispatch-tools.js';
 import type { DispatchTarget } from '../workspace/project-addressing.js';
 import type { ProjectContext } from '../workspace/project-context.js';
-import type { AgentWorkflowStartRequest, WorkflowRunsAgentChannel } from '../workflows/run-agent-channel.js';
+import { createWorkflowRunsAgentChannel, type AgentWorkflowStartRequest, type WorkflowRunsAgentChannel } from '../workflows/run-agent-channel.js';
+import { WorkflowStartQueued, WorkflowStartRefusalError, type WorkflowStartRequest } from '../workflows/start.js';
+import type { StartedWorkflowRun } from '../workflows/loop.js';
 import type { Dispatcher } from '../services/dispatch-delivery.js';
 import { DomainError } from '../services/tags.js';
 import { WORKFLOW_RUN_NOT_DISPATCHED } from '../workflows/run-dispatch.js';
@@ -145,6 +149,39 @@ describe('M66 dispatch-tools — run_workflow arguments', () => {
   });
 });
 
+describe('M66 dispatch-tools — tool descriptions (2.2.43)', () => {
+  const QUEUE_PARAGRAPH =
+    'When the repository is busy, the run is queued and starts by itself when it frees up; the call returns `deferred` with the number of runs ahead. Every outcome still comes back to this thread as a message — including a run that could not start from the queue. Do not wait and do not poll: every `waiting` and the end of the run come back the same way.';
+
+  it('[ac:ac-opis-narzedzia-run-workflow-zawiera-z] [ac:ac-opis-narzedzia-run-workflow-zawiera-z-2] [entity:dispatch-tools-run-workflow] the run_workflow description carries the queue paragraph verbatim in place of the old return sentences; the rest is unchanged', () => {
+    expect(DISPATCH_RUN_WORKFLOW_DESCRIPTION).toBe(
+      "Starts a workflow run in a project of this workspace, resumes one, or answers the question it is waiting on. The run executes locally, on this machine, in the version of the Workflow project's latest release. " +
+        QUEUE_PARAGRAPH +
+        ' To start, pass `workflowProject` and `input`; to resume or answer, pass `runId`, and `answer` when the run is waiting on a question. You can resume, answer or stop only runs dispatched from this project. A project that needs activation is refused with PROJECT_NOT_READY: tell the user, you do not activate another project.',
+    );
+    expect(DISPATCH_RUN_WORKFLOW_DESCRIPTION).toContain('When the repository is busy, the run is queued and starts by itself when it frees up');
+    expect(DISPATCH_RUN_WORKFLOW_DESCRIPTION).toContain('Every outcome still comes back to this thread as a message — including a run that could not start from the queue.');
+    expect(DISPATCH_RUN_WORKFLOW_DESCRIPTION).not.toContain('The call returns as soon as the run is accepted');
+  });
+
+  it('[ac:ac-opis-narzedzia-stop-workflow-zawiera] [ac:ac-opis-narzedzia-stop-workflow-zawiera-2] [entity:dispatch-tools-stop-workflow] the stop_workflow description is the 2.2.43 text verbatim: it removes a run from the queue, and `cancelTooLate` means the run started and its Run update arrives as `interrupted`', () => {
+    expect(DISPATCH_STOP_WORKFLOW_DESCRIPTION).toBe(
+      'Stops a workflow run dispatched from this project at the next checkpoint of its loop, or removes it from the queue when it has not started yet. A stopped run becomes interrupted and can be resumed with run_workflow and its `runId`; a run that is neither running nor waiting in the queue is returned unchanged with its state. If the response has `cancelTooLate` instead of `cancelled`, the run has already started and will be interrupted; its Run update arrives as `interrupted`. Stop a run only when the user asks for it or when the run\'s result is no longer needed.',
+    );
+    expect(DISPATCH_STOP_WORKFLOW_DESCRIPTION).toContain('or removes it from the queue when it has not started yet.');
+    expect(DISPATCH_STOP_WORKFLOW_DESCRIPTION).toContain(
+      'If the response has `cancelTooLate` instead of `cancelled`, the run has already started and will be interrupted; its Run update arrives as `interrupted`.',
+    );
+  });
+
+  it('[entity:dispatch-tools-run-workflow] [entity:dispatch-tools-stop-workflow] the server publishes these descriptions', async () => {
+    const client = await connect(context(fakeRuns('spec')));
+    const { tools } = await client.listTools();
+    expect(tools.find((t) => t.name === 'run_workflow')?.description).toBe(DISPATCH_RUN_WORKFLOW_DESCRIPTION);
+    expect(tools.find((t) => t.name === 'stop_workflow')?.description).toBe(DISPATCH_STOP_WORKFLOW_DESCRIPTION);
+  });
+});
+
 describe('M66 dispatch-tools — presence by cells (2.2.8)', () => {
   it('[section:8icfbtzp] [section:7bo43wak] [section:v11xnvt3] no row has `remote-runs:dispatch` and no row has `workflow-runs:dispatch` in `self`: run_workflow and stop_workflow come only through `others`, so level 1 decides — none in a type whose mode is `none`, in chat of an Agent project yes; run_remote and cancel_run in no turn', () => {
     registerCoreOperations();
@@ -260,6 +297,28 @@ describe('M66 dispatch-tools — the prompt (<workflow_dispatch>, <tooling>, pla
     expect(noHosts).toContain(WORKFLOW_DISPATCH_BLOCK);
   });
 
+  it('[ac:ac-szablon-workflow-dispatch-zawiera-zda] [ac:ac-szablon-workflow-dispatch-zawiera-zda-2] [ac:ac-szablon-workflow-dispatch-zawiera-zda-3] [entity:szablon-workflow-dispatch] the block is the 2.2.43 template verbatim: points 2–4 say a busy repository queues the run, a queued run may fail to start with a message, and stop_workflow drops a queued run', () => {
+    expect(WORKFLOW_DISPATCH_BLOCK).toBe(
+      [
+        '<workflow_dispatch>',
+        'run_workflow, stop_workflow and get_run_overview of dispatch-tools start, resume, answer, stop and read workflow runs in the projects of this workspace, on this machine.',
+        '',
+        '  - A dispatch returns at once, as soon as the run is accepted. Do not wait for the run, and do not poll get_run_overview or get_run.',
+        '  - If the repository is busy with another run, your run is queued and starts by itself when it frees up; it comes back to this thread the usual way.',
+        '  - A queued run may fail to start — then a message says why.',
+        '  - To drop a queued run, call `stop_workflow` with its `runId`.',
+        '  - Every waiting and every end of a run you dispatched, local or Remote Run, comes back to this thread as a message starting with "Run update".',
+        '  - On such a message, answer the run yourself, with run_workflow and runId plus answer for a local run, or with run_remote and fromRunId plus instruction for a Remote Run; or act on its result; or ask the user in this thread when the decision is theirs.',
+        '  - You resume, answer and stop only runs dispatched from this project.',
+        '  - You never activate another project. On PROJECT_NOT_READY, tell the user which project needs their action.',
+        '</workflow_dispatch>',
+      ].join('\n'),
+    );
+    expect(prompt(inventory)).toContain('  - If the repository is busy with another run, your run is queued and starts by itself when it frees up; it comes back to this thread the usual way.');
+    expect(prompt(inventory)).toContain('  - A queued run may fail to start — then a message says why.');
+    expect(prompt(inventory)).toContain('  - To drop a queued run, call `stop_workflow` with its `runId`.');
+  });
+
   it('[entity:szablon-tooling-dispatch-tools] the <tooling> line names the server and its three tools in order', () => {
     expect(prompt(inventory)).toContain('  <mcp name="dispatch-tools">run_workflow, stop_workflow, get_run_overview</mcp>');
   });
@@ -293,6 +352,34 @@ describe('M66 dispatch-tools — calls', () => {
     expect(own.starts[0]!.dispatcher).toEqual({ project: 'spec', threadId: 'thread-1' });
     // The input artifact's project defaults to the run's project.
     expect(own.starts[0]!.request).toMatchObject({ kind: 'new', input: { projectId: 'spec', path: 'a.md' } });
+  });
+
+  it('[ac:ac-drugi-start-z-run-workflow-przy-wziet] [section:yevhwzus] [section:drq85i8v] a second run_workflow while the loop lock is taken is queued: the engine is asked with `queue`, the answer carries `deferred: { ahead }` and no threadId', async () => {
+    const engine: WorkflowStartRequest[] = [];
+    let lockTaken = false;
+    const runs = createWorkflowRunsAgentChannel({
+      projectId: 'spec',
+      runsRoot: { rootId: 'workflow-runs', dir: '/nonexistent/runs' },
+      project: { repoRootFor: () => null } as never,
+      // The engine's admission: the first start takes the lock, the next one (asked to queue) is an entry.
+      start: async (request) => {
+        engine.push(request);
+        if (!lockTaken) {
+          lockTaken = true;
+          return { id: 'run-1', threadId: 'wf-thread-1' } as StartedWorkflowRun;
+        }
+        if (request.queue !== true) throw new WorkflowStartRefusalError('WORKFLOW_RUNNING', 409, 'busy');
+        throw new WorkflowStartQueued({ id: 'run-2', entryId: 1, kind: 'start', start: 'new', deferred: { ahead: 0 } });
+      },
+      dispatch: { index: { get: () => null } } as never,
+    });
+    const client = await connect(context(runs as unknown as FakeRuns));
+    const first = await call(client, 'run_workflow', { workflowProject: 'wf', input: { path: 'a.md' } });
+    expect(first.body).toEqual({ project: 'spec', runId: 'run-1', threadId: 'wf-thread-1' });
+    const second = await call(client, 'run_workflow', { workflowProject: 'wf', input: { path: 'b.md' } });
+    expect(second.isError).toBe(false);
+    expect(second.body).toEqual({ project: 'spec', runId: 'run-2', deferred: { ahead: 0 } });
+    expect(engine.map((r) => r.queue)).toEqual([true, true]);
   });
 
   it('[ac:ac-zlecenie-przebiegu-kanalem-agenta-zap] run_workflow in another project runs there and names it in the answer', async () => {

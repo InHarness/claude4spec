@@ -65,7 +65,7 @@ function serverWorkspace() {
     { id: 'style', cwd: cwds.style, projectType: 'writing-style' },
     { id: 'team', cwd: cwds.team, projectType: 'skill' },
   ];
-  const registry = SkillRegistry.load([], { rescanTtlMs: 0 });
+  const registry = SkillRegistry.load({ rescanTtlMs: 0 });
   registry.registerSource(
     new ProjectExposedSkillSource(
       'app',

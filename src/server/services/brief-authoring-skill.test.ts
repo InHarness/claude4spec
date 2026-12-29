@@ -4,6 +4,7 @@ import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { HostSkillSource, SkillRegistry, SkillResolver } from './skill-registry.js';
 import { loadSkillFile } from './skill-operations.js';
+import { ProjectRootedSkillSource } from './project-rooted-skills.js';
 import { BRIEF_AUTHORING_SKILL, BRIEF_AUTHORING_SKILL_SLUG, registerBriefAuthoringSkill } from './brief-authoring-skill.js';
 import { CONTEXT_TYPE_REGISTRY, projectContextTypeRows } from './context-types/registry.js';
 import { rowRequires } from './context-types/row.js';
@@ -59,7 +60,8 @@ describe('the host skill brief-authoring (M21 r3fozhs4, M37 fgehgc8h)', () => {
   let registry: SkillRegistry;
   beforeEach(() => {
     dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'c4s-brief-authoring-')));
-    registry = SkillRegistry.load([{ dir: path.join(dir, '.claude', 'skills'), source: 'user' }], { rescanTtlMs: 0 });
+    registry = SkillRegistry.load({ rescanTtlMs: 0 });
+    registry.registerSource(new ProjectRootedSkillSource(path.join(dir, 'skills')));
   });
   afterEach(() => {
     fs.rmSync(dir, { recursive: true, force: true });

@@ -12,7 +12,10 @@
  *    run-workflow`).
  *  - `stop_workflow` (record `stop-workflow`) — sets the stop marker of the
  *    run's loop and aborts the turn of its sub-thread in progress; a run
- *    without a loop in process comes back unchanged. Rendered on `rest`
+ *    without a loop in process (`waiting`, `interrupted`, `done`,
+ *    `not-started`) comes back unchanged. 2.2.43 (M66 `ewp8o2w6`): a run in
+ *    the start queue whose dequeue has not begun is cancelled (`cancelled:
+ *    true`); a head past its decided start gets `cancelTooLate: true`. Rendered on `rest`
  *    (`POST /api/workflow-runs/:id/stop`) and `cli` (`c4s stop-workflow`).
  *
  * The declarations of both live here so that every rendering takes the same
@@ -24,7 +27,7 @@ export const RUN_WORKFLOW_SUMMARY =
   'Starts a new workflow run over an input or resumes an existing one, also with the answer to its `waiting`, and returns before the loop runs its first step.';
 
 export const STOP_WORKFLOW_SUMMARY =
-  'Stops a running workflow run at the next checkpoint of its loop; a run without a loop in process comes back unchanged.';
+  'Stops a running workflow run at the next checkpoint of its loop, or cancels a run in the start queue (`cancelled: true`; a queue head past its decided start gives `cancelTooLate: true`); a run without a loop in process (`waiting`, `interrupted`, `done`, `not-started`) comes back unchanged.';
 
 /**
  * `run_workflow`: the Workflow project id (`workflowProject`) with its input,
@@ -73,6 +76,8 @@ export const STOP_WORKFLOW_INPUT_SCHEMA = {
 /** The codes of `run_workflow`, as its record lists them. */
 export const RUN_WORKFLOW_ERROR_CODES = [
   'WORKFLOW_RUNNING',
+  // 2.2.43 (M66 `yevhwzus`): a run with a live entry in the start queue, declared right after `WORKFLOW_RUNNING`.
+  'WORKFLOW_RUN_DEFERRED',
   'WORKFLOW_DONE',
   'WORKFLOW_DIR_IGNORED',
   'WORKFLOW_HEAD_MOVED',

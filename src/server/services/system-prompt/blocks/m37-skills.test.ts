@@ -100,31 +100,16 @@ describe('<available_skills> — M37 frame (2.1.9)', () => {
 
   describe('fed by the real resolver', () => {
     let tmp: string;
-    let projectRoot: string;
-    let globalRoot: string;
-
-    function writeSkill(root: string, slug: string, scope: 'writing-style' | 'contextual'): void {
-      const dir = path.join(root, slug);
-      fs.mkdirSync(dir, { recursive: true });
-      fs.writeFileSync(
-        path.join(dir, 'SKILL.md'),
-        `---\ntitle: ${slug}\ndescription: about ${slug}\nversion: 1\nlanguage: en\nscope: ${scope}\n---\n# ${slug}\n${slug} body\n`,
-      );
-    }
 
     beforeEach(() => {
       tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'c4s-m37-block-'));
-      projectRoot = path.join(tmp, 'project', '.claude', 'skills');
-      globalRoot = path.join(tmp, 'home', '.claude', 'skills');
-      fs.mkdirSync(projectRoot, { recursive: true });
-      fs.mkdirSync(globalRoot, { recursive: true });
     });
     afterEach(() => {
       fs.rmSync(tmp, { recursive: true, force: true });
     });
 
     it('[ac:ac-skill-pluginowy-trafia-wylacznie-na-i] a plugin skill is only a { slug, description, origin } row of <available_skills>', () => {
-      const registry = SkillRegistry.load([], { rescanTtlMs: 0 });
+      const registry = SkillRegistry.load({ rescanTtlMs: 0 });
       registry.addPluginSkill({
         slug: 'mockups',
         title: 'Mockups',
@@ -159,7 +144,7 @@ describe('<available_skills> — M37 frame (2.1.9)', () => {
     });
 
     it('<available_skills> is emitted in every row of the code map, with the description of each skill attached to that type and the channel rule (the per-project registry: skill-scope.test.ts)', () => {
-      const registry = SkillRegistry.load([], { rescanTtlMs: 0 });
+      const registry = SkillRegistry.load({ rescanTtlMs: 0 });
       // One skill for every type, one narrowed to `brief` — the attached set differs per type.
       registry.addPluginSkill({
         slug: 'everywhere',
@@ -203,35 +188,6 @@ describe('<available_skills> — M37 frame (2.1.9)', () => {
           'Never open a skill with the native Skill() tool and never read one with Read — skills are not files you can reach; load_skill_file is the only channel.',
         );
       }
-    });
-
-    it('a scope: contextual skill in ~/.claude/skills is ignored by the registry (M37 m37edge01) — no <available_skills> row', () => {
-      writeSkill(globalRoot, 'dropped-global', 'contextual');
-      const registry = SkillRegistry.load(
-        [
-          { dir: projectRoot, source: 'user', registration: 'user-project' },
-          { dir: globalRoot, source: 'user', registration: 'user-global' },
-        ],
-        { rescanTtlMs: 0 },
-      );
-      // A plugin row beside it, so the listing is not trivially empty.
-      registry.addPluginSkill({
-        slug: 'mockups',
-        title: 'Mockups',
-        description: 'author mockups',
-        language: 'en',
-        scope: 'contextual',
-        content: 'body',
-      });
-      const resolver = new SkillResolver(registry, tmp);
-
-      for (const contextType of KNOWN_CONTEXT_TYPES.filter(pluginReached)) {
-        const { listing } = resolver.resolveForContext(contextType);
-        const out = block(build({ contextType, brief: null, availableSkills: listing }));
-        expect(out).toContain('<skill slug="mockups"');
-        expect(out).not.toContain('dropped-global');
-      }
-      expect(resolver.resolveAll().listing.map((s) => s.slug)).toEqual(['mockups']);
     });
   });
 });

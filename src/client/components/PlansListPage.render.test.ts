@@ -52,8 +52,16 @@ vi.mock('../hooks/usePlan.js', () => ({
   useCreateThreadFromPlan: () => ({ mutate: () => {}, isPending: false }),
 }));
 
-// The workflow runs list has not arrived: rows must not wait for it.
-vi.mock('./workflow-runs/WorkflowRunsList.js', () => ({
+// The config has not arrived either: the subject `plans` counts as present
+// (M66 `9n0avtp1`), so the row's workflow fragment is on and reads the list.
+vi.mock('../hooks/useConfig.js', () => ({
+  useConfig: () => ({ data: undefined }),
+}));
+
+// The workflow runs list has not arrived: rows must not wait for it. The list
+// page reads it from `lib/workflow-runs-api.ts`; the module's other exports stay real.
+vi.mock('../lib/workflow-runs-api.js', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../lib/workflow-runs-api.js')>()),
   useWorkflowRunsList: () => ({ data: undefined, isPending: true }),
 }));
 

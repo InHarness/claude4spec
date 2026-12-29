@@ -179,6 +179,8 @@ describe('chat_thread read state (071)', () => {
       '078_chat_thread_delegated_by_repair',
       // M05 (`zn6f8ac3`): 079 recreates the listing-moment index for agent threads only.
       VERSION_079,
+      // M66 (`666gobpq`): 080 adds the start-queue payload table.
+      '080_workflow_run_queue_payload',
     ]);
 
     expect(columns(db, 'chat_thread').map((c) => c.name)).toEqual([...before, 'last_settled_at', 'delegated_by']);
@@ -307,7 +309,7 @@ describe('chat_thread listing-moment index for agent threads (079)', () => {
     }
     expect(listedAtIndex(db)!.sql).toMatch(/WHERE parent_thread_id IS NULL$/);
 
-    expect(runMigrations(db)).toEqual([VERSION_079]);
+    expect(runMigrations(db)).toEqual([VERSION_079, '080_workflow_run_queue_payload']);
 
     const index = listedAtIndex(db);
     expect(index).toMatchObject({ unique: 0, partial: 1 });

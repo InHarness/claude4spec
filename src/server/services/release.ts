@@ -695,24 +695,27 @@ export class ReleaseService {
   }
 
   /**
-   * 2.1.121 (M17 `1gm93tt7`): `409 RELEASE_WORKFLOW_RUNNING` when a workflow
-   * run is `running` in the project's repository — its loop holds the
-   * repository's loop lock (M66 `wkck84tf`). Called by `createRelease`'s
-   * channels BEFORE they take the release mutex (2.1.125: `updateRelease`
-   * assigns nothing and never refuses), so the release neither waits for
-   * the repository lock the run holds nor absorbs its work in progress. A
-   * `waiting` or `interrupted` run holds no lock and so does not refuse. The
-   * same in every project type. The acceptance variant has no such refusal
-   * (M56).
+   * 2.2.43 (M17 `1gm93tt7`): `409 RELEASE_WORKFLOW_RUNNING` when the loop
+   * lock of the project's repository is taken (M66 `wkck84tf`) — whoever
+   * holds it: a run's loop, or the head of the repository's start queue in
+   * dequeue, which took the lock (`tryTakeLoopLockForHead` /
+   * `handOverLoopLock`) before it runs. Called by `createRelease`'s channels
+   * BEFORE they take the release mutex and before any transaction (2.1.125:
+   * `updateRelease` assigns nothing and never refuses), so the release
+   * neither waits for the repository lock nor absorbs the work in progress.
+   * A run that holds no lock does not refuse — `waiting`, `interrupted`,
+   * `not-started`, and a `deferred` run whose entry waits in the queue while
+   * the lock is free. The same in every project type. The acceptance variant
+   * has no such refusal (M56).
    *
    * 2.1.139 (M17 `1gm93tt7`, dto `release-create-request`): the repository
    * root is resolved as the workflow start resolves it (`gitToplevelSync` of
-   * the project directory), so a run started from a sibling project of the
-   * same repository is seen. `acknowledgedRunId` — a human's consent, carried
-   * by the REST channel only — lifts the refusal when exactly that run holds
-   * the lock; another running run still refuses, and with no run the consent
-   * is ignored. The system channels (`internal`, `mcp`) pass none and always
-   * refuse.
+   * the project directory), so a lock held for a sibling project of the same
+   * repository is seen. `acknowledgedRunId` — a human's consent, carried by
+   * the REST channel only — lifts the refusal when exactly that run holds the
+   * lock; another holder still refuses, and with the lock free the consent is
+   * ignored. The system channels (`internal`, `mcp`) pass none and always
+   * refuse while the lock is taken.
    */
   async assertNoWorkflowRunning(acknowledgedRunId?: string): Promise<void> {
     // No loop in this process — no repository to resolve.
@@ -723,8 +726,8 @@ export class ReleaseService {
     if (runId !== null && runId !== acknowledgedRunId) {
       throw new DomainError(
         'RELEASE_WORKFLOW_RUNNING',
-        `Workflow run ${runId} is running in this repository — a release now would absorb its work in progress.`,
-        'A human may consent to absorbing this run\'s work in the release dialog of the interface; otherwise create the release once the run is waiting, interrupted or done.',
+        `Workflow run ${runId} holds the loop lock of this repository — a release now would absorb its work in progress.`,
+        'A human may consent to absorbing this run\'s work in the release dialog of the interface; otherwise create the release once no workflow run holds the repository\'s loop lock.',
       );
     }
   }

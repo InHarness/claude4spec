@@ -2219,9 +2219,9 @@ describe("the catalogue against the window's 80 records", () => {
 
   const byName = new Map(SPEC_OPERATION_RECORDS.map((r) => [r.nazwa, r]));
 
-  it('every one of the 121 records has its row (2.2.8: get_dependencies, list_commands, run_command; 2.2.10: get_run_input, get_my_step, submit_result, validate_result; 2.1.198: get_run_overview, get_run_diff, get_workflow_overview, get_workflow_nodes, edit_workflow_description; 2.1.149: list_workflow_node_types; 2.1.129: list_workflow_templates, import_workflow_template; 2.1.97: reject_shadow; 2.1.98: shadow_conflict; 2.1.99: save_external_skills_locally; 2.1.106: shadow_file_diff; 2.1.114: run_workflow, stop_workflow; 2.1.118: spec_project_release_show; 2.1.121: get_spec_project_scope in, list_spec_project_briefs and get_spec_project_brief out; 2.1.124: list_runs; 2.1.129: get_workflow_description, list_workflows, update_workflow_description; 2.1.134: write_code_file, smart_replace, move_code_file, delete_code_file), and every other row is a plugin row the window has no record for', () => {
-    expect(SPEC_OPERATION_RECORDS).toHaveLength(121);
-    expect(byName.size).toBe(121);
+  it('every one of the 120 records has its row (2.2.43: save_external_skills_locally out; 2.2.8: get_dependencies, list_commands, run_command; 2.2.10: get_run_input, get_my_step, submit_result, validate_result; 2.1.198: get_run_overview, get_run_diff, get_workflow_overview, get_workflow_nodes, edit_workflow_description; 2.1.149: list_workflow_node_types; 2.1.129: list_workflow_templates, import_workflow_template; 2.1.97: reject_shadow; 2.1.98: shadow_conflict; 2.1.106: shadow_file_diff; 2.1.114: run_workflow, stop_workflow; 2.1.118: spec_project_release_show; 2.1.121: get_spec_project_scope in, list_spec_project_briefs and get_spec_project_brief out; 2.1.124: list_runs; 2.1.129: get_workflow_description, list_workflows, update_workflow_description; 2.1.134: write_code_file, smart_replace, move_code_file, delete_code_file), and every other row is a plugin row the window has no record for', () => {
+    expect(SPEC_OPERATION_RECORDS).toHaveLength(120);
+    expect(byName.size).toBe(120);
     for (const record of SPEC_OPERATION_RECORDS) expect(CATALOG.has(record.nazwa), record.nazwa).toBe(true);
     const withoutRecord = CATALOG.list()
       .filter((op) => !byName.has(op.name))
@@ -3245,6 +3245,7 @@ describe('workflow run — the fourth form of a turn (2.1.114)', () => {
         'WORKFLOW_HEAD_MOVED',
         'WORKFLOW_NOT_FOUND',
         'WORKFLOW_RUNNING',
+        'WORKFLOW_RUN_DEFERRED',
         'WORKFLOW_RUN_NOT_FOUND',
         'WORKFLOW_NOT_RELEASED',
         'RELEASE_CONTENT_UNAVAILABLE',
@@ -3259,6 +3260,8 @@ describe('workflow run — the fourth form of a turn (2.1.114)', () => {
     // turn; the record cites no `plan-mode-delegation`.
     expect(op.errorCodes).not.toContain('PLAN_MODE_DELEGATION_DENIED');
     expect(op.errorCodes.at(-1)).toBe('WORKFLOW_RUN_NOT_DISPATCHED');
+    // 2.2.43 (M66 `vk0kul02`, brief §1.14): `WORKFLOW_RUN_DEFERRED` is declared right after `WORKFLOW_RUNNING`.
+    expect(op.errorCodes[op.errorCodes.indexOf('WORKFLOW_RUNNING') + 1]).toBe('WORKFLOW_RUN_DEFERRED');
     expect(op.rules).toEqual([{ id: 'error-code-once' }, { id: 'reachable-error-code' }, { id: 'error-navigation' }, { id: 'echo-free' }, { id: 'explicit-addressing' }, { id: 'project-addressing' }]);
   });
 
@@ -3690,55 +3693,23 @@ describe('2.1.95 — M64 the agent reads of the declared spec projects', () => {
 });
 
 /**
- * 2.1.99 (M22 `m22mcp00`, `ix972143`) — the local save of the rendered external
- * skills. The row answers for its `spec-operation` record field by field: name,
- * summary (`podsumowanie`), project scope, human mediation, `internal` / `cli` /
- * `mcp` `n/a` with the record's `powody`, `rest` direct, effect `plik`,
- * idempotent, content description `n/d`, the record's `kodyBledow` and `reguly`,
- * no rendering on an agentic channel. Behaviour:
- * `src/server/routes/external-skills.test.ts`.
+ * 2.2.43 (M22 `m22mcp00`, M43 `zau5ksd1`) — M22 contributes no catalog
+ * operation: the local save is gone, and the ZIP and `c4s install-skills` hand
+ * the FileSet to a consumer writing a foreign code repo. The operations writing
+ * the `skills` root of the project are `update_skill_file` and `fork_writing_style`.
  */
-describe('2.1.99 — M22 save_external_skills_locally', () => {
+describe('2.2.43 — M22 contributes no catalog operation', () => {
   registerCoreOperations();
-  const USER_INITIATED = 'user-initiated: akcja karty ustawień, która nadpisuje pakiety dostrojone przez zespół';
 
-  it('[entity:save-external-skills-locally] save_external_skills_locally: class write, project scope, human-mediated, internal/cli/mcp n/a (the record\'s reasons), rest direct, effect file, idempotent, content n/a, codes INVALID_ARGUMENT and SKILL_READ_ONLY, rules echo-free and error-code-once, the optional `skills` selection', () => {
-    const op = expectOperationMatchesRecord(
-      {
-        nazwa: 'save_external_skills_locally',
-        zasieg: 'project',
-        mediacja: 'human-mediated',
-        channels: {
-          internal: { kind: 'na', reason: USER_INITIATED },
-          cli: { kind: 'na', reason: USER_INITIATED },
-          mcp: { kind: 'na', reason: USER_INITIATED },
-          rest: { kind: 'direct' },
-        },
-        efekty: ['file'],
-        idempotencja: true,
-        opisTresci: 'n/a',
-        kodyBledow: ['INVALID_ARGUMENT', 'SKILL_READ_ONLY'],
-        narzedzia: {},
-      },
-      {}, // `internalTools` / `mcpTools`: [] — no mcp-tool record to resolve
-    );
-    expect(op.summary).toBe(
-      'Zapisuje wyrenderowane skille zewnętrzne jako pakiety korzenia `skills` bieżącego projektu, na żądanie użytkownika z karty ustawień.',
-    );
-    expect(operationClassOf(op)).toBe('write');
-    expect(op.renderings).toBeUndefined();
-    expect(op.rules).toEqual([{ id: 'echo-free' }, { id: 'error-code-once' }, { id: 'reachable-error-code' }, { id: 'error-navigation' }]);
-    expect(op.contributedBy ?? 'host').toBe('host');
-    expect(op.tags).toBeUndefined();
-    // Multiplicity batch: one optional selection of several skills, no other input.
-    expect(Object.keys(op.inputSchema)).toEqual(['skills']);
-    const skills = op.inputSchema.skills as unknown as z.ZodTypeAny;
-    expect(skills.isOptional()).toBe(true);
-    expect(skills.safeParse(['spec-reader', 'workflow-implementer']).success).toBe(true);
-    expect(skills.safeParse(['bogus']).success).toBe(false);
-    // The ZIP and `c4s install-skills` are not catalog operations (M22 `m22mcp00`).
+  it('[section:m22mcp00] [section:zau5ksd1] no save_external_skills_locally, install_skills or get_external_skills_bundle row; the skills-root writers are update_skill_file and fork_writing_style', () => {
+    expect(CATALOG.has('save_external_skills_locally')).toBe(false);
     expect(CATALOG.has('install_skills')).toBe(false);
     expect(CATALOG.has('get_external_skills_bundle')).toBe(false);
+    expect(SPEC_OPERATION_RECORDS.some((r) => r.slug === 'save-external-skills-locally')).toBe(false);
+    const skillsWriters = SPEC_OPERATION_RECORDS.filter((r) => r.przedmiot === 'skills' && r.dzialanie === 'write')
+      .map((r) => r.slug)
+      .sort();
+    expect(skillsWriters).toEqual(['fork-writing-style', 'update-skill-file']);
   });
 });
 

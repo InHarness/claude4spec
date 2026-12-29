@@ -9,7 +9,6 @@
  * every value (`src/server/services/skill-registry.ts` re-exports the type, so the
  * two cannot drift apart).
  *
- *  - `user` — a `.claude/skills` root (project or global), scanned on demand;
  *  - `plugin` — contributed by a plugin envelope;
  *  - `project-rooted` — a package of this project's `skills` root (M52);
  *  - `project-exposed` — an attached project exposed as a skill (M52);
@@ -18,9 +17,11 @@
  *    the modules whose processes the skills serve (today only M21's
  *    `brief-authoring`); read-only, never a writing style.
  *
- * `bundled` is not a source: the npm package carries no skills root.
+ * `bundled` is not a source: the npm package carries no skills root. A
+ * `.claude/skills` directory is no source either: the registry scans no directory
+ * of its own, it only collects the entries of its registered sources.
  */
-export const SKILL_SOURCES = ['user', 'plugin', 'project-rooted', 'project-exposed', 'host'] as const;
+export const SKILL_SOURCES = ['plugin', 'project-rooted', 'project-exposed', 'host'] as const;
 
 export type SkillSource = (typeof SKILL_SOURCES)[number];
 
@@ -52,14 +53,11 @@ export interface WritingStylesResponse {
  * selection surfaces: the `Writing style` select of the settings page (M15 L17
  * `m6ukdbsc`) and the onboarding style cards (M16 `os387tmx`). The map is
  * complete — every `source` the registry emits has its own label, no two values
- * share one — and the labels are literal UI strings. Both `user` registrations
- * (the project's and the global `.claude/skills` root) share the value `user`,
- * hence the label `yours`. A new registry source needs a new row here: typing
+ * share one — and the labels are literal UI strings. A new registry source needs a new row here: typing
  * the map over {@link SkillSource} makes a missing row a compile error, and no
  * surface invents a label of its own.
  */
 export const WRITING_STYLE_SOURCE_BADGE: Readonly<Record<SkillSource, string>> = {
-  user: 'yours',
   plugin: 'plugin',
   'project-rooted': 'project skill',
   'project-exposed': 'attached project',

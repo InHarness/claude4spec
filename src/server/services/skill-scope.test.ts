@@ -10,7 +10,7 @@ import { fanPluginSkills } from '../workspace/project-skills.js';
 import { buildSystemPrompt, contextTypesFor, type SystemPromptInput } from './chat-context.js';
 import { resolvePluginSubagents } from './plugin-subagents.js';
 import { ProjectRootedSkillSource } from './project-rooted-skills.js';
-import { SkillRegistry, SkillResolver, type SkillRoot } from './skill-registry.js';
+import { SkillRegistry, SkillResolver } from './skill-registry.js';
 import { CONTEXT_TYPE_REGISTRY } from './context-types/registry.js';
 import type { ChatContextType } from '../../shared/entities.js';
 import type { PluginManifest, PluginSkillContribution } from '../../shared/plugin-host/manifest.js';
@@ -93,7 +93,15 @@ function fanned(registry: SkillRegistry, scoped: Omit<ScopedPluginSkill, 'plugin
 
 describe('skill scope in every value of the project registry (2.1.88)', () => {
   let tmp: string;
-  let userRoot: SkillRoot;
+  /** The project's `skills` root, read by the `project-rooted` source (M52). */
+  let projectSkillsRoot: string;
+
+  /** The registry (own source: `plugin`) with the project's `project-rooted` source registered. */
+  function loadRooted(): SkillRegistry {
+    const registry = SkillRegistry.load({ rescanTtlMs: 0 });
+    registry.registerSource(new ProjectRootedSkillSource(projectSkillsRoot));
+    return registry;
+  }
 
   function writeConfig(writingStyle: string | null): void {
     fs.mkdirSync(path.join(tmp, '.claude4spec'), { recursive: true });
@@ -110,8 +118,8 @@ describe('skill scope in every value of the project registry (2.1.88)', () => {
 
   beforeEach(() => {
     tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'c4s-skill-scope-'));
-    userRoot = { dir: path.join(tmp, '.claude', 'skills'), source: 'user', registration: 'user-project' };
-    writePackage(userRoot.dir, 'house-style', 'scope: writing-style\n');
+    projectSkillsRoot = path.join(tmp, '.claude4spec', 'skills');
+    writePackage(projectSkillsRoot, 'house-style', 'scope: writing-style\n');
     writeConfig(null);
   });
   afterEach(() => {
@@ -120,7 +128,7 @@ describe('skill scope in every value of the project registry (2.1.88)', () => {
 
   describe('<available_skills>', () => {
     it('[ac:ac-blok-available-skills-jest-emitowany-2] <available_skills> is emitted in every value of the registry, also with an empty listing', () => {
-      const registry = SkillRegistry.load([], { rescanTtlMs: 0 });
+      const registry = SkillRegistry.load({ rescanTtlMs: 0 });
       for (const { name, values } of REGISTRIES) {
         const resolver = new SkillResolver(registry, tmp, values);
         for (const contextType of resolver.contextTypes) {
@@ -133,7 +141,7 @@ describe('skill scope in every value of the project registry (2.1.88)', () => {
     });
 
     it('[ac:ac-blok-available-skills-jest-emitowany] in every value of the registry <available_skills> carries the description of each skill attached to that value', () => {
-      const registry = SkillRegistry.load([], { rescanTtlMs: 0 });
+      const registry = SkillRegistry.load({ rescanTtlMs: 0 });
       fanned(registry, [
         { skill: contextual('everywhere', { description: 'attached to every value' }), declaredContextTypes: ['chat', 'brief', 'patch', 'pages_reader'] },
         { skill: contextual('ask-only', { description: 'attached to ask', contextTypes: ['pages_reader'] }), declaredContextTypes: ['chat', 'brief', 'patch', 'pages_reader'] },
@@ -155,9 +163,9 @@ describe('skill scope in every value of the project registry (2.1.88)', () => {
     });
 
     it('[ac:ac-blok-available-skills-niesie-instrukc] <available_skills> carries the channel rule forbidding opening a skill with the native Skill() and reading it with Read', () => {
-      const registry = SkillRegistry.load([], { rescanTtlMs: 0 });
+      const registry = SkillRegistry.load({ rescanTtlMs: 0 });
       fanned(registry, [{ skill: contextual('mockups'), declaredContextTypes: ['chat', 'brief', 'patch', 'pages_reader'] }]);
-      const empty = SkillRegistry.load([], { rescanTtlMs: 0 });
+      const empty = SkillRegistry.load({ rescanTtlMs: 0 });
       for (const { values } of REGISTRIES) {
         for (const reg of [registry, empty]) {
           const resolver = new SkillResolver(reg, tmp, values);
@@ -173,7 +181,7 @@ describe('skill scope in every value of the project registry (2.1.88)', () => {
     it('[ac:ac-projekt-bez-pluginow-listing-availabl] in a project without plugins <available_skills> has an empty listing in every value of the registry', () => {
       // No plugin push, no `contextual` in a skills root, no attachments — only a writing style.
       writeConfig('house-style');
-      const registry = SkillRegistry.load([userRoot], { rescanTtlMs: 0 });
+      const registry = loadRooted();
       for (const { name, values } of REGISTRIES) {
         const resolver = new SkillResolver(registry, tmp, values);
         for (const contextType of resolver.contextTypes) {
@@ -188,7 +196,7 @@ describe('skill scope in every value of the project registry (2.1.88)', () => {
 
   describe('reach of a contribution', () => {
     it('[ac:ac-plugin-wnoszacy-contributes-skills-ze] a plugin skill with scope contextual and no contextTypes is an <available_skills> row in every value of the project registry that belongs to the ContextType set of the plugin\'s declared Host API version', () => {
-      const registry = SkillRegistry.load([], { rescanTtlMs: 0 });
+      const registry = SkillRegistry.load({ rescanTtlMs: 0 });
       // Declared set narrower than the full registry: chat + pages_reader (2.1.151: `brief` is retired, and
       // its successor `codebase_chat` needs the subject `sources`, which neither registry has).
       fanned(registry, [{ skill: contextual('scoped-by-version'), declaredContextTypes: ['chat', 'pages_reader'] }]);
@@ -207,7 +215,7 @@ describe('skill scope in every value of the project registry (2.1.88)', () => {
     });
 
     it('[ac:ac-plugin-wnoszacy-trzy-pozycje-ze-scope-2] a plugin without contextTypes adds all three rows in every value of the project registry that belongs to its declared Host API set', () => {
-      const registry = SkillRegistry.load([userRoot], { rescanTtlMs: 0 });
+      const registry = loadRooted();
       const declared: ChatContextType[] = ['chat', 'codebase_chat', 'pages_reader'];
       fanned(
         registry,
@@ -227,7 +235,7 @@ describe('skill scope in every value of the project registry (2.1.88)', () => {
     });
 
     it('[ac:ac-wklad-contributes-skills-z-contexttyp] a contributes.skills[] entry with a non-empty contextTypes is an <available_skills> row only in threads of the values it names', () => {
-      const registry = SkillRegistry.load([], { rescanTtlMs: 0 });
+      const registry = SkillRegistry.load({ rescanTtlMs: 0 });
       fanned(registry, [
         { skill: contextual('named', { contextTypes: ['codebase_chat', 'pages_reader'] }), declaredContextTypes: ['chat', 'codebase_chat', 'patch', 'pages_reader'] },
       ]);
@@ -246,7 +254,7 @@ describe('skill scope in every value of the project registry (2.1.88)', () => {
       const skillsRoot = path.join(tmp, '.claude4spec', 'skills');
       writePackage(skillsRoot, 'local-procedure', 'scope: contextual\n');
       writePackage(skillsRoot, 'local-chat-only', 'scope: contextual\ncontextTypes: [chat]\n');
-      const registry = SkillRegistry.load([], { rescanTtlMs: 0 });
+      const registry = SkillRegistry.load({ rescanTtlMs: 0 });
       registry.registerSource(new ProjectRootedSkillSource(skillsRoot));
       for (const { name, values } of REGISTRIES) {
         const resolver = new SkillResolver(registry, tmp, values);
@@ -263,7 +271,7 @@ describe('skill scope in every value of the project registry (2.1.88)', () => {
       const skillsRoot = path.join(tmp, '.claude4spec', 'skills');
       writePackage(skillsRoot, 'local-procedure', 'scope: contextual\n');
       writePackage(skillsRoot, 'local-chat-only', 'scope: contextual\ncontextTypes: [chat]\n');
-      const registry = SkillRegistry.load([], { rescanTtlMs: 0 });
+      const registry = SkillRegistry.load({ rescanTtlMs: 0 });
       registry.registerSource(new ProjectRootedSkillSource(skillsRoot));
       // The rows of a Codebase project's registry (2.1.151, M74).
       const codebase: ChatContextType[] = ['codebase_chat', 'code_reader', 'brief_implementation'];
@@ -277,7 +285,7 @@ describe('skill scope in every value of the project registry (2.1.88)', () => {
   describe('the forced writing-style slot', () => {
     it('[ac:ac-aktywny-writing-style-config-writingsty] the active writing style is attached as the binding block in every value of the registry whose `Wiążący skill` names the writing style', () => {
       writeConfig('house-style');
-      const registry = SkillRegistry.load([userRoot], { rescanTtlMs: 0 });
+      const registry = loadRooted();
       for (const { name, values } of REGISTRIES) {
         const resolver = new SkillResolver(registry, tmp, values);
         for (const contextType of resolver.contextTypes) {
@@ -297,7 +305,7 @@ describe('skill scope in every value of the project registry (2.1.88)', () => {
 
     it('[ac:ac-przy-config-writingstyle-null-blok-pr] with config.writingStyle === null no <binding_skill/> block naming a writing style is attached in any value of the registry', () => {
       writeConfig(null);
-      const registry = SkillRegistry.load([userRoot], { rescanTtlMs: 0 });
+      const registry = loadRooted();
       fanned(registry, [{ skill: contextual('mockups'), declaredContextTypes: ['chat', 'brief', 'patch', 'ask'] }]);
       for (const { name, values } of REGISTRIES) {
         const resolver = new SkillResolver(registry, tmp, values);
@@ -309,9 +317,9 @@ describe('skill scope in every value of the project registry (2.1.88)', () => {
     });
 
     it('[ac:ac-system-prompt-zawiera-co-najwyzej-jed] the system prompt carries at most one <binding_skill> block in every value of the registry', () => {
-      // Two selectable styles in the registry (a user root one and a plugin one); one is active.
+      // Two selectable styles in the registry (a project-rooted one and a plugin one); one is active.
       writeConfig('house-style');
-      const registry = SkillRegistry.load([userRoot], { rescanTtlMs: 0 });
+      const registry = loadRooted();
       registry.addPluginStyle({
         slug: 'other-style',
         title: 'Other style',
@@ -354,7 +362,7 @@ describe('skill scope in every value of the project registry (2.1.88)', () => {
 
     /** A skill registry with the envelopes' skills fanned in the way the project context fans them. */
     function withEnvelopes(): SkillRegistry {
-      const registry = SkillRegistry.load([userRoot], { rescanTtlMs: 0 });
+      const registry = loadRooted();
       fanPluginSkills(registry, plugins);
       return registry;
     }

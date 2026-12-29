@@ -6,7 +6,7 @@ import { useCreateThreadFromPlan, usePlanLastThread, usePlans } from '../hooks/u
 import { SegmentedControl } from './SegmentedControl.js';
 import { AppliedBadge } from './AppliedBadge.js';
 import { formatRelative } from '../lib/server-time.js';
-import { useWorkflowRunsList } from './workflow-runs/WorkflowRunsList.js';
+import { useWorkflowRunsList } from '../lib/workflow-runs-api.js';
 import { ArtifactWorkflowRunBadges, artifactRemoteRun, lastArtifactRun } from './workflow-runs/RunWorkflowAction.js';
 import { planArtifact, useHasPlanWorkflowRuns } from './workflow-runs/PlanWorkflowRunActions.js';
 
@@ -36,6 +36,8 @@ const LOAD_MORE_THRESHOLD_PX = 200;
  * plan's last run — local or Remote Run, the one the shared choice picks — and
  * `Cancel` beside a Remote Run in a state that is not final (a refusal is a
  * toast). The rows render without waiting for the workflow runs list.
+ * 2.2.43: the badge shows „Queued” / „Not started” for a queued start, whose
+ * click opens its run screen in the „Workflow runs” tab (`ArtifactWorkflowRunBadges`).
  */
 export function PlansListPage() {
   const [search, setSearch] = useState('');

@@ -3,14 +3,28 @@ import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import express from 'express';
+import request from 'supertest';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { runMigrations } from '../db/migrate.js';
+import { runWorkspaceMigrations } from '../db/workspace-migrations.js';
+import { releasesRouter } from '../routes/releases.js';
+import { errorHandler } from '../routes/errors.js';
+import { WorkflowRunQueue } from '../workflows/run-queue.js';
 import { ReleaseService } from './release.js';
 import { FileVersionService } from './file-version.js';
 import { ReleaseFileStore } from './release-store.js';
 import { releaseMutexFor } from './release-mutex.js';
 import { createReleaseToolsServer } from '../mcp/release-tools/index.js';
-import { releaseLoopLock, resetLoopLocksForTests, tryTakeLoopLock } from '../workflows/run-state.js';
+import {
+  handOverLoopLock,
+  headInDequeueOf,
+  loopLockHolder,
+  releaseLoopLock,
+  resetLoopLocksForTests,
+  tryTakeLoopLock,
+  tryTakeLoopLockForHead,
+} from '../workflows/run-state.js';
 import type { PluginHost } from '../core/plugin-host/types.js';
 import type { FileSerializer } from './file-serializer.js';
 import type { VersionService } from './versions.js';
@@ -23,18 +37,21 @@ import type { WsEmitter } from '../ws/project-emitter.js';
 
 /**
  * 2.1.121 (M17 `1gm93tt7`) — `createRelease` refuses
- * `409 RELEASE_WORKFLOW_RUNNING` while a workflow run in the project's
- * repository is `running` (its loop holds the repository's loop lock, M66
- * `wkck84tf`), before the release mutex and before any transaction. A
- * `waiting` run (lock released) does not refuse. 2.1.125: `updateRelease`
- * edits the name or the description only, assigns nothing and never refuses.
+ * `409 RELEASE_WORKFLOW_RUNNING` while the loop lock of the project's
+ * repository is taken (M66 `wkck84tf`), before the release mutex and before
+ * any transaction. 2.2.43: the holder may be a run's loop or the head of the
+ * repository's start queue in dequeue (it took the lock before it runs); the
+ * message names the run holding the lock. A run that holds no lock — `waiting`
+ * (lock released), or a `deferred` entry waiting in the queue while the lock
+ * is free — does not refuse. 2.1.125: `updateRelease` edits the name or the
+ * description only, assigns nothing and never refuses.
  */
 
 const fakeHost = { getEntity: () => null, listEntities: () => [] } as unknown as PluginHost;
 const serializer = { version: 'v1' } as unknown as FileSerializer;
 const RUN_ID = '2-1-120-to-2-1-121';
 
-describe('release refusal while a workflow run is running (M17 1gm93tt7)', () => {
+describe('release refusal while the repository loop lock is taken (M17 1gm93tt7)', () => {
   let repo: string;
   let projectDir: string;
   let db: Database.Database;
@@ -120,7 +137,7 @@ describe('release refusal while a workflow run is running (M17 1gm93tt7)', () =>
     fs.rmSync(repo, { recursive: true, force: true });
   });
 
-  it('[ac:ac-release-create-gdy-przebieg-workflow] release_create while a run is running in the repository → 409 RELEASE_WORKFLOW_RUNNING naming the run; no release, no assignment, no commit', async () => {
+  it('[ac:ac-release-create-gdy-przebieg-workflow] release_create while the repository loop lock is taken → 409 RELEASE_WORKFLOW_RUNNING naming the run holding the lock; no release, no assignment, no commit', async () => {
     expect(tryTakeLoopLock(repo, RUN_ID)).toBe(true);
 
     const res = await tool('release_create')({ name: 'v1', description: 'first' });
@@ -128,13 +145,16 @@ describe('release refusal while a workflow run is running (M17 1gm93tt7)', () =>
     expect(res.isError).toBe(true);
     expect(res.body.code).toBe('RELEASE_WORKFLOW_RUNNING');
     expect(res.body.error).toContain(RUN_ID);
+    expect(res.body.error).toContain('loop lock');
+    expect(res.body.error).not.toContain('is running');
+    expect(res.body.hint).not.toMatch(/waiting, interrupted or done/);
     expect(releaseCount()).toBe(0);
     expect(unreleased()).toBe(1);
     expect(commits).toEqual([]);
     expect(fs.existsSync(path.join(projectDir, '.claude4spec', 'releases', 'v1.json'))).toBe(false);
   });
 
-  it('[section:1gm93tt7] [entity:release-tools-release-create] release_create has no consent field: an acknowledgedRunId naming exactly the running run is not a parameter and the tool still refuses; its description sends the human to the release dialog', async () => {
+  it('[section:1gm93tt7] [entity:release-tools-release-create] release_create has no consent field: an acknowledgedRunId naming exactly the run holding the lock is not a parameter and the tool still refuses; its description sends the human to the release dialog', async () => {
     expect(tryTakeLoopLock(repo, RUN_ID)).toBe(true);
 
     const res = await tool('release_create')({ name: 'v1', description: 'first', acknowledgedRunId: RUN_ID });
@@ -153,7 +173,7 @@ describe('release refusal while a workflow run is running (M17 1gm93tt7)', () =>
     });
     const create = server.tools.find((x) => x.name === 'release_create')! as unknown as { description: string };
     expect(create.description).toContain(
-      'On RELEASE_WORKFLOW_RUNNING do not retry: a release over a running workflow run can only be created by a human from the release dialog in the UI, so tell the user that instead.',
+      "On RELEASE_WORKFLOW_RUNNING do not retry: while a workflow run holds the repository's loop lock (running, or about to start from the queue), a release can only be created by a human from the release dialog in the UI, so tell the user that instead.",
     );
     expect(create.description).not.toContain('decyzja 9');
   });
@@ -242,7 +262,7 @@ describe('release refusal while a workflow run is running (M17 1gm93tt7)', () =>
     expect(turnChecks).toBe(0);
   });
 
-  it('[section:rp99fpc1] [section:1gm93tt7] consent given in the thread does not lift RELEASE_WORKFLOW_RUNNING: release_create declaring the person\'s consent still refuses 409 while a run is running', async () => {
+  it('[section:rp99fpc1] [section:1gm93tt7] consent given in the thread does not lift RELEASE_WORKFLOW_RUNNING: release_create declaring the person\'s consent still refuses 409 while a run holds the loop lock', async () => {
     expect(tryTakeLoopLock(repo, RUN_ID)).toBe(true);
     turnActive = true;
 
@@ -273,5 +293,219 @@ describe('release refusal while a workflow run is running (M17 1gm93tt7)', () =>
     } finally {
       fs.rmSync(other, { recursive: true, force: true });
     }
+  });
+});
+
+/**
+ * 2.2.43 (M17 `1gm93tt7`, M66 `cghmo2ps`) — the holder of the repository's
+ * loop lock may be the head of the start queue in dequeue: it took the lock
+ * (`tryTakeLoopLockForHead` at a free lock, or `handOverLoopLock` from the run
+ * leaving the loop) before it runs and before it has a run file. The refusal
+ * reads the holder of the lock, so it refuses for the head too, over REST and
+ * MCP; the human's consent to exactly the head lifts it. A queue entry that
+ * waits for its project context while the lock is free does not refuse.
+ */
+describe('release refusal while the head of the start queue in dequeue holds the loop lock (M17 1gm93tt7)', () => {
+  const HEAD_RUN_ID = '2-2-42-to-2-2-43';
+  let repo: string;
+  let projectDir: string;
+  let db: Database.Database;
+  let wsDb: Database.Database;
+  let slots: Map<string, Database.Database>;
+  let queue: WorkflowRunQueue;
+  let releases: ReleaseService;
+  let app: express.Express;
+  const commits: string[] = [];
+
+  const releaseCount = (): number => (db.prepare('SELECT COUNT(*) AS n FROM spec_release').get() as { n: number }).n;
+  const unreleased = (): number =>
+    (db.prepare('SELECT COUNT(*) AS n FROM entity_version WHERE release_id IS NULL').get() as { n: number }).n;
+
+  const gitService = {
+    commitOnRelease: async () => {
+      commits.push('release');
+      return { status: 'committed', branch: 'main' };
+    },
+    pushOnRelease: async () => null,
+  } as unknown as GitService;
+
+  const post = (body: Record<string, unknown>) => request(app).post('/api/releases').send(body);
+
+  const releaseCreate = async (args: Record<string, unknown>) => {
+    const server = createReleaseToolsServer({
+      releaseService: releases,
+      gitService,
+      ws: { broadcast: () => {} } as unknown as WsEmitter,
+      roots: () => [],
+    });
+    const t = server.tools.find((x) => x.name === 'release_create')!;
+    const res = (await t.handler(args, {} as never)) as { isError?: boolean; content: Array<{ text: string }> };
+    return { isError: res.isError === true, body: JSON.parse(res.content[0]!.text) as any };
+  };
+
+  /** A new start of the sibling project `code` admitted to the repository's queue. */
+  const admitStart = (runId: string) =>
+    queue.admit({
+      runProjectId: 'code',
+      runId,
+      kind: 'start',
+      workflowProjectId: 'brief-implementation',
+      payload: { input: { kind: 'briefs', projectId: 'code', path: `${runId}.md` }, createdBy: 'user' },
+    });
+
+  /** The head of the queue takes the free lock — it is in dequeue, not running yet. */
+  const headTakesLock = (): string => {
+    const head = queue.headOf(repo)!;
+    expect(head.runId).toBe(HEAD_RUN_ID);
+    expect(tryTakeLoopLockForHead(repo, { runId: head.runId, entryId: head.id, projectId: head.runProjectId })).toBe(true);
+    // The lock reads the head's run id; the head is in dequeue.
+    expect(loopLockHolder(repo)).toBe(HEAD_RUN_ID);
+    expect(headInDequeueOf(repo)?.entryId).toBe(head.id);
+    return head.runId;
+  };
+
+  beforeEach(() => {
+    resetLoopLocksForTests();
+    commits.length = 0;
+    repo = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'c4s-release-wf-head-')));
+    execFileSync('git', ['init', '-q'], { cwd: repo });
+    projectDir = path.join(repo, 'spec');
+    fs.mkdirSync(projectDir);
+    fs.mkdirSync(path.join(repo, 'code'));
+    db = new Database(':memory:');
+    runMigrations(db);
+    db.prepare(
+      `INSERT INTO entity_version (entity_type, entity_slug, version, data, changed_by) VALUES ('endpoint', 'a', 1, '{}', 'user')`,
+    ).run();
+    wsDb = new Database(':memory:');
+    runWorkspaceMigrations(wsDb);
+    slots = new Map();
+    queue = new WorkflowRunQueue({
+      workspaceDb: () => wsDb,
+      projectDb: (id) => {
+        let d = slots.get(id);
+        if (!d) {
+          d = new Database(':memory:');
+          runMigrations(d);
+          slots.set(id, d);
+        }
+        return d;
+      },
+      repoRootOf: (id) => (id === 'code' || id === 'spec' ? repo : null),
+    });
+    releases = new ReleaseService(
+      db,
+      fakeHost,
+      {} as unknown as VersionService,
+      new FileVersionService(db, serializer),
+      serializer,
+      {} as unknown as RawEntityReader,
+      {} as unknown as TagsService,
+      {} as unknown as PagesService,
+      () => null,
+      projectDir,
+      ['pages'],
+    );
+    releases.setReleaseStore(
+      new ReleaseFileStore(projectDir, '.claude4spec/releases', { suppress: () => {} } as unknown as SelfWriteSuppressor),
+    );
+    releases.setGitService(gitService);
+    app = express()
+      .use(express.json())
+      .use('/api/releases', releasesRouter(releases, undefined, gitService))
+      .use(errorHandler);
+  });
+
+  afterEach(() => {
+    resetLoopLocksForTests();
+    db.close();
+    wsDb.close();
+    for (const d of slots.values()) d.close();
+    fs.rmSync(repo, { recursive: true, force: true });
+  });
+
+  it('[ac:ac-post-api-releases-bez-acknowledgedrun] POST /api/releases without acknowledgedRunId while the head of the queue in dequeue holds the loop lock → 409 RELEASE_WORKFLOW_RUNNING naming the head\'s run; nothing changes', async () => {
+    admitStart(HEAD_RUN_ID);
+    headTakesLock();
+
+    const res = await post({ name: 'v1', description: 'first' });
+
+    expect(res.status).toBe(409);
+    expect(res.body.error.code).toBe('RELEASE_WORKFLOW_RUNNING');
+    expect(res.body.error.message).toContain(HEAD_RUN_ID);
+    expect(res.body.error.message).toContain('loop lock');
+    expect(res.body.error.hint).toMatch(/release dialog/);
+    expect(releaseCount()).toBe(0);
+    expect(unreleased()).toBe(1);
+    expect(commits).toEqual([]);
+  });
+
+  it('[ac:ac-release-create-gdy-blokade-petli-trzy] release_create while the head of the queue in dequeue holds the loop lock → 409 RELEASE_WORKFLOW_RUNNING naming the head\'s run; nothing changes', async () => {
+    admitStart(HEAD_RUN_ID);
+    headTakesLock();
+
+    const res = await releaseCreate({ name: 'v1', description: 'first' });
+
+    expect(res.isError).toBe(true);
+    expect(res.body.code).toBe('RELEASE_WORKFLOW_RUNNING');
+    expect(res.body.error).toContain(HEAD_RUN_ID);
+    expect(releaseCount()).toBe(0);
+    expect(unreleased()).toBe(1);
+    expect(commits).toEqual([]);
+  });
+
+  it('[ac:ac-post-api-releases-z-acknowledgedrunid] POST /api/releases with acknowledgedRunId of the head in dequeue holding the loop lock → 201, the release absorbs the unreleased work', async () => {
+    admitStart(HEAD_RUN_ID);
+    const headRunId = headTakesLock();
+
+    const res = await post({ name: 'v1', description: 'first', acknowledgedRunId: headRunId });
+
+    expect(res.status).toBe(201);
+    expect(res.body).toMatchObject({ name: 'v1' });
+    expect(releaseCount()).toBe(1);
+    expect(unreleased()).toBe(0);
+    expect(commits).toEqual(['release']);
+  });
+
+  it('[ac:ac-post-api-releases-z-acknowledgedrunid-2] after the lock is handed over from the running run to the head, the consent to the earlier run refuses 409 naming the head; the consent to the head creates the release', async () => {
+    expect(tryTakeLoopLock(repo, RUN_ID, 'code')).toBe(true);
+    const entry = admitStart(HEAD_RUN_ID);
+    expect(handOverLoopLock(repo, RUN_ID, { runId: HEAD_RUN_ID, entryId: entry.id, projectId: 'code' })).toBe(true);
+    expect(loopLockHolder(repo)).toBe(HEAD_RUN_ID);
+
+    const refused = await post({ name: 'v1', description: 'first', acknowledgedRunId: RUN_ID });
+    expect(refused.status).toBe(409);
+    expect(refused.body.error.code).toBe('RELEASE_WORKFLOW_RUNNING');
+    expect(refused.body.error.message).toContain(HEAD_RUN_ID);
+    expect(releaseCount()).toBe(0);
+    expect(commits).toEqual([]);
+
+    const created = await post({ name: 'v1', description: 'first', acknowledgedRunId: HEAD_RUN_ID });
+    expect(created.status).toBe(201);
+    expect(releaseCount()).toBe(1);
+  });
+
+  it('[ac:ac-post-api-releases-bez-acknowledgedrun-2] POST /api/releases without acknowledgedRunId while the queue holds only an entry waiting for its project context and the loop lock is free → 201', async () => {
+    admitStart(HEAD_RUN_ID);
+    // The entry is live in the repository's queue, but nobody took the lock.
+    expect(queue.hasLiveEntry(repo)).toBe(true);
+    expect(loopLockHolder(repo)).toBeNull();
+
+    const res = await post({ name: 'v1', description: 'first' });
+
+    expect(res.status).toBe(201);
+    expect(res.body).toMatchObject({ name: 'v1' });
+    expect(releaseCount()).toBe(1);
+    expect(unreleased()).toBe(0);
+    expect(commits).toEqual(['release']);
+  });
+
+  it('[ac:ac-post-api-releases-z-acknowledgedrunid-3] POST /api/releases with acknowledgedRunId of the queued run while the loop lock is free → 201, the consent is ignored', async () => {
+    admitStart(HEAD_RUN_ID);
+
+    const res = await post({ name: 'v1', description: 'first', acknowledgedRunId: HEAD_RUN_ID });
+
+    expect(res.status).toBe(201);
+    expect(releaseCount()).toBe(1);
   });
 });

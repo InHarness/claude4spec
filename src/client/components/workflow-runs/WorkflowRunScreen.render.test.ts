@@ -40,6 +40,8 @@ import {
   parseWorkspaceWorkflowRunItemKey,
 } from './WorkflowRunScreen.js';
 import { remoteRunTab, workspaceWorkflowRunItemKey } from './WorkspaceWorkflowRunsTab.js';
+import { WorkflowRunPage, workflowRunQueueLine } from './WorkflowRunPage.js';
+import type { WorkflowRunDetail, WorkflowRunQueuedDetail } from '../../../shared/workflow-runs.js';
 import { CHAT_LIST_TAB_CONTRIBUTIONS, chatTabItemScreen } from '../../chat/threadKindContributions.js';
 import { workspaceWorkflowRunsKey, workspaceWorkflowRunsUrl } from '../../lib/workflow-runs-api.js';
 import {
@@ -83,6 +85,7 @@ function remote(id: string, over: Partial<WorkflowRunRow> = {}): WorkflowRunRow 
 
 let rows: WorkflowRunRow[];
 let remoteRows: RemoteRunRow[];
+let details: Record<string, WorkflowRunDetail | WorkflowRunQueuedDetail>;
 let fetchMock: ReturnType<typeof vi.fn>;
 let container: HTMLDivElement;
 let root: Root;
@@ -124,9 +127,15 @@ const header = (name: string) => container.querySelector(`[data-title] [data-hea
 beforeEach(() => {
   rows = [];
   remoteRows = [];
+  details = {};
   fetchMock = vi.fn(async (url: string) => {
     const u = String(url);
     if (u === LIST || u.startsWith(`${LIST}?`)) return json({ data: rows });
+    const detailId = /^\/api\/workflow-runs\/([^/?]+)$/.exec(u)?.[1];
+    if (detailId) {
+      const d = details[decodeURIComponent(detailId)];
+      return d ? json({ data: d }) : json({ error: { code: 'WORKFLOW_RUN_NOT_FOUND', message: 'No such run.' } }, 404);
+    }
     if (u.startsWith(`${RUNS}?`)) return json({ data: remoteRows, total: remoteRows.length });
     return json({});
   });
@@ -242,6 +251,130 @@ describe('Run screen — header and body (M66 k4f5501k)', () => {
     await mount('remote:app:01JREMOTE');
     const labels = [...container.querySelectorAll('button')].map((b) => b.textContent);
     expect(labels).toEqual([OPEN_RUN_PAGE_LABEL]);
+  });
+});
+
+describe('Run screen — start queue (2.2.43, M66 k4f5501k, hh5isgym, 5mi1wft5)', () => {
+  it('[section:hh5isgym] a local `deferred` run shows „Queued · {ahead} ahead” in the header and the body, with the „Working” icon', async () => {
+    rows = [local('l-q', { state: 'deferred', queuePosition: { ahead: 3, kind: 'start' }, createdAt: new Date(Date.now() - 5_000).toISOString() })];
+    await mount('local:app:l-q');
+    expect(header('state')!.textContent).toBe('Queued · 3 ahead');
+    expect(field('queue')).toBe('Queued · 3 ahead');
+    expect(container.querySelector('[data-title] [data-thread-row-status]')!.getAttribute('data-thread-row-status')).toBe('working');
+    expect(container.querySelector('[data-workflow-instance-tree]')).toBeNull();
+    expect([...container.querySelectorAll('button')].map((b) => b.textContent)).toEqual([OPEN_RUN_PAGE_LABEL]);
+  });
+
+  it('[section:5mi1wft5] a `not-started` run shows the refusal\'s code and message, or „Cancelled”', async () => {
+    rows = [
+      local('l-ref', { state: 'not-started', queueExit: { exit: 'refused', code: 'WORKFLOW_NOT_RELEASED', message: 'No release.' } }),
+      local('l-can', { state: 'not-started', queueExit: { exit: 'cancelled' } }),
+    ];
+    await mount('local:app:l-ref');
+    expect(header('state')!.textContent).toBe('Not started');
+    expect(field('queue')).toBe('WORKFLOW_NOT_RELEASED: No release.');
+    act(() => root.unmount());
+    root = createRoot(container);
+    await mount('local:app:l-can');
+    expect(field('queue')).toBe('Cancelled');
+  });
+
+  it('[section:5mi1wft5] a resume\'s refused trace keeps the file\'s state and shows the code; a run without queue data has no queue field', async () => {
+    rows = [local('l-int', { state: 'interrupted', queueExit: { exit: 'refused', code: 'WORKFLOW_NOT_RELEASED' } }), local('l-d')];
+    await mount('local:app:l-int');
+    expect(header('state')!.textContent).toBe('interrupted');
+    expect(field('queue')).toBe('WORKFLOW_NOT_RELEASED');
+    act(() => root.unmount());
+    root = createRoot(container);
+    await mount('local:app:l-d');
+    expect(field('queue')).toBeNull();
+  });
+
+  it('the queue line: position, refusal, cancelled new start; a cancelled resume shows nothing', () => {
+    expect(workflowRunQueueLine({ state: 'deferred', queuePosition: { ahead: 0, kind: 'start' } })).toBe('Queued · 0 ahead');
+    expect(workflowRunQueueLine({ state: 'not-started', queueExit: { exit: 'refused', code: 'X', message: 'Why.' } })).toBe('X: Why.');
+    expect(workflowRunQueueLine({ state: 'not-started', queueExit: { exit: 'cancelled' } })).toBe('Cancelled');
+    expect(workflowRunQueueLine({ state: 'waiting', queueExit: { exit: 'cancelled' } })).toBeNull();
+    expect(workflowRunQueueLine({ state: 'done' })).toBeNull();
+  });
+});
+
+describe('Workflow run page — start queue (2.2.43, M66 k4f5501k)', () => {
+  async function mountPage(id: string) {
+    await act(async () => {
+      root.render(createElement(QueryClientProvider, { client: qc }, createElement(WorkflowRunPage, { id })));
+    });
+    await flush();
+  }
+  const resumeButton = () =>
+    [...container.querySelectorAll('button')].find((b) => b.textContent?.trim() === 'Resume') as HTMLButtonElement | undefined;
+
+  it('[section:hh5isgym] a new start in `deferred` (detail without a file): „Queued · {ahead} ahead”, „Resume” inactive, no instance tree', async () => {
+    details['q-1'] = {
+      id: 'q-1',
+      workflowProject: 'brief-implementation',
+      input: { kind: 'briefs', projectId: 'app', path: 'q-1.md' },
+      createdAt: '2026-12-01T10:00:00.000Z',
+      state: 'deferred',
+      queuePosition: { ahead: 2, kind: 'start' },
+    };
+    await mountPage('q-1');
+    const page = container.querySelector('[data-workflow-run-page-state]')!;
+    expect(page.getAttribute('data-workflow-run-page-state')).toBe('deferred');
+    expect(page.hasAttribute('data-workflow-run-fileless')).toBe(true);
+    expect(container.querySelector('[data-workflow-run-queue-line]')?.textContent).toBe('Queued · 2 ahead');
+    expect(resumeButton()?.disabled).toBe(true);
+    expect(container.querySelector('[data-workflow-run-tree]')).toBeNull();
+    expect(container.querySelector('[data-workflow-run-decisions]')).toBeNull();
+    expect(container.querySelector('[data-workflow-run-state-badge]')?.textContent).toBe('Queued');
+  });
+
+  it('[section:5mi1wft5] a new start\'s trace (`not-started`, no file): the refusal\'s code and message or „Cancelled”, no tree, no „Resume”', async () => {
+    details['q-2'] = {
+      id: 'q-2',
+      workflowProject: 'brief-implementation',
+      input: { kind: 'briefs', projectId: 'app', path: 'q-2.md' },
+      createdAt: '2026-12-01T10:00:00.000Z',
+      state: 'not-started',
+      queueExit: { exit: 'refused', code: 'WORKFLOW_NOT_RELEASED', message: 'No release.' },
+    };
+    await mountPage('q-2');
+    expect(container.querySelector('[data-workflow-run-queue-line]')?.textContent).toBe('WORKFLOW_NOT_RELEASED: No release.');
+    expect(resumeButton()).toBeUndefined();
+    expect(container.querySelector('[data-workflow-run-tree]')).toBeNull();
+    expect(container.querySelector('[data-workflow-run-state-badge]')?.textContent).toBe('Not started');
+    act(() => root.unmount());
+    root = createRoot(container);
+    details['q-2'] = { ...details['q-2']!, queueExit: { exit: 'cancelled' } };
+    qc.clear();
+    await mountPage('q-2');
+    expect(container.querySelector('[data-workflow-run-queue-line]')?.textContent).toBe('Cancelled');
+  });
+
+  it('[section:k4f5501k] a queued resume (`deferred` with a file) keeps its instance tree; „Resume” is inactive', async () => {
+    details['r-1'] = {
+      $schemaVersion: 3,
+      id: 'r-1',
+      workflowProject: 'brief-implementation',
+      release: 'v1',
+      releaseSha: 'b'.repeat(40),
+      input: { kind: 'briefs', projectId: 'app', path: 'r-1.md' },
+      createdAt: '2026-12-01T10:00:00.000Z',
+      createdBy: 'me',
+      baseSha: 'aaaaaaaaaaaa',
+      cursor: 'planner',
+      done: false,
+      nodes: { planner: { status: 'done', attempt: 1 } },
+      waiting: null,
+      decisions: [],
+      state: 'deferred',
+      threads: [],
+      queuePosition: { ahead: 1, kind: 'resume' },
+    } as unknown as WorkflowRunDetail;
+    await mountPage('r-1');
+    expect(container.querySelector('[data-workflow-run-queue-line]')?.textContent).toBe('Queued · 1 ahead');
+    expect(resumeButton()?.disabled).toBe(true);
+    expect(container.querySelector('[data-workflow-run-tree]')).not.toBeNull();
   });
 });
 

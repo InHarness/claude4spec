@@ -1,6 +1,7 @@
 import type { TodoItem, UsageStats } from '@inharness-ai/agent-adapters';
 import type { GitCommitStatus, GitConflictKind, GitPushField, GitSyncField } from './git.js';
 import type { DiffOp } from './plugin-host/data-schema.js';
+import type { WorkflowRunQueueExitTrace, WorkflowRunQueuePosition } from './workflow-runs.js';
 
 export type { TodoItem, UsageStats };
 export type { DiffOp };
@@ -1727,7 +1728,7 @@ export interface WorkflowRunRow {
   /** The run's input (`kind` = artifact kind key: `plans`, `briefs` or `patches`); absent for a Remote Run without an artifact. */
   input?: { kind: string; projectId: string; path: string };
   /**
-   * `running | waiting | interrupted | done` — local: the derived state; remote
+   * `running | waiting | interrupted | done | deferred | not-started` — local: the derived state; remote
    * `running`: `running`, `finished`: `handoff.runState` or else `done`; before
    * the engine starts (`queued`, `preparing`) or unknown: the state verbatim.
    * Absent with `readError`.
@@ -1754,4 +1755,14 @@ export interface WorkflowRunRow {
   finishedAt?: string;
   /** The run's workflow thread; only a local run with a thread on this machine, in its project's database. */
   threadId?: string;
+  /**
+   * 2.2.43 (M66 `hh5isgym`): a local run with a live start-queue entry — the
+   * entries ahead and the entry's kind. Never on a Remote Run's row.
+   */
+  queuePosition?: WorkflowRunQueuePosition;
+  /**
+   * 2.2.43 (M66 `5mi1wft5`): a local run whose last queue entry is the trace of
+   * an exit without start. Never on a Remote Run's row.
+   */
+  queueExit?: WorkflowRunQueueExitTrace;
 }

@@ -838,51 +838,9 @@ export function registerCoreOperations(): void {
     },
   });
 
-  // ── M22 External Skills (2.1.99) ─────────────────────────────────────────
-
-  /**
-   * 2.1.99 — `save_external_skills_locally` (record `save-external-skills-locally`,
-   * M22 `m22mcp00`, `ix972143`). Admitted by the BASIC test of M43 `l3admit0`
-   * (`zau5ksd1`): its subject is the packages of THIS project's `skills` root.
-   * Human-mediated — an action of the settings card, rendered on `rest` alone
-   * (`POST /api/external-skills/local`, `routes/external-skills.ts`). The ZIP and
-   * `c4s install-skills` are NOT catalog operations: they hand the FileSet to a
-   * consumer that writes it into a foreign code repo (M43 `hueys3ol`).
-   *
-   * The record's columns without a field here, honoured by the implementation
-   * (`external-skills/local-save.ts`): addressing — the packages `<skill-name>/`
-   * of the `skills` root for the skills of the current project's set; content
-   * description `n/d`; guard `n/d` — deliberate last-write-wins, the previous
-   * version stays in the file's history; multiplicity batch (several skills per
-   * call, validated whole before the first write); rules `echo-free`,
-   * `error-code-once`. `SKILL_READ_ONLY` is the `skills` facade's refusal.
-   */
-  registerRow({
-    name: 'save_external_skills_locally',
-    summary:
-      'Zapisuje wyrenderowane skille zewnętrzne jako pakiety korzenia `skills` bieżącego projektu, na żądanie użytkownika z karty ustawień.',
-    scope: 'project',
-    mediation: 'human-mediated',
-    inputSchema: {
-      skills: z
-        .array(z.enum(['spec-reader', 'brief-implementer', 'refactor', 'workflow-implementer']))
-        .optional()
-        .describe(
-          'Short selection slugs narrowing the save to these skills of the set. Omitted = the whole set; an empty array or a slug outside the current project\'s set refuses the whole call.',
-        ),
-    },
-    errorCodes: ['INVALID_ARGUMENT', 'SKILL_READ_ONLY'],
-    sideEffects: ['file'],
-    contentInput: 'n/a',
-    idempotent: true,
-    // The `n/a` reasons are the record's `powody`, verbatim.
-    channels: {
-      internal: na('user-initiated: akcja karty ustawień, która nadpisuje pakiety dostrojone przez zespół'),
-      cli: na('user-initiated: akcja karty ustawień, która nadpisuje pakiety dostrojone przez zespół'),
-      mcp: na('user-initiated: akcja karty ustawień, która nadpisuje pakiety dostrojone przez zespół'),
-      rest: direct(),
-    },
-  });
+  // M22 External Skills contributes no catalog operation (2.2.43, M22 `m22mcp00`):
+  // the ZIP and `c4s install-skills` hand the FileSet to a consumer that writes it
+  // into a foreign code repo, so their subject lies outside the specification.
 
   // ── M23 Patches ───────────────────────────────────────────────────────────
 
@@ -3650,6 +3608,14 @@ export function registerCoreOperations(): void {
    * — the plan-mode turn modifier takes the tool off a turn in plan mode. A new
    * start runs: the description read and the availability conditions, the
    * settings validation, the loop lock, the start commit, the entry node.
+   *
+   * 2.2.43 (M66 `vk0kul02`, `yevhwzus`, brief §1.14/§1.15): a start or a resume
+   * at a busy repository with `queue` is admitted as a start-queue entry and the
+   * operation also returns then (`deferred: { ahead }`, `threadId` absent for a
+   * new start); the `dispatch-tools` rendering always asks for the queue. An
+   * exit without start is delivered to the dispatcher (`not-started`). New code
+   * `WORKFLOW_RUN_DEFERRED` (a run with a live entry), declared right after
+   * `WORKFLOW_RUNNING`. Channel availability is unchanged.
    */
   registerRow({
     name: 'run_workflow',
@@ -3678,6 +3644,11 @@ export function registerCoreOperations(): void {
    * core: `requestLoopRunStop` (`src/server/workflows/run-state.ts`). Project
    * scope, direct, effect db, idempotent. Rendered on `rest`
    * (`POST /api/workflow-runs/:id/stop`) and `cli` (`c4s stop-workflow`).
+   *
+   * 2.2.43 (M66 `ewp8o2w6`): it also cancels a start-queue entry whose dequeue
+   * has not begun (`cancelled: true`); a head past its decided start gets the
+   * stop marker and `cancelTooLate: true`. The states returned unchanged include
+   * `not-started`. Channel availability is unchanged.
    */
   registerRow({
     name: 'stop_workflow',
@@ -3720,6 +3691,10 @@ export function registerCoreOperations(): void {
    * `m39budg01`). The cut of this row is its own record's; `get_run_input`
    * applies the artifact read contract's (M36 `0htz88vj`); `get_my_step` has
    * none (see its row).
+   *
+   * 2.2.43 (M66 `vk0kul02`, brief §1.14/§1.15): a run without a file (a start-queue
+   * entry or its trace) returns the header alone — `id`, `state` and
+   * `queuePosition` or `queueExit`, no `cursor`, empty `nodes`.
    */
   registerRow({
     name: 'get_run_overview',

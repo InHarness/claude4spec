@@ -1,7 +1,5 @@
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
-import matter from 'gray-matter';
 import type { PluginSkillContribution, WritingStyleContribution } from '../../shared/plugin-host/manifest.js';
 import { HOST_API_CONTEXT_TYPES } from '../../shared/plugin-host/manifest.js';
 import type { ChatContextType } from '../../shared/entities.js';
@@ -14,9 +12,12 @@ export type SkillScope = 'writing-style' | 'contextual';
 
 /**
  * 2.1.9 (M37 `zscui1qz`) — the VALUE a source stamps on every entry it delivers
- * and on every read answer. It is not the identity of a registration: the two
- * `.claude/skills` roots are two registrations (`user-project`, `user-global`)
- * sharing the one value `user`.
+ * and on every read answer. It is not the identity of a registration: two
+ * registrations may share one value.
+ *
+ * The registry scans no directory of its own (M37 `m15disc1`): its only own
+ * registration is `plugin`; every other source registers through
+ * {@link SkillRegistry.registerSource}.
  *
  * `project-rooted` and `project-exposed` are declared by M52, not by this module —
  * the registry only names them. Both are registered per project context by M52
@@ -29,11 +30,11 @@ export type { SkillSource } from '../../shared/writing-styles.js';
  * order, one per `scope`; a source's declaration cites its rung per admitted
  * scope and never repeats the order.
  */
-export type SkillRung = 'host' | 'project-rooted' | 'user-project' | 'project-exposed' | 'user-global' | 'plugin';
+export type SkillRung = 'host' | 'project-rooted' | 'project-exposed' | 'plugin';
 
 /** Highest rank first. A rung absent from a scope's chain cannot rank there. */
 export const SKILL_PRECEDENCE: Readonly<Record<SkillScope, readonly SkillRung[]>> = {
-  'writing-style': ['project-rooted', 'user-project', 'project-exposed', 'user-global', 'plugin'],
+  'writing-style': ['project-rooted', 'project-exposed', 'plugin'],
   /**
    * 2.1.103 (M37 `zscui1qz`): `host` admits `contextual` only. ASSUMPTION:host-skill-rank —
    * the specification gives the `host` registration no rung; it stands first, because a
@@ -92,7 +93,7 @@ export interface SkillMetadata {
   /**
    * 2.1.127 (M37 `2k3yrou1`) — optional version of the package-format contract
    * (header + anatomy), not of the content. Absent = compatible with every app
-   * version. The disk-reading sources (`user`, `project-rooted`) skip an entry
+   * version. The disk-reading source (`project-rooted`) skips an entry
    * whose value exceeds {@link SUPPORTED_SKILL_COMPAT_VERSION}; the `plugin`
    * source does not check it.
    */
@@ -111,8 +112,7 @@ export interface SkillMetadata {
    * has). A value the project registry lacks yields no row there. Its carrier
    * depends on the source: the envelope declaration (`plugin`),
    * the package frontmatter (`project-rooted`) or the exposure fields
-   * (`project-exposed`). The `.claude/skills` roots never deliver it — they do not
-   * admit `contextual` at all. Meaningless for a writing style.
+   * (`project-exposed`). Meaningless for a writing style.
    *
    * Typed as the value strings, not `ChatContextType`: a plugin's declared set
    * (Host API 2.3) carries `code_reader`, which `ChatContextType` does not name
@@ -126,20 +126,6 @@ export interface SkillMetadata {
    * `project-exposed` source; it becomes the listing row's `project`. Never a path.
    */
   project?: string;
-}
-
-/**
- * A filesystem root scanned by the `user` source. `registration` names which of
- * the two registrations it is — project (`<cwd>/.claude/skills`) or global
- * (`~/.claude/skills`); {@link SkillRegistry.load} defaults the first root to
- * `user-project` and the rest to `user-global`.
- *
- * `source` stays the LITERAL `'user'`: a root on disk is never a plugin push.
- */
-export interface SkillRoot {
-  dir: string;
-  source: 'user';
-  registration?: 'user-project' | 'user-global';
 }
 
 /**
@@ -175,7 +161,7 @@ export interface SkillPackageFile {
  */
 export interface ResolvedSkill {
   metadata: SkillMetadata;
-  /** `SKILL.md` in the form the entry's source reads it (`user`/`plugin`: body without frontmatter). */
+  /** `SKILL.md` in the form the entry's source reads it (`plugin`/`host`: body without frontmatter). */
   content: string;
   files: Record<string, SkillPackageFile>;
   /**
@@ -301,18 +287,20 @@ export function compatVersionSkipReason(metadata: Pick<SkillMetadata, 'compatVer
   if (metadata.compatVersion <= SUPPORTED_SKILL_COMPAT_VERSION) return null;
   return `compatVersion ${metadata.compatVersion} > supported ${SUPPORTED_SKILL_COMPAT_VERSION}`;
 }
-// 0.1.87: FS roots re-scan on demand so a style dropped into `.claude/skills` while the
-// server runs is visible from the next query — no restart. A short window coalesces the
-// burst of registry calls one query makes (PATCH validate, GET list, agent-turn
-// has()+resolve()) into a single disk scan. Plugin skills stay pushed in memory — their
-// cadence is the loader's, not the scan's.
-const DEFAULT_USER_RESCAN_TTL_MS = 500;
+// The registry rebuilds its views from the registered sources on demand. A short
+// window coalesces the burst of registry calls one query makes (PATCH validate,
+// GET list, agent-turn has()+resolve()) into a single rebuild; it never hides a
+// change a stamping source reports (`changeStamp()`, e.g. `project-rooted`), so a
+// new package in the `skills` root is visible from the next `list()`. Plugin and
+// host entries stay pushed in memory — their cadence is the push, not the window.
+const DEFAULT_COALESCE_WINDOW_MS = 500;
 
 /** Options for {@link SkillRegistry.load}. */
 export interface SkillRegistryOptions {
   /**
-   * Coalescing window for the on-demand re-scan, in ms. `0` disables coalescing
-   * (every read re-scans) — used by tests to assert pickup deterministically.
+   * Coalescing window for the on-demand rebuild, in ms (default 500). `0`
+   * disables coalescing (every read rebuilds) — used by tests to assert pickup of
+   * a source without `changeStamp()` deterministically.
    */
   rescanTtlMs?: number;
 }
@@ -362,32 +350,25 @@ export class SkillRegistry {
   /** The registry's own `plugin` registration (push at `registerPlugin`, M33). */
   private readonly plugin = new PluginSkillSource();
 
-  private rescanTtlMs = DEFAULT_USER_RESCAN_TTL_MS;
+  private rescanTtlMs = DEFAULT_COALESCE_WINDOW_MS;
   // Epoch (ms) of the last rebuild; `0` forces a rebuild on next read.
   private lastScanAt = 0;
   // The `changeStamp()` of each stamping source, taken right before the last rebuild.
   private lastStamps = new Map<string, string>();
 
   /**
-   * Build a registry with the registry's own sources: one `user` registration per
-   * root (project `user-project`, global `user-global` — both admit
-   * `writing-style` only, not writable, scanned on demand, read without frontmatter
-   * and without `hash`, no manifest limit) and the `plugin` registration (both
-   * scopes, not writable, push, read from memory).
+   * Build a registry with its one own source, the `plugin` registration (both
+   * scopes, not writable, push at `registerPlugin`, read from memory). The
+   * registry scans no directory (M37 `m15disc1`): every other source —
+   * `project-rooted`, `project-exposed` (M52), `host` — registers itself through
+   * {@link registerSource}.
    *
-   * A missing or unreadable root is treated as empty (no throw); a malformed
-   * `SKILL.md` is skipped with a warning; an entry whose `scope` its source does not
-   * admit is ignored with a warning.
+   * A malformed entry a source reports is skipped with a warning; an entry whose
+   * `scope` its source does not admit is ignored with a warning.
    */
-  static load(roots: SkillRoot[], opts: SkillRegistryOptions = {}): SkillRegistry {
+  static load(opts: SkillRegistryOptions = {}): SkillRegistry {
     const registry = new SkillRegistry();
     if (opts.rescanTtlMs !== undefined) registry.rescanTtlMs = opts.rescanTtlMs;
-    roots.forEach((root, i) => {
-      const rung = root.registration ?? (i === 0 ? 'user-project' : 'user-global');
-      // Registration name = identity; a third root (tests only) gets a suffixed name on the global rung.
-      const name = root.registration ?? (i < 2 ? rung : `${rung}#${i}`);
-      registry.registerSource(new UserRootSkillSource(root.dir, name, rung));
-    });
     registry.registerSource(registry.plugin);
     registry.rebuild();
     registry.lastScanAt = Date.now();
@@ -745,41 +726,6 @@ function toResolved(metadata: SkillMetadata, read: SkillFileRead): ResolvedSkill
 }
 
 /**
- * The `user` source, one registration per `.claude/skills` root: admits
- * `writing-style` only, not writable, scanned on demand, read = body without
- * frontmatter, no `hash`, no manifest limit.
- */
-class UserRootSkillSource implements SkillSourceRegistration {
-  readonly source = 'user' as const;
-  readonly scopes = ['writing-style'] as const;
-  readonly rank: Readonly<Partial<Record<SkillScope, SkillRung>>>;
-  readonly writable = false;
-  readonly scan = 'on-demand' as const;
-
-  constructor(
-    private readonly dir: string,
-    readonly name: string,
-    rung: 'user-project' | 'user-global',
-  ) {
-    this.rank = { 'writing-style': rung };
-  }
-
-  list(): SkillSourceScan {
-    return scanRoot(this.dir);
-  }
-
-  read(metadata: SkillMetadata): SkillFileRead {
-    const raw = fs.readFileSync(path.join(metadata.path, 'SKILL.md'), 'utf8');
-    const { content } = matter(raw);
-    return { content: content.trimStart(), files: loadSkillFiles(metadata.path) };
-  }
-
-  unresolved(): UnresolvedSkillSlug[] {
-    return [];
-  }
-}
-
-/**
  * The `plugin` source: both scopes, not writable, push at `registerPlugin` (M33),
  * read from memory (body without frontmatter, no `hash`, no manifest limit).
  * Reports `envelope-not-loaded` for the slugs of envelopes that did not load.
@@ -810,8 +756,8 @@ class PluginSkillSource implements SkillSourceRegistration {
    * First push wins; returns whether the push was taken.
    *
    * No `compatVersion` check here, deliberately (M37 `r23brl2y`): "compatVersion
-   * above supported → skip" belongs to the sources reading a `SKILL.md` header from disk (`user`,
-   * `project-rooted`). A contribution arrives with its package, whose compatibility
+   * above supported → skip" belongs to the source reading a `SKILL.md` header from disk
+   * (`project-rooted`). A contribution arrives with its package, whose compatibility
    * with the host the loader's `hostApiVersion` gate already decided.
    */
   push(c: PluginSkillContribution, declaredContextTypes: readonly string[], active = true): boolean {
@@ -1135,71 +1081,6 @@ export function distinctBySlug(skills: SkillMetadata[]): SkillMetadata[] {
 export function dedupeBySlug(skills: SkillListingEntry[]): SkillListingEntry[] {
   const seen = new Set<string>();
   return skills.filter((s) => (seen.has(s.slug) ? false : (seen.add(s.slug), true)));
-}
-
-/**
- * The two `user` roots, highest precedence first: project `<cwd>/.claude/skills`
- * (`user-project`) > global `~/.claude/skills` (`user-global`). They admit
- * `scope: 'writing-style'` and nothing else.
- */
-export function findSkillsRoots(cwd: string): SkillRoot[] {
-  return [
-    { dir: path.join(cwd, '.claude', 'skills'), source: 'user', registration: 'user-project' },
-    { dir: path.join(os.homedir(), '.claude', 'skills'), source: 'user', registration: 'user-global' },
-  ];
-}
-
-/**
- * Scan one `.claude/skills` root. A missing or unreadable root is an empty root (no
- * throw); a malformed `SKILL.md`, a missing one or a `compatVersion` above the
- * supported one is reported in `skipped` (an absent `compatVersion` is not checked). Admission by `scope` is the REGISTRY's job, by the
- * source's declaration — not the scanner's.
- */
-function scanRoot(dir: string): SkillSourceScan {
-  const out: SkillSourceScan = { entries: [], skipped: [] };
-  let dirents: fs.Dirent[];
-  try {
-    if (!fs.existsSync(dir)) return out;
-    dirents = fs.readdirSync(dir, { withFileTypes: true });
-  } catch (err) {
-    console.warn(`[skill] root "${dir}" unreadable: ${(err as Error).message}, treating as empty`);
-    return out;
-  }
-  for (const entry of dirents) {
-    // A symlink whose target is a directory counts as a directory (a broken link is skipped).
-    const isDir =
-      entry.isDirectory() ||
-      (entry.isSymbolicLink() &&
-        (() => {
-          try {
-            return fs.statSync(path.join(dir, entry.name)).isDirectory();
-          } catch {
-            return false;
-          }
-        })());
-    if (!isDir) continue;
-    const slug = entry.name;
-    const skillDir = path.join(dir, slug);
-    const skillFile = path.join(skillDir, 'SKILL.md');
-    if (!fs.existsSync(skillFile)) {
-      out.skipped.push({ slug, reason: 'missing SKILL.md' });
-      continue;
-    }
-    try {
-      const raw = fs.readFileSync(skillFile, 'utf8');
-      const { data } = matter(raw);
-      const metadata = parseFrontmatter(slug, skillDir, 'user', data);
-      const compatSkip = compatVersionSkipReason(metadata);
-      if (compatSkip !== null) {
-        out.skipped.push({ slug, reason: compatSkip });
-        continue;
-      }
-      out.entries.push(metadata);
-    } catch (err) {
-      out.skipped.push({ slug, reason: (err as Error).message });
-    }
-  }
-  return out;
 }
 
 /**

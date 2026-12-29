@@ -36,11 +36,14 @@ import { DISABLED_PLUGINS_KEY } from '../core/plugin-host/disabled-plugins.js';
  * `PATCH /api/config` and the start-up check.
  *
  * The rig is a project registry built the way `project-context.ts` builds it:
- * the project `.claude/skills` root (`user`, scanned on demand), the project's
- * `skills` root (`project-rooted`, M52 — its facade mounted by
- * `mountRegistryRoots`), an attached exposed project (`project-exposed`, M52)
- * and the builtin envelopes pushed into the `plugin` source by the real loader.
+ * the project's `skills` root (`project-rooted`, M52 — scanned on demand, its
+ * facade mounted by `mountRegistryRoots`), an attached exposed project
+ * (`project-exposed`, M52) and the builtin envelopes pushed into the `plugin`
+ * source by the real loader. The registry scans no `.claude/skills` root.
  */
+
+/** The sources a style can come from in the rig: every registry source but `host` (contextual only). */
+const STYLE_SOURCES = SKILL_SOURCES.filter((x) => x !== 'host');
 
 registerCoreReactions();
 
@@ -66,9 +69,7 @@ async function rig(opts: { writingStyle?: string | null } = {}) {
   const skills = mounted.rootRuntimes.find((rt) => rt.root.id === 'skills');
   expect(skills, 'the skills root has a facade').toBeDefined();
 
-  // `user` — the project's `.claude/skills` (no global root: the test must not read $HOME).
-  const userDir = path.join(cwd, '.claude', 'skills');
-  const registry = SkillRegistry.load([{ dir: userDir, source: 'user', registration: 'user-project' }], { rescanTtlMs: 0 });
+  const registry = SkillRegistry.load({ rescanTtlMs: 0 });
   // `project-rooted` — the project's `skills` root.
   registerProjectRootedSkills(registry, roots, cwd);
   // `project-exposed` — a connected Writing Style project (`skills:read` toward `house`),
@@ -97,16 +98,12 @@ async function rig(opts: { writingStyle?: string | null } = {}) {
   for (const skill of plugins.listSkills()) registry.addPluginSkill(skill);
 
   const app = express().use(express.json()).use(configRouter({ cwd, skillRegistry: registry }));
-  const writeUserStyle = (slug: string, title: string) => {
-    fs.mkdirSync(path.join(userDir, slug), { recursive: true });
-    fs.writeFileSync(path.join(userDir, slug, 'SKILL.md'), STYLE_MD(title));
-  };
   const writeRootedStyle = (slug: string, title: string) => {
     const dir = path.join(cwd, '.claude4spec', 'skills', slug);
     fs.mkdirSync(dir, { recursive: true });
     fs.writeFileSync(path.join(dir, 'SKILL.md'), STYLE_MD(title));
   };
-  return { cwd, app, registry, skills: skills!, writeUserStyle, writeRootedStyle };
+  return { cwd, app, registry, skills: skills!, writeRootedStyle };
 }
 
 const available = async (app: express.Express): Promise<WritingStyleSummary[]> => {
@@ -117,13 +114,12 @@ const available = async (app: express.Express): Promise<WritingStyleSummary[]> =
 
 describe('GET /api/writing-styles — styles of every registry source (M15, 2.1.9)', () => {
   it('[entity:writing-style-summary] each available[] element carries exactly slug, title, description, language and source — source a SkillSource value, no content, no files', async () => {
-    const { app, writeUserStyle, writeRootedStyle } = await rig();
-    writeUserStyle('team-voice', 'Team Voice');
+    const { app, writeRootedStyle } = await rig();
     writeRootedStyle('project-voice', 'Project Voice');
     const res = await request(app).get('/writing-styles');
     expect(Object.keys(res.body).sort()).toEqual(['active', 'available']);
     const list = res.body.available as Array<Record<string, unknown>>;
-    expect(list.length).toBeGreaterThanOrEqual(4);
+    expect(list.length).toBeGreaterThanOrEqual(3);
     for (const s of list) {
       expect(Object.keys(s).sort(), String(s.slug)).toEqual(['description', 'language', 'slug', 'source', 'title']);
       expect(typeof s.slug).toBe('string');
@@ -141,24 +137,21 @@ describe('GET /api/writing-styles — styles of every registry source (M15, 2.1.
     });
   });
 
-  it('[ac:ac-kazdy-element-available-w-get-api] every available[] element carries source from the registry\'s set of sources — all four occur, and `bundled` never does', async () => {
-    const { app, writeUserStyle, writeRootedStyle } = await rig();
-    writeUserStyle('team-voice', 'Team Voice');
+  it('[ac:ac-kazdy-element-available-w-get-api] every available[] element carries source from the registry\'s set of sources — every style source occurs, and `bundled` never does', async () => {
+    const { app, writeRootedStyle } = await rig();
     writeRootedStyle('project-voice', 'Project Voice');
     const list = await available(app);
     const sources = new Set(list.map((s) => s.source));
     for (const s of list) expect(SKILL_SOURCES, s.slug).toContain(s.source);
     // 2.1.103: `host` (M37 `zscui1qz`) admits `contextual` only, so it never delivers a style.
-    expect([...sources].sort()).toEqual(SKILL_SOURCES.filter((x) => x !== 'host').sort());
+    expect([...sources].sort()).toEqual([...STYLE_SOURCES].sort());
     expect(JSON.stringify(list)).not.toContain('bundled');
   });
 
-  it('[ac:ac-style-sa-odkrywane-z-wielu-rootow-in-pa] a scope "writing-style" entry of any registered source — .claude/skills, the project\'s skills root, an attached exposed project, a plugin — is in GET /writing-styles', async () => {
-    const { app, registry, writeUserStyle, writeRootedStyle } = await rig();
-    writeUserStyle('team-voice', 'Team Voice');
+  it('[ac:ac-style-sa-odkrywane-z-wielu-rootow-in-pa] a scope "writing-style" entry of any registered source — the project\'s skills root, an attached exposed project, a plugin — is in GET /writing-styles', async () => {
+    const { app, registry, writeRootedStyle } = await rig();
     writeRootedStyle('project-voice', 'Project Voice');
     const bySlug = new Map((await available(app)).map((s) => [s.slug, s.source]));
-    expect(bySlug.get('team-voice')).toBe('user');
     expect(bySlug.get('project-voice')).toBe('project-rooted');
     expect(bySlug.get('house-rules')).toBe('project-exposed');
     expect(bySlug.get('layered-vertical-slices')).toBe('plugin');
@@ -202,9 +195,8 @@ describe('a style of a project without skills:read (M15 iki28xmv, M37 prwobscq, 
 });
 
 describe('the start-up check — available list (M15 edge cases, 2.1.9)', () => {
-  it('[ac:ac-lista-available-w-komunikacie-hard-fa] the "Available:" list of the start hard-fail names the styles of every source — the project\'s skills, the attached exposed project, .claude/skills and the plugins', async () => {
-    const { registry, writeUserStyle, writeRootedStyle } = await rig();
-    writeUserStyle('team-voice', 'Team Voice');
+  it('[ac:ac-lista-available-w-komunikacie-hard-fa] the "Available:" list of the start hard-fail names the styles of every source — the project\'s skills, the attached exposed project and the plugins', async () => {
+    const { registry, writeRootedStyle } = await rig();
     writeRootedStyle('project-voice', 'Project Voice');
     const verdict = checkWritingStyleAtStart(registry, 'foo');
     expect(verdict.ok).toBe(false);
@@ -212,24 +204,13 @@ describe('the start-up check — available list (M15 edge cases, 2.1.9)', () => 
     expect(verdict.message).toContain('config.json: writingStyle "foo"');
     const list = /Available: ([^.]*)/.exec(verdict.message)?.[1] ?? '';
     const listed = list.split(',').map((s) => s.trim());
-    for (const slug of ['project-voice', 'house-rules', 'team-voice', 'layered-vertical-slices']) {
+    for (const slug of ['project-voice', 'house-rules', 'layered-vertical-slices']) {
       expect(listed, slug).toContain(slug);
     }
   });
 });
 
 describe('PATCH /api/config { writingStyle } over every source (M15 L17, 2.1.9)', () => {
-  it('[ac:ac-patch-api-config-writingstyle-na] a style added to .claude/skills (source user, scanned on demand) after start is accepted by PATCH (200) without a restart', async () => {
-    const { app, cwd, writeUserStyle } = await rig();
-    // Not there yet: refused.
-    expect((await request(app).patch('/config').send({ writingStyle: 'late-style' })).status).toBe(400);
-    writeUserStyle('late-style', 'Late Style');
-    const res = await request(app).patch('/config').send({ writingStyle: 'late-style' });
-    expect(res.status).toBe(200);
-    expect(readConfig(cwd).writingStyle).toBe('late-style');
-    expect((await available(app)).find((s) => s.slug === 'late-style')?.source).toBe('user');
-  });
-
   it('[ac:ac-patch-api-config-writingstyle-unkn] PATCH { writingStyle: "unknown-slug" } answers 400 with the list of available styles', async () => {
     const { app, cwd, writeRootedStyle } = await rig();
     writeRootedStyle('project-voice', 'Project Voice');
@@ -242,18 +223,19 @@ describe('PATCH /api/config { writingStyle } over every source (M15 L17, 2.1.9)'
     expect(readConfig(cwd).writingStyle).toBeNull();
   });
 
-  it('[ac:ac-styl-user-authored-pojawia-sie-w-dropdow] a style of source `user` is offered in the writingStyle dropdown, badged by its source distinctly from every other source, and is selectable — PATCH /api/config persists it', async () => {
-    const { app, cwd, writeUserStyle } = await rig();
-    writeUserStyle('team-voice', 'Team Voice');
+  it('[ac:ac-styl-user-authored-pojawia-sie-w-dropdow] a style of source `project-rooted` (the project\'s skills root) is an option of the `Writing style` element of the #project card with the source label `project skill`, distinct from every other source, and is selectable — PATCH /api/config persists it', async () => {
+    const { app, cwd, writeRootedStyle } = await rig();
+    writeRootedStyle('team-voice', 'Team Voice');
     const list = await available(app);
     const mine = list.find((s) => s.slug === 'team-voice')!;
-    expect(mine.source).toBe('user');
-    // The dropdown option label (the settings element uses this very function).
-    expect(writingStyleOptionLabel(mine)).toBe('Team Voice — yours');
+    expect(mine.source).toBe('project-rooted');
+    // The option label of the `Writing style` element (the #project card uses this very function).
+    expect(writingStyleSourceBadge(mine.source)).toBe('project skill');
+    expect(writingStyleOptionLabel(mine)).toBe('Team Voice — project skill');
     const badges = SKILL_SOURCES.map((s) => WRITING_STYLE_SOURCE_BADGE[s]);
     expect(new Set(badges).size).toBe(SKILL_SOURCES.length);
-    for (const other of list.filter((s) => s.source !== 'user')) {
-      expect(writingStyleOptionLabel(other)).not.toContain('— yours');
+    for (const other of list.filter((s) => s.source !== 'project-rooted')) {
+      expect(writingStyleOptionLabel(other)).not.toContain('— project skill');
     }
     const res = await request(app).patch('/config').send({ writingStyle: 'team-voice' });
     expect(res.status).toBe(200);
@@ -309,7 +291,7 @@ describe('the style catalogue reads the plugin offer (2.2.26)', () => {
     const plugins = new PluginRegistryImpl();
     plugins.registerPlugin(styleOnlyPlugin('@acme/house-style', 'house'));
     const host = plugins.consolidate({ ...config }, SPEC_PROJECT_TYPE);
-    const registry = SkillRegistry.load([], { rescanTtlMs: 0 });
+    const registry = SkillRegistry.load({ rescanTtlMs: 0 });
     fanPluginSkills(registry, plugins, undefined, host);
     const app = express().use(express.json()).use(configRouter({ cwd, skillRegistry: registry }));
     return { cwd, app, host };
@@ -335,10 +317,9 @@ describe('the style catalogue reads the plugin offer (2.2.26)', () => {
 });
 
 describe('the style source badge map (M15 L2 `ssh0om79`, 2.1.17)', () => {
-  it('[section:ssh0om79] one complete source → label map: user → yours, plugin → plugin, project-rooted → project skill, project-exposed → attached project; no two sources share a label, and both `user` registrations (project and global .claude/skills) share `yours`', async () => {
+  it('[section:ssh0om79] one complete source → label map: plugin → plugin, project-rooted → project skill, project-exposed → attached project; no two sources share a label', async () => {
     // The map, row by row, and complete over the registry's source set.
     expect({ ...WRITING_STYLE_SOURCE_BADGE }).toEqual({
-      user: 'yours',
       plugin: 'plugin',
       'project-rooted': 'project skill',
       'project-exposed': 'attached project',
@@ -347,46 +328,17 @@ describe('the style source badge map (M15 L2 `ssh0om79`, 2.1.17)', () => {
     });
     expect(Object.keys(WRITING_STYLE_SOURCE_BADGE).sort()).toEqual([...SKILL_SOURCES].sort());
     expect(new Set(Object.values(WRITING_STYLE_SOURCE_BADGE)).size).toBe(SKILL_SOURCES.length);
+    expect(SKILL_SOURCES).not.toContain('user');
+    expect(Object.values(WRITING_STYLE_SOURCE_BADGE)).not.toContain('yours');
     for (const source of SKILL_SOURCES) {
       expect(writingStyleSourceBadge(source)).toBe(WRITING_STYLE_SOURCE_BADGE[source]);
     }
 
     // Every source the rig's registry actually emits is badged from the map.
-    const { app, writeUserStyle, writeRootedStyle } = await rig();
-    writeUserStyle('team-voice', 'Team Voice');
+    const { app, writeRootedStyle } = await rig();
     writeRootedStyle('project-voice', 'Project Voice');
     const emitted = new Set((await available(app)).map((s) => s.source));
-    expect([...emitted].sort()).toEqual(SKILL_SOURCES.filter((x) => x !== 'host').sort());
-
-    // The two `user` registrations: a style of the project root and one of the
-    // global root both come out as `source: user`, so both read `yours`.
-    const base = fs.mkdtempSync(path.join(os.tmpdir(), 'c4s-writing-styles-user-roots-'));
-    cleanups.push(() => fs.rmSync(base, { recursive: true, force: true }));
-    const projectDir = path.join(base, 'project', '.claude', 'skills');
-    const globalDir = path.join(base, 'home', '.claude', 'skills');
-    for (const [dir, slug, title] of [
-      [projectDir, 'project-local-voice', 'Project Local Voice'],
-      [globalDir, 'global-voice', 'Global Voice'],
-    ] as const) {
-      fs.mkdirSync(path.join(dir, slug), { recursive: true });
-      fs.writeFileSync(path.join(dir, slug, 'SKILL.md'), STYLE_MD(title));
-    }
-    const registry = SkillRegistry.load(
-      [
-        { dir: projectDir, source: 'user', registration: 'user-project' },
-        { dir: globalDir, source: 'user', registration: 'user-global' },
-      ],
-      { rescanTtlMs: 0 },
-    );
-    const cfgDir = path.join(base, 'project');
-    fs.mkdirSync(path.dirname(configPath(cfgDir)), { recursive: true });
-    fs.writeFileSync(configPath(cfgDir), JSON.stringify({ $schemaVersion: 4, writingStyle: null }));
-    const userApp = express().use(express.json()).use(configRouter({ cwd: cfgDir, skillRegistry: registry }));
-    const list = await available(userApp);
-    for (const slug of ['project-local-voice', 'global-voice']) {
-      const style = list.find((s) => s.slug === slug)!;
-      expect(style.source, slug).toBe('user');
-      expect(writingStyleSourceBadge(style.source), slug).toBe('yours');
-    }
+    expect([...emitted].sort()).toEqual([...STYLE_SOURCES].sort());
+    for (const source of emitted) expect(writingStyleSourceBadge(source)).toBe(WRITING_STYLE_SOURCE_BADGE[source]);
   });
 });

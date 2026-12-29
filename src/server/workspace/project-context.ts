@@ -141,7 +141,7 @@ import { createReferenceToolsServer } from '../mcp/reference-tools.js';
 import { createPageToolsServer } from '../mcp/page-tools.js';
 import type { SectionWriteDeps } from '../services/page-write.js';
 import { createEntityToolsServer, type EntityReadSide } from '../mcp/entity-tools.js';
-import { SkillRegistry, SkillResolver, findSkillsRoots } from '../services/skill-registry.js';
+import { SkillRegistry, SkillResolver } from '../services/skill-registry.js';
 import { registerProjectRootedSkills, SKILLS_ROOT_KIND } from '../services/project-rooted-skills.js';
 import { SpecSkillTools } from '../mcp/spec-skill-tools.js';
 import { buildRunToolsServer, type RunToolsFactory, type RunToolsTurn } from '../mcp/run-tools.js';
@@ -153,14 +153,16 @@ import { registerBriefAuthoringSkill } from '../services/brief-authoring-skill.j
 import { registerBriefImplementationSpec } from '../implementations/brief-spec.js';
 import { briefImplementationSpec } from '../implementations/brief-spec-reads.js';
 import { createPatch as createPatchOperation } from '../services/patch-write.js';
-import { workflowRunsRouter, type LocalWorkflowRunsSource } from '../routes/workflow-runs.js';
+import { workflowRunsRouter, type LocalWorkflowRunsSource, type WorkflowRunQueueRowsStore } from '../routes/workflow-runs.js';
 import { workflowRunLocksRouter } from '../routes/workflow-run-locks.js';
 import { startWorkflowRun, type WorkflowLoopDeps } from '../workflows/loop.js';
 import type { WorkflowRunDispatch } from '../workflows/run-dispatch.js';
 import { createWorkflowRunsAgentChannel, type WorkflowRunsAgentChannel } from '../workflows/run-agent-channel.js';
 import { workflowRunsRoot, type WorkflowRunFileStoreResolver } from '../workflows/run-file.js';
 import { workflowInputKinds } from '../workflows/workflow-list.js';
-import type { WorkflowStartProject } from '../workflows/start.js';
+import type { WorkflowStartProject, WorkflowStartQueueStore } from '../workflows/start.js';
+import type { WorkflowDequeueContext } from '../workflows/run-dequeue.js';
+import type { LoopLockQueueReader, RunQueueReader, RunStopQueueStore } from '../workflows/run-state.js';
 import { getPath } from '../settings/field-registry.js';
 import { gitToplevelSync } from './project-repo.js';
 import {
@@ -407,6 +409,19 @@ export interface ProjectContextDeps {
    */
   workflowDispatch?: WorkflowRunDispatch;
   /**
+   * 2.2.43 (M66 `be15nmos`, `cghmo2ps`, `vzidc3ls`): the workspace's start
+   * queue — its store, for the admission of a start at a busy repository and
+   * the busy test, and the hand-over of the loop lock to the head of the
+   * repository queue on every release (`WorkflowRunDequeue.handOver`). Absent —
+   * hand-built rigs: nothing is queued and every release is plain. 2.2.43 (M66
+   * `ewp8o2w6`): also the cancel of a live entry by `stop_workflow` in every
+   * channel, and the read of a trace.
+   */
+  workflowQueue?: {
+    store: WorkflowStartQueueStore & RunQueueReader & RunStopQueueStore & WorkflowRunQueueRowsStore & LoopLockQueueReader;
+    handOverLock: (repoRoot: string, runId: string) => void;
+  };
+  /**
    * 2.1.64 (M55 `7bo43wak`): the process-level source of `run-tools` — the
    * runner hosts (the M54 supervisor's in-process read, with names), read per
    * call. 2.1.121 (M28 `dadc3w49`): `get_run` reads the repository's one
@@ -643,6 +658,14 @@ export interface ProjectContext {
    */
   workflowRunsAgentChannel?: WorkflowRunsAgentChannel;
   /**
+   * 2.2.43 (M66 `4x1gaif3`, `vzidc3ls`): the context a head of the start
+   * queue of THIS project starts in — the project of its run and the loop's
+   * deps of a start here (the dequeue sets its own hand-over). Read by the
+   * workspace's dequeue only from a READY context. Absent without a root of
+   * the `workflow-runs` kind.
+   */
+  workflowDequeueContext?: () => WorkflowDequeueContext;
+  /**
    * 2.1.161 (M66 `stke4n4t`, endpoint `get-api-workspace-workflow-runs`): where
    * the local runs of THIS project are read — its root of the `workflow-runs`
    * kind, its description reader and commit repositories, its thread store —
@@ -731,7 +754,9 @@ async function buildInner(
   const activeAdapters = new Map<string, ActiveAdapter>();
   const pendingInputs = new Map<string, PendingInput>();
 
-  const skillRegistry = SkillRegistry.load(findSkillsRoots(cwd));
+  // M37 `m15disc1`: the registry scans no directory — its own source is `plugin`;
+  // `project-rooted`, `project-exposed` and `host` register themselves below.
+  const skillRegistry = SkillRegistry.load();
   // 0.2.8: config migrations belong to project ACTIVATION. The server's cache
   // runs the activation (`activateProject`) right before this build; the build
   // keeps its own idempotent pass so a context built by any other caller never
@@ -2254,7 +2279,7 @@ async function buildInner(
    * read-only refusal: a slug outside this project's `skills` root that the
    * registry resolves to an exposed project is read-only here — a
    * `project-rooted` package of that slug outranks it and is writable.
-   * 2.1.99: shared by `spec-skill-tools` and the M22 local save (`ix972143`).
+   * 2.2.43: used by `spec-skill-tools` (the M22 local save is gone).
    */
   const skillsRootFacade = () => {
     const root = rootRegistry.byKind(SKILLS_ROOT_KIND)[0];
@@ -2290,9 +2315,6 @@ async function buildInner(
           readyName: (id) => deps.projectStates?.readyName(id) ?? null,
           readyReleaseCount: (id) => deps.projectStates?.readyReleaseCount?.(id) ?? null,
         }),
-        // 2.1.99 (M22 `ix972143`): the local save writes through the M52 facade.
-        skillsRoot: skillsRootFacade,
-        skillReadOnlyReason,
       }),
     );
   }
@@ -2602,6 +2624,7 @@ async function buildInner(
    * runs of another project through its ready context (the dispatch variant).
    */
   let workflowRunsAgentChannel: WorkflowRunsAgentChannel | undefined;
+  let workflowDequeueContext: (() => WorkflowDequeueContext) | undefined;
   const dispatchTools: DispatchToolsFactory | undefined = deps.workflowDispatch
     ? {
         build: (threadId: string, turnPlanMode: boolean, turn?: DispatchToolsTurn) =>
@@ -2947,6 +2970,18 @@ async function buildInner(
       // `stop_workflow`: the turn in progress of the run's sub-thread is aborted.
       abortSubThreadTurns: (workflowThreadId) => abortChildTurns(activeAdapters, pendingInputs, workflowThreadId),
       log: (message, err) => console.warn(`[workflow] ${message}`, err ?? ''),
+      // 2.2.43 (M66 `be15nmos`, `cghmo2ps`): the start queue and the hand-over of the lock to its head.
+      ...(deps.workflowQueue
+        ? {
+            queue: {
+              store: deps.workflowQueue.store,
+              ...(deps.workflowDispatch
+                ? { onQueued: (queued) => deps.workflowDispatch!.onQueued(projectId, queued, dispatcher) }
+                : {}),
+            },
+            handOverLock: deps.workflowQueue.handOverLock,
+          }
+        : {}),
       ...(deps.workflowDispatch
         ? {
             checkAdmitted: ({ id, start }) => deps.workflowDispatch!.checkAdmitted(projectId, id, start, dispatcher),
@@ -2957,10 +2992,14 @@ async function buildInner(
           }
         : {}),
     });
+    // 2.2.43 (M66 `4x1gaif3`): a head of the start queue of this project starts here, without a dispatcher.
+    workflowDequeueContext = () => ({ project: workflowProject, loopDeps: workflowLoopDeps() });
     workflowRunsSource = {
       runsRoot: workflowRunsRootOfProject,
       project: workflowProject,
       workflowThreadOf: (runPath) => chatService.findWorkflowThreadByRunPath(runPath),
+      // 2.2.43 (M66 `hh5isgym`): the workspace's list reads this project's queue entries in its context.
+      ...(deps.workflowQueue ? { queue: { store: deps.workflowQueue.store, projectId } } : {}),
     };
     router.use(
       '/workflow-runs',
@@ -3000,6 +3039,18 @@ async function buildInner(
             }
           : {}),
         start: (request) => startWorkflowRun(workflowProject, request, workflowLoopDeps()),
+        // 2.2.43 (M66 `ewp8o2w6`): `POST /:id/stop` cancels a live queue entry; its dispatcher hears `not-started`.
+        ...(deps.workflowQueue
+          ? {
+              queue: {
+                store: deps.workflowQueue.store,
+                projectId,
+                ...(deps.workflowDispatch
+                  ? { onCancelled: (entry: { id: number }) => void deps.workflowDispatch!.onQueueExit(entry) }
+                  : {}),
+              },
+            }
+          : {}),
       }),
     );
     // 2.1.193 (M66 `vk0kul02`): the runs of this project as `dispatch-tools` acts on them.
@@ -3011,6 +3062,10 @@ async function buildInner(
         project: workflowProject,
         start: (request, dispatcher) => startWorkflowRun(workflowProject, request, workflowLoopDeps(dispatcher)),
         dispatch: workflowDispatch,
+        // 2.2.43 (M66 `ewp8o2w6`): `stop_workflow` cancels a live queue entry; its dispatcher hears `not-started`.
+        ...(deps.workflowQueue
+          ? { queue: { store: deps.workflowQueue.store, onCancelled: (entry) => void workflowDispatch.onQueueExit(entry) } }
+          : {}),
       });
     }
     // 2.1.139 (M66 `zr4pu38c`, `wkck84tf`, endpoint `get-api-workflow-run-locks`):
@@ -3018,11 +3073,13 @@ async function buildInner(
     // lock is (`repoRootFor`), its file found in the `workflow-runs` root of this
     // project first, then of the workspace's other projects of that repository
     // (their system root, at its fixed directory), its thread in the context of
-    // the project it runs in.
+    // the project it runs in. 2.2.43 (`wp4y2d40`): the head in dequeue without
+    // a run file is read from its live entry in the start-queue store.
     router.use(
       '/workflow-run-locks',
       workflowRunLocksRouter({
         repoRoots: () => [workflowProject.repoRootFor('spec'), workflowProject.repoRootFor('code')],
+        ...(deps.workflowQueue ? { queue: deps.workflowQueue.store } : {}),
         projects: () => [
           {
             projectId,
@@ -3567,6 +3624,8 @@ async function buildInner(
     workflowThreadOf: (runPath: string) => chatService.findWorkflowThreadByRunPath(runPath),
     // 2.1.193 (M66 `vk0kul02`): this project's runs, for `dispatch-tools` of any project's turn.
     ...(workflowRunsAgentChannel ? { workflowRunsAgentChannel } : {}),
+    // 2.2.43 (M66 `vzidc3ls`): where a head of this project's start queue starts, for the workspace's dequeue.
+    ...(workflowDequeueContext ? { workflowDequeueContext } : {}),
     // 2.1.161 (endpoint `get-api-workspace-workflow-runs`): this project's local runs, for the workspace's list.
     ...(workflowRunsSource ? { workflowRunsSource } : {}),
     // 2.1.167 (M31 `bblc0pf2`): the executor the read tools of this project's turns share.

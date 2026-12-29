@@ -13,12 +13,18 @@ import type { McpInventoryEntry, PromptBlock } from '../types.js';
  * It does not depend on the runner-host registry. 2.2.18: the cell reaches a
  * turn through the `chat` row's `others` where the project type's mode toward
  * others lets it (an Agent project), so the block follows that turn.
+ * 2.2.43 (M66 `k9z3melm`): points 2–4 — a dispatch to a busy repository is
+ * queued, a queued run may fail to start (a message says why), and
+ * `stop_workflow` drops a queued run.
  */
 export const WORKFLOW_DISPATCH_BLOCK = [
   '<workflow_dispatch>',
   'run_workflow, stop_workflow and get_run_overview of dispatch-tools start, resume, answer, stop and read workflow runs in the projects of this workspace, on this machine.',
   '',
   '  - A dispatch returns at once, as soon as the run is accepted. Do not wait for the run, and do not poll get_run_overview or get_run.',
+  '  - If the repository is busy with another run, your run is queued and starts by itself when it frees up; it comes back to this thread the usual way.',
+  '  - A queued run may fail to start — then a message says why.',
+  '  - To drop a queued run, call `stop_workflow` with its `runId`.',
   '  - Every waiting and every end of a run you dispatched, local or Remote Run, comes back to this thread as a message starting with "Run update".',
   '  - On such a message, answer the run yourself, with run_workflow and runId plus answer for a local run, or with run_remote and fromRunId plus instruction for a Remote Run; or act on its result; or ask the user in this thread when the decision is theirs.',
   '  - You resume, answer and stop only runs dispatched from this project.',

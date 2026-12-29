@@ -217,11 +217,10 @@ export function externalSkillsMetadata(currentCapabilities: { has(name: string):
 }
 
 /**
- * 0.1.104 M22 — pure content builder shared by `c4s install-skills` (CLI,
- * writes to disk), `GET /api/external-skills/bundle` (HTTP, packs into a
- * ZIP in memory) and — 2.1.99 (M22 `xu6wkpw8`) — the local save
- * `POST /api/external-skills/local` (writes it into the project's `skills`
- * root through the M52 facade, `local-save.ts`). No disk writes, no side effects — replaces the old
+ * 0.1.104 M22 — pure content builder, the shared core of the TWO roads
+ * (2.2.43, M22 `jzjv9s55`): `c4s install-skills` (CLI, writes to disk) and
+ * `GET /api/external-skills/bundle` (HTTP, packs into a ZIP in memory).
+ * No disk writes, no side effects — replaces the old
  * `ensureExternalSkills` bootstrap hook, which wrote unconditionally into
  * `.claude4spec/skills/` on every project activation/config change.
  */

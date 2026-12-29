@@ -140,7 +140,7 @@ describe('openThreadAndRunTurn with a delegation marker (M05 nue74ncb)', () => {
       cwd: dir,
       roots: [],
       capabilities: new Set(['sources', 'commands', 'briefs']),
-      contextTypes: ['code_reader', 'brief_implementation'],
+      contextTypes: ['codebase_chat', 'code_reader', 'brief_implementation'],
     }) as unknown as AgentTurnDeps;
 
   const ok: ServerTurnRunner = async (_deps, input) => {
@@ -162,7 +162,8 @@ describe('openThreadAndRunTurn with a delegation marker (M05 nue74ncb)', () => {
   it('[ac:ac-funkcja-otworz-watek-i-uruchom-ture-w] the marker is written to delegated_by of the founded thread, a top-level thread', async () => {
     const result = await openThreadAndRunTurn(
       deps(),
-      { thread: { contextType: 'code_reader', delegatedBy: MARKER }, prompt: 'do the work', disableBackgroundTasks: true },
+      // `codebase_chat` opens a new thread (`domyślny`); `code_reader` is a consultation value only (2.2.18).
+      { thread: { contextType: 'codebase_chat', delegatedBy: MARKER }, prompt: 'do the work', disableBackgroundTasks: true },
       ok,
     );
     expect(result.outcome).toEqual({ status: 'completed' });
@@ -249,6 +250,7 @@ describe('migration of the old delegations onto the marker (076, M05 woc2expg)',
       '077_chat_dispatch_event',
       '078_chat_thread_delegated_by_repair',
       '079_chat_thread_listed_at_index_agent_only',
+      '080_workflow_run_queue_payload',
     ]);
 
     const after = db.prepare(`SELECT * FROM chat_thread WHERE id = 'banka'`).get() as Record<string, unknown>;

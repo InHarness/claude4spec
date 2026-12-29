@@ -200,6 +200,41 @@ export const WORKSPACE_MIGRATIONS: readonly WorkspaceMigration[] = [
       ALTER TABLE remote_run_outcome ADD COLUMN progress_at TEXT;
     `,
   },
+  {
+    // 2.2.43 (M66 `666gobpq`, `be15nmos`, database-table
+    // `workflow-run-queue-entry`): the register of the start queue. In the
+    // workspace DB: entries of several projects of one repository need one
+    // order that outlives a restart. Ids and markers only, no project data
+    // (the payload lives in the run project's slot DB,
+    // `workflow_run_queue_payload`). PK `id INTEGER AUTOINCREMENT` — the
+    // admission order is the FIFO order, and an id that is never reused is part
+    // of the `not-started` event key. `kind` (`start` | `resume`) and `exit`
+    // (`refused` | `cancelled`) validated in the application, no SQL CHECK;
+    // `exit IS NULL` = a live entry, set = the trace of an exit without start.
+    // The partial unique index keeps at most one live entry per run; the
+    // (`exit`, `id`) index serves the FIFO scan of live entries. No FK. Audit
+    // columns `created_at` and `updated_at` (`exit`, `exited_at` and
+    // `delivered_at` change in place).
+    version: '010_workflow_run_queue_entry',
+    sql: `
+      CREATE TABLE IF NOT EXISTS workflow_run_queue_entry (
+        id                  INTEGER PRIMARY KEY AUTOINCREMENT,
+        run_project_id      TEXT NOT NULL,
+        run_id              TEXT NOT NULL,
+        workflow_project_id TEXT,
+        kind                TEXT NOT NULL,
+        exit                TEXT,
+        exited_at           TEXT,
+        delivered_at        TEXT,
+        created_at          TEXT NOT NULL DEFAULT (datetime('now')),
+        updated_at          TEXT NOT NULL DEFAULT (datetime('now'))
+      );
+      CREATE UNIQUE INDEX IF NOT EXISTS uq_workflow_run_queue_entry_run_project_id_run_id
+        ON workflow_run_queue_entry (run_project_id, run_id) WHERE exit IS NULL;
+      CREATE INDEX IF NOT EXISTS idx_workflow_run_queue_entry_exit_id
+        ON workflow_run_queue_entry (exit, id);
+    `,
+  },
 ];
 
 /**

@@ -24,23 +24,45 @@
  *  - `done` — the commit range of the run and its report.
  *
  * A refused resume is a toast with the route's own (English) message.
+ *
+ * 2.2.43 (M66 L5 „Sloty”, `hh5isgym`, `5mi1wft5`):
+ *  - `deferred` — the run waits in the repository's start queue: the page
+ *    shows „Queued · {ahead} ahead” and „Resume” is inactive;
+ *  - a run with a queue trace shows the refusal's code and message, or
+ *    „Cancelled” (`not-started`);
+ *  - a new start in `deferred` or `not-started` has no file: the detail is
+ *    only its header ({@link isWorkflowRunQueuedDetail}), so the page has no
+ *    instance tree, no decisions and no report;
+ *  - a resume refused with `WORKFLOW_RUNNING` is a toast with the action
+ *    „Queue”, which repeats the request with `queue: true`.
  */
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useNavigate } from '@tanstack/react-router';
 import { ArrowLeft, MessageSquare, Workflow } from 'lucide-react';
-import type { WorkflowRunDetail, WorkflowRunReportView } from '../../../shared/workflow-runs.js';
+import type {
+  WorkflowRunDetail,
+  WorkflowRunQueueExitTrace,
+  WorkflowRunQueuePosition,
+  WorkflowRunQueuedDetail,
+  WorkflowRunReportView,
+  WorkflowRunStartRequest,
+  WorkflowRunState,
+} from '../../../shared/workflow-runs.js';
 import { useChatStore } from '../../state/chat.js';
 import { useOptionalThreadListContext } from '../../chat/ThreadListContext.js';
 import { ApiError } from '../../lib/api-core.js';
 import {
-  WORKFLOW_RUN_DETAIL_PREFIX,
-  WORKFLOW_RUNS_LIST_PREFIX,
+  QUEUE_ACTION_LABEL,
   WORKFLOW_RUNS_ROOT_ID,
-  WORKSPACE_WORKFLOW_RUNS_PREFIX,
+  invalidateWorkflowRunQueries,
+  isWorkflowRunQueuedDetail,
+  isWorkflowRunningRefusal,
+  queuedWorkflowRunStart,
   workflowRunFilePath,
   workflowRunQueryKey,
   workflowRunsApi,
+  workflowRunsPollInterval,
 } from '../../lib/workflow-runs-api.js';
 import { toast } from '../../ui/events.js';
 import { Badge } from '../../host-ui-kit/actions/Badge.js';
@@ -50,11 +72,27 @@ import { LoadingState } from '../../host-ui-kit/actions/LoadingState.js';
 import { WorkflowRunStateBadge, workflowInputLabel } from './WorkflowRunsList.js';
 import { workflowWaitingReasonLabel } from './workflow-run-labels.js';
 import { WorkflowInstanceTree } from './WorkflowInstanceTree.js';
+import { queuedAheadLabel, workflowRunQueueExitTooltip } from './WorkspaceWorkflowRunsTab.js';
 
 /** The message a refused start shows in its toast: the route's own words. */
 export function workflowStartRefusalMessage(err: unknown): string {
   if (err instanceof ApiError) return err.message;
   return err instanceof Error ? err.message : String(err);
+}
+
+/**
+ * 2.2.43 (M66 L5 „Sloty”, `hh5isgym`, `5mi1wft5`): the queue line of a local
+ * run — „Queued · {ahead} ahead” for a `deferred` run with its position;
+ * with a trace, the trace's words by the same rule as the lists
+ * ({@link workflowRunQueueExitTooltip}); `null` otherwise.
+ */
+export function workflowRunQueueLine(run: {
+  state?: WorkflowRunState | string;
+  queuePosition?: WorkflowRunQueuePosition;
+  queueExit?: WorkflowRunQueueExitTrace;
+}): string | null {
+  if (run.state === 'deferred' && run.queuePosition) return queuedAheadLabel(run.queuePosition.ahead);
+  return workflowRunQueueExitTooltip(run.state, run.queueExit) ?? null;
 }
 
 /**
@@ -86,28 +124,38 @@ export function useOpenWorkflowThread(): (threadId: string) => void {
  * with `{ id }`): invalidates `['workflow-run']`, `['workflow-runs']` and
  * (2.1.161) `['workspace-workflow-runs']` right after the route answers, and re-reads the agent panel's thread list (a resume
  * may found the run's workflow thread anew); a refusal is a toast with the
- * route's (English) message.
+ * route's (English) message. 2.2.43 (M66 L5 „Sloty”): a refusal
+ * `WORKFLOW_RUNNING` carries the toast action „Queue”, which repeats the
+ * request with `queue: true` (and invalidates the same prefixes).
  */
 export function useResumeWorkflowRun(): { resume: (id: string) => Promise<void>; resuming: string | null } {
   const qc = useQueryClient();
   const threadList = useOptionalThreadListContext();
   const [resuming, setResuming] = useState<string | null>(null);
-  async function resume(id: string) {
-    if (resuming) return;
-    setResuming(id);
+  const busy = useRef(false);
+  async function send(body: Extract<WorkflowRunStartRequest, { id: string }>) {
+    if (busy.current) return;
+    busy.current = true;
+    setResuming(body.id);
     try {
-      await workflowRunsApi.start({ id });
+      await workflowRunsApi.start(body);
       void threadList?.refresh();
     } catch (err) {
-      toast.error(workflowStartRefusalMessage(err));
+      if (!body.queue && isWorkflowRunningRefusal(err)) {
+        toast.error(workflowStartRefusalMessage(err), {
+          label: QUEUE_ACTION_LABEL,
+          onClick: () => void send(queuedWorkflowRunStart(body)),
+        });
+      } else {
+        toast.error(workflowStartRefusalMessage(err));
+      }
     } finally {
+      busy.current = false;
       setResuming(null);
-      void qc.invalidateQueries({ queryKey: [...WORKFLOW_RUN_DETAIL_PREFIX] });
-      void qc.invalidateQueries({ queryKey: [...WORKFLOW_RUNS_LIST_PREFIX] });
-      void qc.invalidateQueries({ queryKey: [...WORKSPACE_WORKFLOW_RUNS_PREFIX] });
+      invalidateWorkflowRunQueries(qc);
     }
   }
-  return { resume, resuming };
+  return { resume: (id: string) => send({ id }), resuming };
 }
 
 export function WorkflowRunPage({ id }: { id: string }) {
@@ -117,9 +165,11 @@ export function WorkflowRunPage({ id }: { id: string }) {
   const detail = useQuery({
     queryKey: workflowRunQueryKey(WORKFLOW_RUNS_ROOT_ID, workflowRunFilePath(id)),
     queryFn: () => workflowRunsApi.get(id),
+    // 2.2.43 (M66 L5 „Stan”): `deferred → not-started` writes no file — only polling sees it.
+    refetchInterval: (query) => workflowRunsPollInterval(query.state.data),
     retry: false,
   });
-  const threadId = detail.data?.threadId ?? null;
+  const threadId = detail.data && !isWorkflowRunQueuedDetail(detail.data) ? (detail.data.threadId ?? null) : null;
 
   let body;
   if (detail.isPending) {
@@ -139,11 +189,31 @@ export function WorkflowRunPage({ id }: { id: string }) {
         />
       </div>
     );
-  } else {
+  } else if (isWorkflowRunQueuedDetail(detail.data)) {
+    // 2.2.43: a new start without a file — no instance tree, no decisions, no report.
     const d = detail.data;
     body = (
+      <div data-workflow-run-page-state={d.state} data-workflow-run-fileless="">
+        <QueueControls detail={d} />
+      </div>
+    );
+  } else {
+    const d = detail.data;
+    const queueLine = workflowRunQueueLine(d);
+    body = (
       <div data-workflow-run-page-state={d.state}>
-        <Controls detail={d} sending={resuming != null} onResume={() => void resume(d.id)} />
+        {d.state === 'deferred' ? (
+          <QueueControls detail={d} />
+        ) : (
+          <>
+            <Controls detail={d} sending={resuming != null} onResume={() => void resume(d.id)} />
+            {queueLine && (
+              <div data-workflow-run-queue-exit={d.queueExit?.exit} className="mt-2 text-[12.5px] font-mono" style={{ color: 'var(--c-muted)' }}>
+                {queueLine}
+              </div>
+            )}
+          </>
+        )}
         {d.report && <Report report={d.report} />}
         <DecisionLog detail={d} />
         <div data-workflow-run-tree className="mt-6">
@@ -170,7 +240,7 @@ export function WorkflowRunPage({ id }: { id: string }) {
         {detail.data && (
           <span data-workflow-run-input className="text-[12px]" style={{ color: 'var(--c-muted)' }}>
             {detail.data.workflowProject}
-            {detail.data.draft ? ' · Draft' : ''} · {workflowInputLabel(detail.data.input)}
+            {'draft' in detail.data && detail.data.draft ? ' · Draft' : ''} · {workflowInputLabel(detail.data.input)}
           </span>
         )}
         <span className="flex-1" />
@@ -185,6 +255,35 @@ export function WorkflowRunPage({ id }: { id: string }) {
           {body}
         </div>
       </div>
+    </div>
+  );
+}
+
+/**
+ * 2.2.43 (M66 L5 „Sloty”): the controls of a run in the start queue or of a
+ * new start's exit trace — the queue line („Queued · {ahead} ahead”, the
+ * refusal's code and message, or „Cancelled”); at `deferred` „Resume” stands
+ * inactive.
+ */
+function QueueControls({ detail }: { detail: WorkflowRunDetail | WorkflowRunQueuedDetail }) {
+  const line = workflowRunQueueLine(detail);
+  return (
+    <div
+      data-workflow-run-queue={detail.state}
+      data-workflow-run-queue-exit={detail.queueExit?.exit}
+      className="flex items-center gap-3 text-[13px]"
+      style={{ color: 'var(--c-muted)' }}
+    >
+      {line && (
+        <span data-workflow-run-queue-line className="font-mono">
+          {line}
+        </span>
+      )}
+      {detail.state === 'deferred' && (
+        <span data-workflow-run-resume>
+          <ActionButton label="Resume" disabled title="The run waits in the start queue." />
+        </span>
+      )}
     </div>
   );
 }
@@ -258,6 +357,9 @@ function Controls({
         </div>
       );
     }
+    default:
+      // `deferred` and `not-started` have their own controls ({@link QueueControls}).
+      return null;
   }
 }
 

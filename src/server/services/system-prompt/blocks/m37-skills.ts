@@ -22,7 +22,8 @@ import type { BindingSkill } from '../../skill-registry.js';
  * The two prohibitions — never `Skill()`, never `Read` — are about tools this
  * block does not own, so they cannot live in `load_skill_file`'s own description.
  * The SDK still discovers skills of its own through `settingSources`
- * (`.claude/skills`, `~/.claude/skills`), a second channel to the same concept
+ * (`.claude/skills`, `~/.claude/skills`) — a world outside the M37 registry,
+ * which no source of the registry reads: a second channel to the same concept
  * that reaches a different set of documents.
  *
  * ## Three layers of the block on native `Skill()` (2.2.41, M37 `1qv5jepp`, `dwz4slxh`)

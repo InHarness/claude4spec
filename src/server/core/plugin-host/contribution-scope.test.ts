@@ -172,7 +172,7 @@ describe('contribution-scope — an omitted contextTypes is the declared set, no
   it('[entity:m33-requires-m13] the plugin skill source scopes an omitted entry by the declared Host API version\'s set', () => {
     const plugins = new PluginRegistryImpl();
     plugins.registerPlugin(manifest('@acme/open', { skills: [skill({ slug: 'open' })] }));
-    const skills = SkillRegistry.load([], { rescanTtlMs: 0 });
+    const skills = SkillRegistry.load({ rescanTtlMs: 0 });
     fanPluginSkills(skills, plugins);
 
     const meta = skills.list().find((s) => s.slug === 'open')!;
@@ -189,7 +189,7 @@ describe('contribution-scope — an omitted contextTypes is the declared set, no
   it('[ac:ac-wklad-skillowy-koperty-z-contexttypes] a skill contribution with `contextTypes: []` is a listing entry in no value — an empty list is not an omitted one', () => {
     const plugins = new PluginRegistryImpl();
     plugins.registerPlugin(manifest('@acme/nowhere', { skills: [skill({ slug: 'nowhere', contextTypes: [] })] }));
-    const skills = SkillRegistry.load([], { rescanTtlMs: 0 });
+    const skills = SkillRegistry.load({ rescanTtlMs: 0 });
     fanPluginSkills(skills, plugins);
 
     expect(skills.list().find((s) => s.slug === 'nowhere')!.contextTypes).toEqual([]);

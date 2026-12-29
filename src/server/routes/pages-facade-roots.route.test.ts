@@ -469,9 +469,7 @@ describe('2.1.9 — a write through the `skills` root facade is visible to the v
    */
   async function skillsRig() {
     const r = await rig();
-    const registry = SkillRegistry.load([
-      { dir: path.join(r.cwd, '.claude', 'skills'), source: 'user', registration: 'user-project' },
-    ]);
+    const registry = SkillRegistry.load();
     registerProjectRootedSkills(registry, r.registry, r.cwd);
     const resolver = new SkillResolver(registry, r.cwd);
     const nextThreadListing = () => resolver.resolveForContext('chat', { writingStyle: null }).listing;

@@ -55,7 +55,7 @@ describe('the layered-vertical-slices package carries the `Domain` section contr
   }
 
   beforeAll(() => {
-    const registry = SkillRegistry.load([]);
+    const registry = SkillRegistry.load();
     for (const style of manifest.contributes.writingStyles ?? []) {
       registry.addPluginSkill(validateWritingStyle(style));
     }

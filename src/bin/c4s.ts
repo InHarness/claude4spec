@@ -409,7 +409,7 @@ Plans (M10 — server-delegating; the one plan command, the rest are agent/UI op
 
 Workflow runs (M66 — server-delegating; the engine's start and stop, shared by every workflow):
   run-workflow <workflow> <artefakt> [--input-project <id>] [--set <key=value>]...
-               [--draft | --release-sha <sha>] [--new]
+               [--draft | --release-sha <sha>] [--new] [--queue]
                [--wait [--handoff <file>] [--progress-file <file>]]
                                     orders a new run of the Workflow project <workflow> over the
                                     input artifact <artefakt> (its project: --input-project, by
@@ -431,17 +431,26 @@ Workflow runs (M66 — server-delegating; the engine's start and stop, shared by
                                     Brief implementation (M65; a Codebase project with code-write):
                                     run-workflow brief-implementation <brief>, <brief> relative to
                                     the briefs root of the current (Codebase) project
-  run-workflow --resume <id> [--answer <text>]
+  run-workflow --resume <id> [--answer <text>] [--queue]
                [--wait [--handoff <file>] [--progress-file <file>]]
                                     resumes the run with the Workflow project, release, settings and
                                     draft mode of its run file (a run file of another
                                     $schemaVersion: WORKFLOW_RUN_UNSUPPORTED); --answer answers its
-                                    current waiting. Without
+                                    current waiting. --queue (also with --draft and --resume):
+                                    at a busy repository the start or resume is admitted to the
+                                    repository's start queue (state deferred, deferred: { ahead });
+                                    without it a busy repository is WORKFLOW_RUNNING. Without
                                     --wait it prints { id, state, threadId } (POST /api/workflow-runs
-                                    answers 202 before the loop's first step). --wait polls
-                                    GET /api/workflow-runs/:id until the state is not running and
-                                    prints the final report { outcome, id, summary, decisions,
-                                    conflicts, commits }; no turn wait limit bounds it. --handoff
+                                    answers 202 before the loop's first step); state is deferred
+                                    for a queued start, and threadId is absent for a queued new
+                                    start. --wait: Wait until the run is in a state other than
+                                    \`running\` and \`deferred\`, and return the final report
+                                    { outcome, id, summary, decisions, conflicts, commits }
+                                    (polls GET /api/workflow-runs/:id); no turn wait limit bounds
+                                    it. A queued start that left the queue without starting
+                                    (not-started) gives outcome failed with the refusal's code.
+                                    Example: run-workflow plan-execution plan.md --queue --wait.
+                                    --handoff
                                     writes the report to <file> in the runner's format, always: any
                                     error once --handoff is read writes outcome failed with code and
                                     message (id when the run exists). SIGTERM/SIGINT during --wait
@@ -462,9 +471,16 @@ Workflow runs (M66 — server-delegating; the engine's start and stop, shared by
                                     --progress-file without --wait
                                     → RUN_WORKFLOW_ARGS_CONFLICT
   stop-workflow <id>                stops the running run at the next checkpoint of its loop (it then
-                                    reads interrupted; resume with run-workflow --resume). A run
-                                    without a loop in process comes back unchanged. Prints
-                                    { id, state } — the state at the moment of the answer
+                                    reads interrupted; resume with run-workflow --resume), or
+                                    cancels its entry in the start queue. A run without a loop in
+                                    process comes back unchanged. Prints { id, state, cancelled?,
+                                    cancelTooLate? } — the state at the moment of the answer (also
+                                    deferred or not-started); cancelled: true when the queue entry
+                                    was cancelled (a new start then reads not-started, a resume
+                                    its file's state), cancelTooLate: true when the head of the
+                                    queue was already past its decided start (state deferred; the
+                                    run starts and stops at its first checkpoint). Example:
+                                    stop-workflow silnik-workflow-2
   run-remote --workflow <id> --artifact <artifact> [--set <key=value>]... [--new]
              [--host <id>] [--timeout <min>]
                                     orders a Remote Run of the workflow on a runner host (POST /api/runs

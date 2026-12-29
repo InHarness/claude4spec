@@ -19,7 +19,7 @@
  * a context, nor writes the config back.
  */
 
-import { DEFAULT_PROJECT_TYPE, normalizeSkillConfig, readConfig, type NormalizedSkillConfig } from '../config.js';
+import { DEFAULT_PROJECT_TYPE, normalizeSkillConfig, readConfig, type AccessConfig, type NormalizedSkillConfig } from '../config.js';
 import type { PeerProject } from '../services/system-prompt/types.js';
 import type { ProjectRecord } from './types.js';
 
@@ -66,6 +66,22 @@ export function readPeerSkillConfig(cwd: string): NormalizedSkillConfig | null {
     return normalizeSkillConfig(readConfig(cwd));
   } catch {
     return null;
+  }
+}
+
+/**
+ * 2.2.43 (M66 `4x1gaif3` step 3, M77 `3wkpfj2n`) — the peer's relation
+ * (`config.access`) as committed, or `undefined` when it has none or its config
+ * cannot be read: an unreadable project has no relation entry. The same
+ * sanctioned read as {@link readPeerConfigSummary}; the dequeue re-evaluates a
+ * dispatcher project's `workflow-runs:dispatch` on it without building the
+ * dispatcher's context.
+ */
+export function readPeerAccess(cwd: string): AccessConfig | undefined {
+  try {
+    return readConfig(cwd).access;
+  } catch {
+    return undefined;
   }
 }
 

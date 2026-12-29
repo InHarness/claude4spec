@@ -65,8 +65,8 @@ function stubDeps(overrides: Partial<ExternalSurfaceDeps> = {}): ExternalSurface
     briefService: {} as ExternalSurfaceDeps['briefService'],
     listProjects: () => ({ projects: [] }),
     workspaceName: 'default',
-    skillRegistry: SkillRegistry.load([]),
-    skillResolver: new SkillResolver(SkillRegistry.load([]), '/tmp/nonexistent-project'),
+    skillRegistry: SkillRegistry.load(),
+    skillResolver: new SkillResolver(SkillRegistry.load(), '/tmp/nonexistent-project'),
     projectId: 'proj-test',
     ...overrides,
   };

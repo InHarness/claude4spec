@@ -102,6 +102,7 @@ import {
   type WorkflowStopKind,
   type WorkflowInstancePath,
   type WorkflowRunFile,
+  type WorkflowRunState,
   type WorkflowStepPin,
 } from '../../shared/workflow-runs.js';
 import { CHECK_COMMAND_NOT_FOUND, runCheck as defaultRunCheck, type CheckRunResult, type RunCheckOptions } from './check-runner.js';
@@ -216,7 +217,8 @@ export interface WorkflowThreadPort {
   /**
    * M05 `64bwom2r`, M66 `wkck84tf`: the server function "mark workflow thread as
    * settled" — called once the run leaves `running` (`waiting`, `done` or
-   * `interrupted`), after the loop lock is released.
+   * `interrupted`): 2.2.43 (M66 `cghmo2ps`) after the commit and BEFORE the
+   * loop lock is released or handed over to the head of the start queue.
    */
   markSettled(threadId: string): void;
 }
@@ -263,13 +265,20 @@ export interface WorkflowLoopDeps extends WorkflowStartDeps {
    * the dispatcher of a new run, or the next `start_seq` of a resumed one,
    * here, so no transition of the run outruns the write and no refused start
    * leaves a row behind. A throw refuses the start and releases the lock.
+   * 2.2.43 (M66 `4x1gaif3` step 11): at a resume of a head in dequeue it runs
+   * first and answers `true` when the run's `start_seq` grew (it has an index
+   * row) — the live entry ends at once; otherwise (no row) it ends as the loop
+   * starts, so a failure before leaves the entry live.
    */
-  onAdmitted?: (admitted: { id: string; start: AdmittedWorkflowStart['start'] }) => void;
+  onAdmitted?: (admitted: { id: string; start: AdmittedWorkflowStart['start'] }) => boolean | void;
   /**
    * 2.1.193 (M66 `0inanmbo`): called every time the run leaves `running`
    * (`waiting`, `interrupted` or `done`) — after the commit, after the
-   * workflow thread is settled and after the loop lock is released, so the
-   * state read then is already derived. Its failure is logged, never thrown.
+   * workflow thread is settled and after the loop lock is released or (2.2.43,
+   * M66 `cghmo2ps`) handed over to the head of the start queue, so the state
+   * read then is already derived and an immediate resume of the dispatcher
+   * finds the repository busy and queues behind the head. Its failure is
+   * logged, never thrown.
    */
   onLeftRunning?: (run: { id: string; end: WorkflowRunEnd }) => void;
 }
@@ -333,10 +342,32 @@ export async function startWorkflowRun(
   const { repoRoot } = admitted.ctx;
   const id = admitted.file.id;
   const memory = deps.memory ?? WORKFLOW_LOOP_MEMORY;
+  // 2.2.43 (M66 `cghmo2ps`): every release of the lock — a refusal without a loop, or the
+  // loop's exit — hands it over to the head of the start queue, or releases it plainly.
+  // A failing hand-over never keeps the lock at a run that no longer runs: it is logged and
+  // the lock is released plainly (a no-op when the hand-over already moved it on).
+  const handOverLock = (): void => {
+    try {
+      (deps.handOverLock ?? releaseLoopLock)(repoRoot, id);
+    } catch (err) {
+      deps.log?.(`workflow run ${id}: the hand-over of the loop lock failed; releasing it`, err);
+      releaseLoopLock(repoRoot, id);
+    }
+  };
   let handedOver = false;
   try {
     deps.checkAdmitted?.({ id, start: admitted.start });
     const description = deps.describe ? await deps.describe(admitted.file) : admitted.description;
+    // 2.2.43 (M66 `4x1gaif3` step 11): a resume of a head in dequeue — its `start_seq` grows
+    // first and its live entry ends, then the workflow thread and the run. A run without an
+    // index row keeps its entry live until the loop starts.
+    const dequeuedResume = deps.dequeue && admitted.start !== 'new' ? deps.dequeue : null;
+    let entryEndsAtLoop = false;
+    if (dequeuedResume) {
+      const grewStartSeq = deps.onAdmitted?.({ id, start: admitted.start }) === true;
+      if (grewStartSeq) dequeuedResume.endEntry();
+      else entryEndsAtLoop = true;
+    }
     // Before the first node and before a new run's file is written: a failure here
     // ends the start with nothing written and the lock released.
     const threadId = ensureWorkflowThread(deps.workflowThreads, admitted);
@@ -349,33 +380,44 @@ export async function startWorkflowRun(
     // The file of a new run, or of an answer, is on disk before the start returns.
     await flushWrites(ctx);
     // M66 `1o5r047d`: the dispatch index is written last, before the first node.
-    deps.onAdmitted?.({ id, start: admitted.start });
+    if (!dequeuedResume) deps.onAdmitted?.({ id, start: admitted.start });
     memory.failures.delete(memory.key(repoRoot, id));
+    // M66 `4x1gaif3`: a resume without an index row ends its live entry as the loop starts.
+    if (entryEndsAtLoop) dequeuedResume!.endEntry();
     const ended = runLoop(ctx).then(async (loopEnd) => {
       const end = await settledWrites(ctx, loopEnd);
       if (end.state === 'interrupted' && !end.stopped) memory.failures.set(memory.key(repoRoot, id), end.error);
       return { end, report: await exitReport(ctx, end) };
     });
+    // 2.2.43 (M66 `cghmo2ps`, `wkck84tf`, `0inanmbo`): the exit of `running` in order — the
+    // commit (in the loop), the settle of the workflow thread, the hand-over of the lock to the
+    // head of the start queue (or its plain release), the delivery to the dispatcher.
     const run = ended
       .then((x) => x.end)
-      .finally(() => releaseLoopLock(repoRoot, id))
-      .then((end) => {
-        // M66 `wkck84tf`: the run left `running` — its workflow thread is settled
-        // (M05 `64bwom2r`). After the lock release, so the state read then is not `running`.
-        settleWorkflowThread(deps, threadId);
-        // M66 `0inanmbo`: the dispatcher of the run (if any) is told — after the
-        // commit, the settle and the lock release.
-        try {
-          deps.onLeftRunning?.({ id, end });
-        } catch (err) {
-          deps.log?.(`workflow run ${id}: the delivery to its dispatcher failed`, err);
-        }
-        return end;
-      });
+      .then(
+        (end) => {
+          // M66 `wkck84tf`: the run left `running` — its workflow thread is settled (M05 `64bwom2r`).
+          settleWorkflowThread(deps, threadId);
+          handOverLock();
+          // M66 `0inanmbo`: the dispatcher of the run (if any) is told — after the commit, the
+          // settle and the release or hand-over of the lock.
+          try {
+            deps.onLeftRunning?.({ id, end });
+          } catch (err) {
+            deps.log?.(`workflow run ${id}: the delivery to its dispatcher failed`, err);
+          }
+          return end;
+        },
+        (err: unknown) => {
+          handOverLock();
+          throw err;
+        },
+      );
     handedOver = true;
     return { id, path: workflowRunRelPath(id), rootId: admitted.runsRoot.rootId, threadId, run, report: ended.then((x) => x.report) };
   } finally {
-    if (!handedOver) releaseLoopLock(repoRoot, id);
+    // M66 `cghmo2ps`: a refusal that releases the lock without a loop hands it over too.
+    if (!handedOver) handOverLock();
   }
 }
 
@@ -422,7 +464,7 @@ export function refusedWorkflowStartReport(err: unknown): WorkflowRunReport {
 export async function workflowRunReportOf(
   description: WorkflowReportDescription | null,
   file: WorkflowRunFile,
-  state: 'done' | 'waiting' | 'interrupted',
+  state: Exclude<WorkflowRunState, 'running'>,
   repoRoot: string,
   memory: WorkflowLoopMemory = WORKFLOW_LOOP_MEMORY,
 ): Promise<WorkflowRunReport> {

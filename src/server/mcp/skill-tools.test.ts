@@ -6,7 +6,8 @@ import { operationClassOf } from '../operations/profiles.js';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import { buildSkillToolsServer, SKILL_TOOL_TEXT } from './skill-tools.js';
-import { SkillRegistry, SkillResolver, type SkillRoot } from '../services/skill-registry.js';
+import { SkillRegistry, SkillResolver, type SkillRegistryOptions } from '../services/skill-registry.js';
+import { ProjectRootedSkillSource } from '../services/project-rooted-skills.js';
 import { contextTypesFor } from '../services/chat-context.js';
 import type { ChatContextType } from '../../shared/entities.js';
 import { DEFAULT_BUDGET_CHARS } from '../discovery/budget.js';
@@ -27,7 +28,19 @@ describe('skill-tools — load_skill_file', () => {
   let tmp: string;
   let client: Client;
 
-  function writeSkill(slug: string, opts: { description?: string; scope?: string } = {}): SkillRoot {
+  /** A project `skills` root the fixtures write packages into. */
+  interface SkillsDir {
+    dir: string;
+  }
+
+  /** A registry with its own `plugin` source plus a `project-rooted` source per given `skills` root. */
+  function registryOf(roots: SkillsDir[], opts: SkillRegistryOptions = {}): SkillRegistry {
+    const registry = SkillRegistry.load(opts);
+    for (const root of roots) registry.registerSource(new ProjectRootedSkillSource(root.dir));
+    return registry;
+  }
+
+  function writeSkill(slug: string, opts: { description?: string; scope?: string } = {}): SkillsDir {
     const root = path.join(tmp, 'styles');
     const dir = path.join(root, slug);
     fs.mkdirSync(dir, { recursive: true });
@@ -35,7 +48,7 @@ describe('skill-tools — load_skill_file', () => {
       path.join(dir, 'SKILL.md'),
       `---\ntitle: ${slug}\ndescription: ${opts.description ?? `about ${slug}`}\nversion: 1\nlanguage: en\nscope: ${opts.scope ?? 'writing-style'}\n---\n# ${slug}\nthe body\n`,
     );
-    return { dir: root, source: 'user' };
+    return { dir: root };
   }
 
   async function mount(registry: SkillRegistry, opts: { external?: boolean; contextTypes?: ChatContextType[] } = {}) {
@@ -64,14 +77,14 @@ describe('skill-tools — load_skill_file', () => {
   });
 
   it('exposes exactly one operation when built for a turn (no resolver)', async () => {
-    await mount(SkillRegistry.load([]));
+    await mount(SkillRegistry.load());
     const { tools } = await client.listTools();
     expect(tools.map((t) => t.name)).toEqual(['load_skill_file']);
     expect(tools[0]!.annotations).toMatchObject({ readOnlyHint: true, idempotentHint: true });
   });
 
   it('0.2.99: adds list_skills only when handed a resolver (the external surface)', () => {
-    const registry = SkillRegistry.load([]);
+    const registry = SkillRegistry.load();
     const turn = buildSkillToolsServer(registry);
     const external = buildSkillToolsServer(registry, 'p', { resolver: new SkillResolver(registry, tmp) });
     expect(turn.tools.map((t) => t.name)).toEqual(['load_skill_file']);
@@ -84,7 +97,7 @@ describe('skill-tools — load_skill_file', () => {
       const dir = path.join(root.dir, 'house-style');
       fs.mkdirSync(path.join(dir, 'workflows'), { recursive: true });
       fs.writeFileSync(path.join(dir, 'workflows', 'brief.md'), 'one\ntwo\n');
-      await mount(SkillRegistry.load([root]));
+      await mount(registryOf([root]));
 
       const { isError, body } = await call({ slug: 'house-style' });
       expect(isError).toBe(false);
@@ -95,15 +108,17 @@ describe('skill-tools — load_skill_file', () => {
         scope: 'writing-style',
       });
       expect(body.content).toContain('the body');
-      // Frontmatter is `content`'s job to have stripped, not the reader's to skip.
-      expect(body.content).not.toContain('version: 1');
+      // A writable source (`project-rooted`) answers the RAW SKILL.md and its disk
+      // hash — the form and the value a write expects.
+      expect(body.content).toContain('version: 1');
+      expect(typeof body.hash).toBe('string');
       expect(body.files).toEqual([
         { path: 'workflows/brief.md', bytes: 8, lines: 2, isText: true },
       ]);
     });
 
     it('renders an empty manifest for a single-file skill, rather than omitting it', async () => {
-      await mount(SkillRegistry.load([writeSkill('house-style')]));
+      await mount(registryOf([writeSkill('house-style')]));
       const { body } = await call({ slug: 'house-style' });
       expect(body.files).toEqual([]);
     });
@@ -114,7 +129,7 @@ describe('skill-tools — load_skill_file', () => {
       // 0.2.66: a contextual skill is a package's contribution, and this one declares
       // `contextTypes: ['chat']` — so no `brief` turn lists it, and it opens there all
       // the same. The filter shapes the listing; it is not a gate on the reader.
-      const registry = SkillRegistry.load([writeSkill('house-style')]);
+      const registry = registryOf([writeSkill('house-style')]);
       registry.addPluginSkill({
         slug: 'unattached',
         title: 'unattached',
@@ -141,7 +156,7 @@ describe('skill-tools — load_skill_file', () => {
       const dir = path.join(root.dir, 'house-style');
       fs.mkdirSync(path.join(dir, 'workflows'), { recursive: true });
       fs.writeFileSync(path.join(dir, 'workflows', 'brief.md'), 'brief methodology');
-      await mount(SkillRegistry.load([root]));
+      await mount(registryOf([root]));
 
       const { isError, body } = await call({ slug: 'house-style', file: 'workflows/brief.md' });
       expect(isError).toBe(false);
@@ -154,7 +169,7 @@ describe('skill-tools — load_skill_file', () => {
       fs.mkdirSync(path.join(dir, 'workflows'), { recursive: true });
       fs.writeFileSync(path.join(dir, 'workflows', 'brief.md'), 'brief methodology');
       fs.writeFileSync(path.join(dir, 'workflows', 'patch.md'), 'patch methodology');
-      await mount(SkillRegistry.load([root]));
+      await mount(registryOf([root]));
 
       // The input carries an ADDRESS (slug, file) — the schema has no path-like field.
       const { tools } = await client.listTools();
@@ -178,13 +193,13 @@ describe('skill-tools — load_skill_file', () => {
 
     it('never puts a disk path in the payload — the address is (slug, file)', async () => {
       const root = writeSkill('house-style');
-      await mount(SkillRegistry.load([root]));
+      await mount(registryOf([root]));
       const opened = await call({ slug: 'house-style' });
       expect(JSON.stringify(opened.body)).not.toContain(tmp);
     });
 
     it('defaults `file` to SKILL.md, the one path every caller can guess', async () => {
-      await mount(SkillRegistry.load([writeSkill('house-style')]));
+      await mount(registryOf([writeSkill('house-style')]));
       const { isError, body } = await call({ slug: 'house-style', file: 'SKILL.md' });
       expect(isError).toBe(false);
       expect(body.path).toBe('SKILL.md');
@@ -196,7 +211,7 @@ describe('skill-tools — load_skill_file', () => {
       const dir = path.join(root.dir, 'house-style');
       fs.mkdirSync(path.join(dir, 'workflows'), { recursive: true });
       fs.writeFileSync(path.join(dir, 'workflows', 'brief.md'), 'x');
-      await mount(SkillRegistry.load([root]));
+      await mount(registryOf([root]));
 
       expect((await call({ slug: 'house-style', file: './workflows//brief.md' })).body.path).toBe(
         'workflows/brief.md',
@@ -208,7 +223,7 @@ describe('skill-tools — load_skill_file', () => {
     it('[ac:ac-slug-spoza-rejestru-m37-np-skill-z-cl] a slug outside the registry (reason "outside-registry") → SKILL_NOT_FOUND with the closest registry slugs', async () => {
       const root = writeSkill('house-style');
       writeSkill('house-rules');
-      await mount(SkillRegistry.load([root]));
+      await mount(registryOf([root]));
 
       // e.g. a harness skill the SDK discovers natively — no source of the registry delivers it.
       const { isError, body } = await call({ slug: 'house' });
@@ -227,7 +242,7 @@ describe('skill-tools — load_skill_file', () => {
       fs.mkdirSync(path.join(dir, 'workflows'), { recursive: true });
       fs.writeFileSync(path.join(dir, 'workflows', 'brief.md'), 'x');
       fs.writeFileSync(path.join(dir, 'NOTES.md'), 'y');
-      await mount(SkillRegistry.load([root]));
+      await mount(registryOf([root]));
 
       const { isError, body } = await call({ slug: 'house-style', file: 'workflows/patch.md' });
       expect(isError).toBe(true);
@@ -243,7 +258,7 @@ describe('skill-tools — load_skill_file', () => {
         // path the manifest never listed.
         const root = writeSkill('house-style');
         fs.writeFileSync(path.join(root.dir, 'house-style', 'NOTES.md'), 'y');
-        await mount(SkillRegistry.load([root]));
+        await mount(registryOf([root]));
 
         const { isError, body } = await call({ slug: 'house-style', file });
         expect(isError).toBe(true);
@@ -261,7 +276,7 @@ describe('skill-tools — load_skill_file', () => {
     ])('[ac:ac-file-zawierajacy-bedacy-sciezka-absol] INVALID_ARGUMENT for %s, with the canonical shape — nothing outside the package served', async (_label, file) => {
       // Refused BEFORE existence: the shape is wrong and will stay wrong, where
       // SKILL_FILE_NOT_FOUND would have said "this package merely lacks it".
-      await mount(SkillRegistry.load([writeSkill('house-style')]));
+      await mount(registryOf([writeSkill('house-style')]));
       const { isError, body } = await call({ slug: 'house-style', file });
       expect(isError).toBe(true);
       expect(body.code).toBe('INVALID_ARGUMENT');
@@ -275,7 +290,7 @@ describe('skill-tools — load_skill_file', () => {
       const root = writeSkill('house-style');
       const dir = path.join(root.dir, 'house-style');
       fs.writeFileSync(path.join(dir, 'diagram.png'), Buffer.from([0x89, 0x50, 0x00, 0x01]));
-      await mount(SkillRegistry.load([root]));
+      await mount(registryOf([root]));
 
       // Predictable, not surprising: it was `isText: false` on the way in.
       const opened = await call({ slug: 'house-style' });
@@ -293,7 +308,7 @@ describe('skill-tools — load_skill_file', () => {
     fs.mkdirSync(path.join(dir, 'workflows'), { recursive: true });
     const huge = 'x'.repeat(DEFAULT_BUDGET_CHARS + 500);
     fs.writeFileSync(path.join(dir, 'workflows', 'brief.md'), huge);
-    await mount(SkillRegistry.load([root]));
+    await mount(registryOf([root]));
 
     const { isError, body } = await call({ slug: 'house-style', file: 'workflows/brief.md' });
     expect(isError).toBe(false);
@@ -343,7 +358,7 @@ describe('skill-tools — load_skill_file', () => {
   }
 
   /** A `house-style` package with a text subfile, a binary one and one past the budget. */
-  function writeLogicPackage(): SkillRoot {
+  function writeLogicPackage(): SkillsDir {
     const root = writeSkill('house-style');
     const dir = path.join(root.dir, 'house-style');
     fs.mkdirSync(path.join(dir, 'workflows'), { recursive: true });
@@ -354,17 +369,18 @@ describe('skill-tools — load_skill_file', () => {
   }
 
   it('[entity:skill-tools-load-skill-file] skill-tools · load_skill_file: name, description, slug (required) and file (optional, defaults to SKILL.md) as the record states them, readOnly + idempotent hints; opening answers slug/title/description/scope/source/content/files (hash only from a writable source), a file read answers slug/path/content; refusals SKILL_NOT_FOUND / INVALID_ARGUMENT / SKILL_FILE_NOT_FOUND / NOT_TEXT, content cut at 50 000 characters', async () => {
-    const turn = buildSkillToolsServer(SkillRegistry.load([]));
+    const turn = buildSkillToolsServer(SkillRegistry.load());
     expectToolMatchesToolRecord(
       turn.tools.find((t) => t.name === 'load_skill_file'),
       SKILL_TOOL_RECORDS['skill-tools-load-skill-file']!,
     );
     expect(turn.tools.map((t) => t.name)).toEqual(['load_skill_file']);
 
-    await mount(SkillRegistry.load([writeLogicPackage()]));
+    await mount(registryOf([writeLogicPackage()]));
     const opened = await call({ slug: 'house-style' });
-    expect(Object.keys(opened.body).sort()).toEqual(['content', 'description', 'files', 'scope', 'slug', 'source', 'title']);
-    expect(opened.body.source).toBe('user');
+    // `project-rooted` is writable, so its opening carries the disk `hash`.
+    expect(Object.keys(opened.body).sort()).toEqual(['content', 'description', 'files', 'hash', 'scope', 'slug', 'source', 'title']);
+    expect(opened.body.source).toBe('project-rooted');
     expect(opened.body.files).toContainEqual({ path: 'workflows/brief.md', bytes: 2, lines: 1, isText: true });
     const sub = await call({ slug: 'house-style', file: 'workflows/brief.md' });
     expect(Object.keys(sub.body).sort()).toEqual(['content', 'path', 'slug']);
@@ -373,7 +389,7 @@ describe('skill-tools — load_skill_file', () => {
   });
 
   it('[entity:c4s-reader-load-skill-file] c4s-reader · load_skill_file: name, description (points at list_skills), slug (required) and file (optional, defaults to SKILL.md) as the record states them, readOnly + idempotent hints; the same answers and refusals as the turn rendering, content cut at 50 000 characters', async () => {
-    const registry = SkillRegistry.load([writeLogicPackage()]);
+    const registry = registryOf([writeLogicPackage()]);
     const external = buildSkillToolsServer(registry, 'p', { resolver: new SkillResolver(registry, tmp) });
     expectToolMatchesToolRecord(
       external.tools.find((t) => t.name === 'load_skill_file'),
@@ -383,8 +399,8 @@ describe('skill-tools — load_skill_file', () => {
     await mount(registry, { external: true });
     const opened = await call({ slug: 'house-style' });
     expect(opened.isError).toBe(false);
-    expect(opened.body).toMatchObject({ slug: 'house-style', scope: 'writing-style', source: 'user' });
-    expect(opened.body.hash).toBeUndefined();
+    expect(opened.body).toMatchObject({ slug: 'house-style', scope: 'writing-style', source: 'project-rooted' });
+    expect(typeof opened.body.hash).toBe('string');
     expect(typeof opened.body.content).toBe('string');
     const sub = await call({ slug: 'house-style', file: 'workflows/brief.md' });
     expect(sub.body).toEqual({ slug: 'house-style', path: 'workflows/brief.md', content: 'm\n' });
@@ -392,7 +408,7 @@ describe('skill-tools — load_skill_file', () => {
   });
 
   it('[entity:c4s-reader-list-skills] c4s-reader · list_skills: name, description, optional contextType (a string, not an enum) as the record states them, readOnly + idempotent hints; answers { listing: [{ slug, description, origin }], writingStyle: { slug, title } }, the whole registry without contextType, INVALID_ARGUMENT naming the legal values for an unknown one', async () => {
-    const registry = SkillRegistry.load([writeSkill('house-style')]);
+    const registry = registryOf([writeSkill('house-style')]);
     registry.addPluginSkill({
       slug: 'ui-view-mockup-generator',
       title: 'Mockups',
@@ -481,7 +497,7 @@ describe('skill-tools — load_skill_file', () => {
 
     // `zachowanie`, observed through the operation the renderings wrap.
     const { listSkills } = await import('../services/skill-operations.js');
-    const registry = SkillRegistry.load([]);
+    const registry = SkillRegistry.load();
     registry.addPluginSkill({
       slug: 'ui-view-mockup-generator',
       title: 'Mockups',
@@ -545,7 +561,7 @@ describe('skill-tools — load_skill_file', () => {
     expect(shape.slug!.isOptional()).toBe(false);
     expect(shape.file!.isOptional()).toBe(true);
     // `file` defaults to SKILL.md: the explicit default reads the same as the omitted one.
-    await mount(SkillRegistry.load([writeSkill('house-style')]));
+    await mount(registryOf([writeSkill('house-style')]));
     const omitted = await call({ slug: 'house-style' });
     const explicit = await call({ slug: 'house-style', file: 'SKILL.md' });
     expect(explicit.body.content).toBe(omitted.body.content);
@@ -554,7 +570,7 @@ describe('skill-tools — load_skill_file', () => {
   it('reads the LIVE registry, so a skill edited mid-thread takes effect on the next call', async () => {
     // The prompt's listing is frozen on a thread's first turn; this channel never is.
     const root = writeSkill('house-style');
-    const registry = SkillRegistry.load([root], { rescanTtlMs: 0 });
+    const registry = registryOf([root], { rescanTtlMs: 0 });
     await mount(registry);
     expect((await call({ slug: 'house-style' })).body.content).toContain('the body');
 
@@ -574,17 +590,18 @@ describe('skill-tools — load_skill_file', () => {
    * the assertion — a passing content check alone would look identical if the tool
    * had quietly found the files on disk.
    *
-   * The TTL is deliberately LARGE here, where the rest of this file uses `0`. Since
-   * 0.2.66 every FS root re-scans on demand (the cached-at-boot in-package root is
-   * gone), so a zero window would have the disk root's own re-scan trip the spy and
-   * say nothing about the plugin branch. The window makes the warm scan at `load()`
-   * the last disk touch before the assertions.
+   * The TTL is deliberately LARGE here, where the rest of this file uses `0`: a
+   * zero window would have the disk root's own re-scan trip the spy and say nothing
+   * about the plugin branch. The `project-rooted` source beside it still checks its
+   * `changeStamp()` on every query (one readdir of ITS root, no file read) — that
+   * is the only disk touch allowed inside the window.
    */
   it('[ac:ac-podpliki-pakietu-stylu-workflows-brie] serves a plugin package\'s subfiles (slug, file) without touching the disk', async () => {
     // A real disk root beside it, holding a DIFFERENT skill: the claim under test
     // is about the plugin branch of `resolve()`, not about a registry that happens
     // to have nowhere to look.
-    const registry = SkillRegistry.load([writeSkill('house-style')], { rescanTtlMs: 60_000 });
+    const diskRoot = writeSkill('house-style');
+    const registry = registryOf([diskRoot], { rescanTtlMs: 60_000 });
     registry.addPluginStyle({
       slug: 'layered-vertical-slices',
       title: 'Layered Vertical Slices',
@@ -622,7 +639,8 @@ describe('skill-tools — load_skill_file', () => {
       }
 
       expect(readFileSync).not.toHaveBeenCalled();
-      expect(readdirSync).not.toHaveBeenCalled();
+      // Only the `project-rooted` stamp check lists a directory — its own root.
+      for (const [dir] of readdirSync.mock.calls) expect(String(dir)).toBe(diskRoot.dir);
     } finally {
       readFileSync.mockRestore();
       readdirSync.mockRestore();

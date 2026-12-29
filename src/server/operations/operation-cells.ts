@@ -185,7 +185,6 @@ export const OPERATION_CELLS: Readonly<Record<string, OperationCell>> = {
   load_skill_file: cell('skills', 'read', [target('slug', 'skills', 'read')]),
   update_skill_file: cell('skills', 'write'),
   fork_writing_style: cell('skills', 'write'),
-  save_external_skills_locally: cell('skills', 'write'),
 
   // ── workflow ────────────────────────────────────────────────────────────
   get_workflow_description: cell('workflow', 'read'),

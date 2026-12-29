@@ -41,7 +41,7 @@ describe('the writing-style scaffold carries the form clause it must emit', () =
   }
 
   beforeAll(() => {
-    const registry = SkillRegistry.load([]);
+    const registry = SkillRegistry.load();
     for (const skill of manifest.contributes.skills ?? []) registry.addPluginSkill(skill);
     content = registry.resolve(SCAFFOLD).content;
     clause = formClause(content);

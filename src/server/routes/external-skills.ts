@@ -9,9 +9,7 @@ import {
   SPEC_CAPABILITIES,
   type SkillSlug,
 } from '../external-skills/external-skills-service.js';
-import type { ExternalSkillsListResponse, SaveExternalSkillsLocallyResponse } from '../external-skills/types.js';
-import { saveExternalSkillsLocally } from '../external-skills/local-save.js';
-import type { PagesService } from '../services/pages.js';
+import type { ExternalSkillsListResponse } from '../external-skills/types.js';
 import { resolveSourceProject, type SourceProject } from '../external-skills/source-project.js';
 import { readPeerConfigSummary } from '../workspace/peer-config.js';
 import type { WorkspaceRegistry } from '../workspace/registry.js';
@@ -38,14 +36,6 @@ export interface ExternalSkillsRouterDeps {
    * `pages`.
    */
   sourceProject?: () => SourceProject | null;
-  /**
-   * 2.1.99 (M22 `ix972143`, M52 `f1nbs7qy`): the facade of the CURRENT
-   * project's root of kind `skills` — where the local save writes. Absent
-   * (rigs) = the local save fails loudly (`INTERNAL`).
-   */
-  skillsRoot?: () => { pages: PagesService } | undefined;
-  /** The facade's read-only refusal for a package slug (`SKILL_READ_ONLY`), as for `update_skill_file`. */
-  skillReadOnlyReason?: (packageSlug: string) => string | null;
 }
 
 /** The default source: the current project itself (no `code-root` read). */
@@ -105,6 +95,9 @@ function parseSelection(raw: unknown, available: readonly SkillSlug[]): SkillSlu
  * Without one the set is empty: the list answers `{ skills: [], sourceProject:
  * null }`, every `?skills=` slug is unknown (400), and the bundle without a
  * selection is an archive with no package.
+ *
+ * 2.2.43 (M22 `m22api00`): the local save (`POST /local`) is gone — the two
+ * roads are the ZIP here and `c4s install-skills`; `POST /local` is a 404.
  */
 export function externalSkillsRouter(deps: ExternalSkillsRouterDeps): Router {
   const router = Router();
@@ -158,34 +151,6 @@ export function externalSkillsRouter(deps: ExternalSkillsRouterDeps): Router {
         archive.append(content, { name: relPath });
       }
       void archive.finalize();
-    } catch (err) {
-      next(err);
-    }
-  });
-
-  /**
-   * 2.1.99 — `POST /local` (endpoint `post-api-external-skills-local`, the
-   * `rest` rendering of `save_external_skills_locally`): renders the source
-   * project's set and writes it as packages of this project's `skills` root.
-   * `200` also when the save only refreshed existing packages; refusals in the
-   * layer's shared envelope (`INVALID_ARGUMENT` → 400).
-   */
-  router.post('/local', async (req, res, next) => {
-    try {
-      const body: SaveExternalSkillsLocallyResponse = await saveExternalSkillsLocally(
-        {
-          // 2.1.103 (M22 `8tvwx2ry`): with `code-write` the implementers are not copied;
-          // 2.1.121: without `briefs` they are not in the set at all.
-          currentCapabilities,
-          sourceProject,
-          contextFor,
-          skillsRoot: deps.skillsRoot ?? (() => undefined),
-          readOnlyReason: deps.skillReadOnlyReason,
-        },
-        // No body (undefined) and `{}` both mean the whole set.
-        req.body as unknown,
-      );
-      res.status(200).json(body);
     } catch (err) {
       next(err);
     }

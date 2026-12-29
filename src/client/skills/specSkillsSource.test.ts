@@ -112,7 +112,7 @@ describe('M52 contribution sheet — wklad-do-edytora-m52', () => {
     }
     useFakeListing({
       ...LISTING,
-      listing: [{ slug: 'titled', description: 'Listing description', origin: 'user', title: 'A Skill Title' } as SkillListing['listing'][number]],
+      listing: [{ slug: 'titled', description: 'Listing description', origin: 'project-rooted', title: 'A Skill Title' } as SkillListing['listing'][number]],
     });
     const titled = sourceRows(await createSlashSession('chat-input').items(''))
       .map((r) => r.source!.item as SpecSkillItem)
@@ -130,7 +130,7 @@ describe('M52 contribution sheet — wklad-do-edytora-m52', () => {
       'review-checklist',
     ]);
     // Pulled at every opening: a skill added between openings shows at the next one.
-    useFakeListing({ ...LISTING, listing: [...LISTING.listing, { slug: 'fresh', description: 'new', origin: 'user' }] });
+    useFakeListing({ ...LISTING, listing: [...LISTING.listing, { slug: 'fresh', description: 'new', origin: 'project-rooted' }] });
     expect(sourceRows(await createSlashSession('chat-input').items('')).map((r) => r.source!.item.id)).toContain('fresh');
   });
 });

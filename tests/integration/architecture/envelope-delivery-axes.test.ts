@@ -23,12 +23,35 @@ import { describe, expect, it, beforeAll, afterAll } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { SkillRegistry, SkillResolver, findSkillsRoots } from '../../../src/server/services/skill-registry.js';
+import { SkillRegistry, SkillResolver } from '../../../src/server/services/skill-registry.js';
+import { registerProjectRootedSkills } from '../../../src/server/services/project-rooted-skills.js';
+import { RootRegistry } from '../../../src/server/roots/registry.js';
 import { loadBuiltinEnvelopes } from '../../../src/server/core/plugin-host/loader.js';
 import { PluginRegistryImpl } from '../../../src/server/core/plugin-host/registry.js';
 import { SPEC_PROJECT_TYPE } from '../../../src/server/project-types/entries.js';
 
 const ENVELOPE = 'c4s-plugin-frontend-mockups';
+
+/** The root registry of a bare spec project: the builtin pages root plus the system roots. */
+const projectRoots = (): RootRegistry =>
+  new RootRegistry([{ id: 'pages', name: 'Pages', dir: 'pages', kind: 'pages', builtin: true }]);
+
+/** The project's `skills` root under `cwd`, found by kind as `createProjectContext` finds it. */
+function projectSkillsDir(cwd: string): string {
+  return path.join(cwd, projectRoots().byKind('skills')[0]!.dir);
+}
+
+/**
+ * The registry as a project builds it: the plugin source `SkillRegistry.load()`
+ * registers itself, plus the project's `skills` root (project-rooted), registered
+ * through `registerProjectRootedSkills` over the root registry, as
+ * `createProjectContext` does.
+ */
+function projectSkillRegistry(cwd: string): SkillRegistry {
+  const skills = SkillRegistry.load();
+  registerProjectRootedSkills(skills, projectRoots(), cwd);
+  return skills;
+}
 const PAIR = ['design-system', 'ui-view'];
 
 async function loadedRegistry(): Promise<PluginRegistryImpl> {
@@ -135,7 +158,9 @@ describe('axis B — activation is per project, per plugin', () => {
  */
 describe('axis A, continued — the envelope contributes a SKILL, not only types', () => {
   const SKILL = 'ui-view-mockup-generator';
-  const CONTEXTS = ['chat', 'brief', 'patch', 'ask'] as const;
+  // `brief` (2.1.151) and `ask` (2.1.176) are retired values; of the envelope's
+  // `^2.0.0` set the project registry still has a row for `chat` and `patch`.
+  const CONTEXTS = ['chat', 'patch'] as const;
   /**
    * A real selectable writing style, so the `<project_skill/>` slot is genuinely
    * occupied. Since 0.2.57 it comes from an envelope rather than the in-package
@@ -147,7 +172,7 @@ describe('axis A, continued — the envelope contributes a SKILL, not only types
 
   /** A registry with the envelope's skills folded in the way `createProjectContext` folds them. */
   function skillRegistryWith(registry: PluginRegistryImpl, cwd: string): SkillRegistry {
-    const skills = SkillRegistry.load(findSkillsRoots(cwd));
+    const skills = projectSkillRegistry(cwd);
     for (const skill of registry.listSkills()) skills.addPluginSkill(skill);
     return skills;
   }
@@ -214,7 +239,7 @@ describe('axis A, continued — the envelope contributes a SKILL, not only types
   });
 
   it.each(CONTEXTS)('never earns a <project_skill/> in %s — forcing belongs to the writing-style slot', (contextType) => {
-    // 0.2.36: the block's occupant is a FIELD of its own (`writingStyle`), fed by
+    // 0.2.36: the block's occupant is a FIELD of its own (`bindingSkill`), fed by
     // `config.writingStyle` alone — a contextual plugin skill cannot reach it by
     // carrying a scope. This has to hold WITH a style active, the only configuration
     // where a second writing-style entry could hide.
@@ -223,12 +248,12 @@ describe('axis A, continued — the envelope contributes a SKILL, not only types
       JSON.stringify({ writingStyle: STYLE }),
     );
     try {
-      const { listing, writingStyle } = new SkillResolver(
+      const { listing, bindingSkill } = new SkillResolver(
         skillRegistryWith(registry, tmp),
         tmp,
       ).resolveForContext(contextType);
       expect(listing.map((s) => s.slug)).toContain(SKILL);
-      expect(writingStyle?.slug).toBe(STYLE);
+      expect(bindingSkill?.slug).toBe(STYLE);
     } finally {
       fs.writeFileSync(path.join(tmp, '.claude4spec', 'config.json'), JSON.stringify({ writingStyle: null }));
     }
@@ -291,7 +316,7 @@ describe('the coupling-class envelope — a style that mandates its own type', (
   const REVIEWER = 'spec-review';
 
   function skillRegistryWith(registry: PluginRegistryImpl, cwd: string): SkillRegistry {
-    const skills = SkillRegistry.load(findSkillsRoots(cwd));
+    const skills = projectSkillRegistry(cwd);
     for (const skill of registry.listSkills()) skills.addPluginSkill(skill);
     return skills;
   }
@@ -340,13 +365,13 @@ describe('the coupling-class envelope — a style that mandates its own type', (
    * The FLOOR invariant. A built-in envelope ships inside the host package, so it
    * loads with no `trustProjectPlugins` gate and its `hostApiVersion` agrees by
    * construction — which is what guarantees at least one style resolves in every
-   * installation. `tmp` is a bare cwd with no `.claude/skills` of its own, so the
+   * installation. `tmp` is a bare cwd with no `skills` root of its own, so the
    * only thing that can put a style on this list is the envelope.
    */
   it('[ac:ac-koperta-wbudowana-rozwiazuje-sie-w-ka] resolves in a bare project, with no trust gate in the way', () => {
     const skills = skillRegistryWith(registry, tmp);
     expect(skills.isSelectable(STYLE)).toBe(true);
-    expect(new SkillResolver(skills, tmp).resolveForContext('chat').writingStyle?.slug).toBe(STYLE);
+    expect(new SkillResolver(skills, tmp).resolveForContext('chat').bindingSkill?.slug).toBe(STYLE);
   });
 
   /**
@@ -358,7 +383,7 @@ describe('the coupling-class envelope — a style that mandates its own type', (
   it('is served as source "plugin", the bundled class having been retired', () => {
     const selectable = skillRegistryWith(registry, tmp).listSelectable();
     expect(selectable.find((s) => s.slug === STYLE)?.source).toBe('plugin');
-    expect(selectable.map((s) => s.source).every((src) => src === 'user' || src === 'plugin')).toBe(true);
+    expect(selectable.map((s) => s.source).every((src) => src === 'project-rooted' || src === 'plugin')).toBe(true);
   });
 
   /**
@@ -423,10 +448,12 @@ describe('the coupling-class envelope — a style that mandates its own type', (
 describe('the single-slot envelope — c4s-plugin-writing-style-author', () => {
   const PKG = 'c4s-plugin-writing-style-author';
   const SKILL = 'writing-style-author';
-  const CONTEXTS = ['chat', 'brief', 'patch', 'ask'] as const;
+  // `brief` (2.1.151) and `ask` (2.1.176) are retired values; of the envelope's
+  // `^2.0.0` set the project registry still has a row for `chat` and `patch`.
+  const CONTEXTS = ['chat', 'patch'] as const;
 
   function skillRegistryWith(registry: PluginRegistryImpl, cwd: string): SkillRegistry {
-    const skills = SkillRegistry.load(findSkillsRoots(cwd));
+    const skills = projectSkillRegistry(cwd);
     for (const skill of registry.listSkills()) skills.addPluginSkill(skill);
     return skills;
   }
@@ -470,12 +497,13 @@ describe('the single-slot envelope — c4s-plugin-writing-style-author', () => {
   });
 
   /**
-   * The admission rule of the FS roots, end to end. A `writing-style-author`
-   * directory dropped into `<cwd>/.claude/skills` is ignored, so an envelope's
-   * contextual contribution cannot be swapped out the way a writing style can.
+   * The contextual precedence, end to end (host > plugin > project-rooted >
+   * project-exposed). A `writing-style-author` package dropped into the project's
+   * `skills` root loses to the plugin entry, so an envelope's contextual
+   * contribution cannot be swapped out the way a writing style can.
    */
-  it('cannot be overridden by a contextual directory dropped into .claude/skills', () => {
-    const dir = path.join(tmp, '.claude', 'skills', SKILL);
+  it('cannot be overridden by a contextual package dropped into the project skills root', () => {
+    const dir = path.join(projectSkillsDir(tmp), SKILL);
     fs.mkdirSync(dir, { recursive: true });
     fs.writeFileSync(
       path.join(dir, 'SKILL.md'),
@@ -486,7 +514,7 @@ describe('the single-slot envelope — c4s-plugin-writing-style-author', () => {
       expect(resolved.metadata.source).toBe('plugin');
       expect(resolved.content).not.toContain('IMPOSTOR BODY');
     } finally {
-      fs.rmSync(path.join(tmp, '.claude'), { recursive: true, force: true });
+      fs.rmSync(projectSkillsDir(tmp), { recursive: true, force: true });
     }
   });
 
@@ -511,7 +539,7 @@ describe('the single-slot envelope — c4s-plugin-writing-style-author', () => {
     expect(after.has(SKILL)).toBe(false);
     expect(() => after.resolve(SKILL)).toThrow(/unknown slug/);
     // The envelope carried no style, so config validation has nothing to re-check.
-    expect(resolver.resolveForContext('chat').writingStyle).toBeNull();
+    expect(resolver.resolveForContext('chat').bindingSkill).toBeNull();
   });
 });
 
@@ -537,7 +565,7 @@ describe('the single-slot envelope — c4s-plugin-skill-author', () => {
   const SKILL = 'skill-author';
 
   function skillRegistryWith(registry: PluginRegistryImpl, cwd: string): SkillRegistry {
-    const skills = SkillRegistry.load(findSkillsRoots(cwd));
+    const skills = projectSkillRegistry(cwd);
     for (const skill of registry.listSkills()) skills.addPluginSkill(skill);
     return skills;
   }
@@ -637,7 +665,7 @@ describe('the reference style fulfils the M15 form clause', () => {
     const registry = await loadedRegistry();
     const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'c4s-form-clause-'));
     try {
-      const skills = SkillRegistry.load(findSkillsRoots(tmp));
+      const skills = projectSkillRegistry(tmp);
       for (const skill of registry.listSkills()) skills.addPluginSkill(skill);
       resolved = skills.resolve(STYLE);
     } finally {
@@ -652,14 +680,12 @@ describe('the reference style fulfils the M15 form clause', () => {
    * it undecidable — and the fix then is to rewrite the criterion, not to delete it.
    */
   /**
-   * Registry precedence is `project user > global user > plugin`, and a
-   * `writing-style` skill in a user root is NOT filtered out the way a `contextual`
-   * one is. On a machine that still carries `~/.claude/skills/layered-vertical-slices/`
-   * — the style's pre-envelope home — every assertion below would pass against that
-   * disk copy while the shipped envelope had regressed. Assert the source first, or
-   * the whole describe proves nothing on exactly the machines that predate the move.
+   * Writing-style precedence is `project-rooted > project-exposed > plugin`, so a
+   * project copy of the style would win over the envelope. Assert the source first,
+   * or the describe could pass against a disk copy while the shipped envelope had
+   * regressed.
    */
-  it('resolves the style from the envelope, not from a user root', () => {
+  it('resolves the style from the envelope, not from a project root', () => {
     expect(resolved.metadata.source).toBe('plugin');
   });
 

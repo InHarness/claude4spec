@@ -23,6 +23,7 @@ import type { ModalRequest } from '../../ui/events.js';
 import type { RunnerHostResponse } from '../../../shared/runner-hosts.js';
 import type { WorkflowRunInput } from '../../../shared/workflow-runs.js';
 import type { WorkflowListRowView } from '../../lib/workflows-api.js';
+import { toast } from '../../ui/events.js';
 import {
   CREATE_WORKFLOW_PROJECT_HREF,
   WorkflowRunPlace,
@@ -40,6 +41,9 @@ let orders: Array<Record<string, unknown>>;
 let starts: Array<Record<string, unknown>>;
 let orderAnswer: { status: number; body: unknown };
 let startAnswer: { status: number; body: unknown };
+/** 2.2.43: the answers of the starts in order; the first one taken, then `startAnswer`. */
+let startAnswers: Array<{ status: number; body: unknown }>;
+let runRead: { status: number; body: unknown };
 let workflows: WorkflowListRowView[];
 let workflowKinds: string[];
 
@@ -81,6 +85,8 @@ beforeEach(() => {
   workflows = [wf()];
   orderAnswer = { status: 201, body: { data: { runId: '01jrun', host: { id: 'a', name: 'Box A' } } } };
   startAnswer = { status: 202, body: { data: { id: 'r-1', threadId: 'wf-1', state: 'running' } } };
+  startAnswers = [];
+  runRead = { status: 404, body: { error: { code: 'WORKFLOW_RUN_NOT_FOUND', message: 'no run' } } };
   vi.stubGlobal(
     'fetch',
     vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -92,7 +98,11 @@ beforeEach(() => {
       }
       if (u.pathname === '/api/projects/app/workflow-runs' && init?.method === 'POST') {
         starts.push(JSON.parse(String(init.body)));
-        return json(startAnswer.status, startAnswer.body);
+        const answer = startAnswers.shift() ?? startAnswer;
+        return json(answer.status, answer.body);
+      }
+      if (u.pathname.startsWith('/api/projects/app/workflow-runs/') && !init?.method) {
+        return json(runRead.status, runRead.body);
       }
       if (u.pathname.endsWith('/runs') && init?.method === 'POST') {
         orders.push(JSON.parse(String(init.body)));
@@ -286,6 +296,75 @@ describe('workflow-run-place window (M66 k4f5501k, 2.1.129)', () => {
     await click(submit());
     expect(closed).toEqual([]);
     expect(q('[data-workflow-run-place-error]')?.textContent).toBe('This host does not take Remote Runs.');
+  });
+});
+
+describe('workflow-run-place window — „Queue run” (M66 k4f5501k, 2.2.43)', () => {
+  const RUNNING = { status: 409, body: { error: { code: 'WORKFLOW_RUNNING', message: 'a workflow loop is already running' } } };
+  const queueRun = () => q<HTMLButtonElement>('[data-workflow-run-place-queue-run]');
+
+  it('[ac:ac-okno-workflow-run-place-przy-odmowie] a `WORKFLOW_RUNNING` refusal of a local start, also with `Draft`, carries „Queue run”, which repeats the same start with `queue: true`; admitted, the window closes with „Run queued ({ahead} ahead)” and no thread', async () => {
+    const success = vi.spyOn(toast, 'success').mockImplementation(() => {});
+    startAnswers = [RUNNING, { status: 202, body: { data: { id: 'r-2', state: 'deferred', deferred: { ahead: 2 } } } }];
+    await render();
+    await click(workflowOption('wf-impl'));
+    await click(draftBox());
+    await click(submit());
+    expect(closed).toEqual([]);
+    expect(q('[data-workflow-run-place-error]')?.textContent).toBe('a workflow loop is already running');
+    expect(queueRun()?.textContent).toBe('Queue run');
+    await click(queueRun());
+    expect(starts).toEqual([
+      { workflowProject: 'wf-impl', input: BRIEF, draft: true },
+      { workflowProject: 'wf-impl', input: BRIEF, draft: true, queue: true },
+    ]);
+    expect(success).toHaveBeenCalledWith('Run queued (2 ahead)');
+    expect(closed).toEqual([{ place: 'local', started: { id: 'r-2', state: 'deferred', deferred: { ahead: 2 } } }]);
+    expect((closed[0] as { started: { threadId?: string } }).started.threadId).toBeUndefined();
+  });
+
+  it('[ac:ac-okno-workflow-run-place-przy-odmowie] an admission without a count takes `ahead` from the run\'s read (`queuePosition.ahead`)', async () => {
+    const success = vi.spyOn(toast, 'success').mockImplementation(() => {});
+    startAnswers = [RUNNING, { status: 202, body: { data: { id: 'r-3', state: 'deferred' } } }];
+    runRead = { status: 200, body: { data: { id: 'r-3', state: 'deferred', queuePosition: { ahead: 4, kind: 'new' } } } };
+    await render();
+    await click(workflowOption('wf-impl'));
+    await click(submit());
+    await click(queueRun());
+    expect(success).toHaveBeenCalledWith('Run queued (4 ahead)');
+    expect(closed).toEqual([{ place: 'local', started: { id: 'r-3', state: 'deferred' } }]);
+  });
+
+  it('[ac:ac-okno-workflow-run-place-przy-odmowie] a queued start that ran at once (`threadId`) closes as before, without the queue toast', async () => {
+    const success = vi.spyOn(toast, 'success').mockImplementation(() => {});
+    startAnswers = [RUNNING, { status: 202, body: { data: { id: 'r-1', threadId: 'wf-1', state: 'running' } } }];
+    await render();
+    await click(workflowOption('wf-impl'));
+    await click(submit());
+    await click(queueRun());
+    expect(success).not.toHaveBeenCalled();
+    expect(closed).toEqual([{ place: 'local', started: { id: 'r-1', threadId: 'wf-1', state: 'running' } }]);
+  });
+
+  it('[ac:ac-okno-workflow-run-place-przy-odmowie] another refusal carries no „Queue run”: the route\'s message, the window stays open', async () => {
+    startAnswer = { status: 404, body: { error: { code: 'WORKFLOW_INPUT_NOT_FOUND', message: 'The input does not exist.' } } };
+    await render();
+    await click(workflowOption('wf-impl'));
+    await click(submit());
+    expect(closed).toEqual([]);
+    expect(q('[data-workflow-run-place-error]')?.textContent).toBe('The input does not exist.');
+    expect(queueRun()).toBeNull();
+  });
+
+  it('[ac:ac-okno-workflow-run-place-przy-odmowie] a refused „Queue run” shows the route\'s message in the window, which stays open', async () => {
+    startAnswers = [RUNNING, { status: 409, body: { error: { code: 'WORKFLOW_RUN_DEFERRED', message: 'The run is already queued.' } } }];
+    await render();
+    await click(workflowOption('wf-impl'));
+    await click(submit());
+    await click(queueRun());
+    expect(closed).toEqual([]);
+    expect(q('[data-workflow-run-place-error]')?.textContent).toBe('The run is already queued.');
+    expect(queueRun()).toBeNull();
   });
 });
 

@@ -61,6 +61,7 @@ describe('chat_thread: the retired value ask moves to pages_reader (075)', () =>
       '077_chat_dispatch_event',
       '078_chat_thread_delegated_by_repair',
       '079_chat_thread_listed_at_index_agent_only',
+      '080_workflow_run_queue_payload',
     ]);
 
     const after = db.prepare(`SELECT * FROM chat_thread WHERE id = 't-ask'`).get() as Record<string, unknown>;

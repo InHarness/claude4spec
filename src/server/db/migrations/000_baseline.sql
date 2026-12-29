@@ -248,6 +248,21 @@ CREATE TABLE tag (
   created_at TEXT NOT NULL DEFAULT (datetime('now')),
   updated_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
+-- 080: start-queue payload (M66), natural PK run_id, no other index, no FK
+CREATE TABLE workflow_run_queue_payload (
+  run_id          TEXT    NOT NULL PRIMARY KEY,
+  input           TEXT,
+  settings        TEXT,
+  draft           INTEGER NOT NULL DEFAULT 0,
+  release_sha     TEXT,
+  answer          TEXT,
+  answered_by     TEXT,
+  created_by      TEXT    NOT NULL,
+  refusal_code    TEXT,
+  refusal_message TEXT,
+  created_at      TEXT    NOT NULL DEFAULT (datetime('now')),
+  updated_at      TEXT    NOT NULL DEFAULT (datetime('now'))
+);
 
 CREATE INDEX idx_cbt_thread ON chat_background_task(thread_id);
 CREATE INDEX idx_cm_subagent_task ON chat_message(subagent_task_id);

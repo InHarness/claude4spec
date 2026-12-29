@@ -12,14 +12,12 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import type { WritingStyleSummary } from '../../../shared/writing-styles.js';
 
 const AVAILABLE: WritingStyleSummary[] = vi.hoisted((): WritingStyleSummary[] => [
-  { slug: 'team-voice', title: 'Team Voice', description: 'Ours.', language: 'en', source: 'user' },
   { slug: 'layered-vertical-slices', title: 'Layered Vertical Slices', description: 'From a plugin.', language: 'en', source: 'plugin' },
   { slug: 'project-voice', title: 'Project Voice', description: 'This project.', language: 'en', source: 'project-rooted' },
   { slug: 'house-rules', title: 'House Rules', description: 'Attached.', language: 'en', source: 'project-exposed' },
 ]);
 
 const EXPECTED_BADGE: Record<string, string> = {
-  'team-voice': 'yours',
   'layered-vertical-slices': 'plugin',
   'project-voice': 'project skill',
   'house-rules': 'attached project',
@@ -71,5 +69,20 @@ describe('writing style source badge on both selection surfaces (M15 ssh0om79, 2
     }
     // The `None` card carries no badge.
     for (const label of Object.values(EXPECTED_BADGE)) expect(cards[AVAILABLE.length]).not.toContain(`>${label}</span>`);
+  });
+
+  it('[ac:ac-styl-user-authored-z-claude-skills-po] a local style of the project (source `project-rooted`) is a card of the onboarding style list, carrying the source label `project skill`', () => {
+    const local = AVAILABLE.find((s) => s.source === 'project-rooted')!;
+    const html = renderToStaticMarkup(
+      createElement(WritingStyleList, { available: AVAILABLE, selection: undefined, onSelect: () => {} }),
+    );
+    const cards = html.split('<label').slice(1);
+    const card = cards.find((c) => new RegExp(`\\bvalue="${local.slug}"`).test(c));
+    expect(card, 'the project-rooted style has its own card').toBeDefined();
+    expect(card).toContain(`>${local.title}</span>`);
+    expect(card).toContain('>project skill</span>');
+    // No other source's label on that card, and no `yours` anywhere: the `user` source is gone.
+    for (const label of ['plugin', 'attached project', 'built-in']) expect(card).not.toContain(`>${label}</span>`);
+    expect(html).not.toContain('>yours</span>');
   });
 });

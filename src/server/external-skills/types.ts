@@ -52,8 +52,8 @@ export interface ExternalSkillContext {
 /**
  * 0.1.104 M22 — the skills renderable via `buildExternalSkillsBundle`.
  * 2.1.99 (M22 `s5l2ulpz`): four — the short form is the one selection slug of
- * every path (`--skills`, `?skills=`, the local-save `skills`); the `c4s-*`
- * names are package directory names, not selection slugs.
+ * both paths (`--skills`, `?skills=`); the `c4s-*` names are package directory
+ * names, not selection slugs.
  */
 export type SkillSlug = 'spec-reader' | 'brief-implementer' | 'refactor' | 'workflow-implementer';
 
@@ -88,30 +88,4 @@ export interface ExternalSkillsListResponse {
    * none — `skills` is then empty. Replaces the 2.1.0 `projectId`.
    */
   sourceProject: ExternalSkillsSourceProject | null;
-}
-
-/**
- * 2.1.99 (M22 `ix972143`, DTO `save-external-skills-locally-request`) — the body of
- * `POST /api/external-skills/local`. Omitted `skills` = the whole set; an empty
- * array or a slug outside the current project's set refuses the whole call.
- */
-export interface SaveExternalSkillsLocallyRequest {
-  /** Short selection slugs (`spec-reader`, `brief-implementer`, `refactor`, `workflow-implementer`). */
-  skills?: SkillSlug[];
-}
-
-/** One saved package of {@link SaveExternalSkillsLocallyResponse}. */
-export interface SavedExternalSkill {
-  /** The short selection slug. */
-  slug: string;
-  /** The files written, relative to the `skills` root (`<package>/...`). */
-  files: string[];
-}
-
-/**
- * 2.1.99 (DTO `save-external-skills-locally-response`) — one entry per saved
- * package; an empty set (no source project) is `skills: []`, nothing written.
- */
-export interface SaveExternalSkillsLocallyResponse {
-  skills: SavedExternalSkill[];
 }

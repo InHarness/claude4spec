@@ -19,6 +19,12 @@
  *   the route answers; a refusal is a toast
  *   with the route's (English) message.
  *
+ * 2.2.43 (M66 L5 „Sloty”, `ewp8o2w6`): a refusal `WORKFLOW_RUNNING` of the
+ * answer or of „Resume” is a toast with the action „Queue”, which repeats the
+ * same request with `queue: true`; at `deferred` the panel shows „Queued” and
+ * the action „Cancel” in place of „Stop” (the same stop route). „Queue” and
+ * „Cancel” invalidate the same three prefixes right after the route answers.
+ *
  * 2.2.8: the row decoration of a workflow thread (and its spinner and cloud
  * status icons) is gone — the thread list holds only `agent` threads.
  *
@@ -33,14 +39,23 @@
 import { useRef, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import type { ChatThread } from '../../../shared/entities.js';
-import type { WorkflowRunDetail, WorkflowRunListRow, WorkflowRunStartRequest } from '../../../shared/workflow-runs.js';
+import type {
+  WorkflowRunDetail,
+  WorkflowRunListRow,
+  WorkflowRunQueuedDetail,
+  WorkflowRunStartRequest,
+} from '../../../shared/workflow-runs.js';
 import { useChatStore } from '../../state/chat.js';
 import { useOptionalThreadListContext } from '../../chat/ThreadListContext.js';
 import {
-  WORKFLOW_RUN_DETAIL_PREFIX,
-  WORKFLOW_RUNS_LIST_PREFIX,
+  QUEUE_ACTION_LABEL,
   WORKFLOW_RUNS_ROOT_ID,
-  WORKSPACE_WORKFLOW_RUNS_PREFIX,
+  invalidateWorkflowRunQueries,
+  isWorkflowRunQueuedDetail,
+  isWorkflowRunningRefusal,
+  queuedWorkflowRunStart,
+  useWorkflowRunsList,
+  workflowRunsPollInterval,
   workflowRunFilePath,
   workflowRunQueryKey,
   workflowRunRowOfThread,
@@ -50,8 +65,9 @@ import { toast } from '../../ui/events.js';
 import { Badge } from '../../host-ui-kit/actions/Badge.js';
 import { ActionButton } from '../../host-ui-kit/actions/ActionButton.js';
 import { LoadingState } from '../../host-ui-kit/actions/LoadingState.js';
-import { WorkflowRunStateBadge, useWorkflowRunsList, workflowInputLabel, workflowRunsPollInterval } from './WorkflowRunsList.js';
-import { workflowStartRefusalMessage } from './WorkflowRunPage.js';
+import { WorkflowRunStateBadge, workflowInputLabel } from './WorkflowRunsList.js';
+import { workflowRunQueueLine, workflowStartRefusalMessage } from './WorkflowRunPage.js';
+import { CANCEL_QUEUED_RUN_LABEL, CANCELLING_QUEUED_RUN_LABEL } from './WorkspaceWorkflowRunsTab.js';
 import { workflowWaitingReasonLabel } from './workflow-run-labels.js';
 import { WorkflowInstanceTree } from './WorkflowInstanceTree.js';
 import { releaseKeyboardAfterSend } from '../../lib/touch-keyboard.js';
@@ -120,37 +136,58 @@ export function WorkflowThreadPanel({ thread }: { thread: ChatThread }) {
   return <WorkflowRunPanelBody detail={detail.data} />;
 }
 
-function WorkflowRunPanelBody({ detail }: { detail: WorkflowRunDetail }) {
+function WorkflowRunPanelBody({ detail }: { detail: WorkflowRunDetail | WorkflowRunQueuedDetail }) {
   const qc = useQueryClient();
   const [sending, setSending] = useState(false);
+  const busy = useRef(false);
   const [answer, setAnswer] = useState('');
   const openThread = useOpenThreadInAgentPanel();
   const panelRef = useRef<HTMLDivElement>(null);
   const answerRef = useRef<HTMLTextAreaElement>(null);
 
   // M66 `k4f5501k` „Stan”: the answer, „Resume” and „Stop” invalidate the three prefixes right after the route answers.
-  const invalidate = () => {
-    void qc.invalidateQueries({ queryKey: [...WORKFLOW_RUN_DETAIL_PREFIX] });
-    void qc.invalidateQueries({ queryKey: [...WORKFLOW_RUNS_LIST_PREFIX] });
-    void qc.invalidateQueries({ queryKey: [...WORKSPACE_WORKFLOW_RUNS_PREFIX] });
-  };
+  const invalidate = () => invalidateWorkflowRunQueries(qc);
 
-  async function call(action: () => Promise<unknown>): Promise<boolean> {
-    if (sending) return false;
+  /**
+   * Runs one action; a refusal is a toast with the route's message. `onRunning`:
+   * the toast action „Queue” of a `WORKFLOW_RUNNING` refusal.
+   */
+  async function call(action: () => Promise<unknown>, onRunning?: () => void): Promise<boolean> {
+    if (busy.current) return false;
+    busy.current = true;
     setSending(true);
     try {
       await action();
       return true;
     } catch (err) {
-      toast.error(workflowStartRefusalMessage(err));
+      if (onRunning && isWorkflowRunningRefusal(err)) {
+        toast.error(workflowStartRefusalMessage(err), { label: QUEUE_ACTION_LABEL, onClick: onRunning });
+      } else {
+        toast.error(workflowStartRefusalMessage(err));
+      }
       return false;
     } finally {
+      busy.current = false;
       setSending(false);
       invalidate();
     }
   }
 
-  const start = (body: WorkflowRunStartRequest) => call(() => workflowRunsApi.start(body));
+  /**
+   * A start from the panel (the answer or „Resume”). A `WORKFLOW_RUNNING`
+   * refusal offers „Queue”: the same request with `queue: true`; `onDone` runs
+   * after the request — or its queued repeat — is accepted.
+   */
+  async function start(body: WorkflowRunStartRequest, onDone?: () => void): Promise<boolean> {
+    const queue = body.queue
+      ? undefined
+      : () => {
+          void start(queuedWorkflowRunStart(body), onDone);
+        };
+    const ok = await call(() => workflowRunsApi.start(body), queue);
+    if (ok) onDone?.();
+    return ok;
+  }
   const stop = () => call(() => workflowRunsApi.stop(detail.id));
 
   async function sendAnswer() {
@@ -159,10 +196,13 @@ function WorkflowRunPanelBody({ detail }: { detail: WorkflowRunDetail }) {
     // M50 `8aa780te` „Wysłanie”: the field is disabled while the answer goes out, so on a
     // touch screen the keyboard goes down as the send starts; focus stays in the panel.
     releaseKeyboardAfterSend(answerRef.current, panelRef.current);
-    if (await start({ id: detail.id, answer: text })) setAnswer('');
+    await start({ id: detail.id, answer: text }, () => setAnswer(''));
   }
 
-  const waiting = detail.state === 'waiting' ? detail.waiting : null;
+  const fileless = isWorkflowRunQueuedDetail(detail);
+  const run = fileless ? null : detail;
+  const waiting = run && run.state === 'waiting' ? run.waiting : null;
+  const queueLine = workflowRunQueueLine(detail);
 
   return (
     <div ref={panelRef} data-workflow-thread-panel={detail.state} data-workflow-run-id={detail.id} className="flex-1 flex flex-col min-h-0 focus:outline-none">
@@ -171,7 +211,7 @@ function WorkflowRunPanelBody({ detail }: { detail: WorkflowRunDetail }) {
           <span data-workflow-thread-workflow className="text-[12.5px] font-mono font-semibold" style={{ color: 'var(--c-ink)' }}>
             {detail.workflowProject}
           </span>
-          {detail.draft && (
+          {run?.draft && (
             <span data-workflow-thread-draft>
               <Badge label="Draft" mono small foreground="var(--c-yellow-ink)" />
             </span>
@@ -186,6 +226,15 @@ function WorkflowRunPanelBody({ detail }: { detail: WorkflowRunDetail }) {
               <ActionButton label={sending ? 'Stopping…' : 'Stop'} disabled={sending} onClick={() => void stop()} />
             </span>
           )}
+          {detail.state === 'deferred' && (
+            <span data-workflow-thread-cancel>
+              <ActionButton
+                label={sending ? CANCELLING_QUEUED_RUN_LABEL : CANCEL_QUEUED_RUN_LABEL}
+                disabled={sending}
+                onClick={() => void stop()}
+              />
+            </span>
+          )}
           {detail.state === 'interrupted' && (
             <span data-workflow-thread-resume>
               <ActionButton
@@ -197,14 +246,26 @@ function WorkflowRunPanelBody({ detail }: { detail: WorkflowRunDetail }) {
             </span>
           )}
         </div>
-        {detail.state === 'done' && (
-          <div data-workflow-thread-done className="mt-2 text-[12px]" style={{ color: 'var(--c-muted)' }}>
-            Workflow run done{detail.report ? ` — ${detail.report.summary}` : '.'}
+        {queueLine && (
+          <div
+            data-workflow-thread-queue={detail.state}
+            data-workflow-thread-queue-exit={detail.queueExit?.exit}
+            className="mt-2 text-[12px] font-mono"
+            style={{ color: 'var(--c-muted)' }}
+          >
+            {queueLine}
           </div>
         )}
-        <div data-workflow-thread-tree className="mt-3">
-          <WorkflowInstanceTree detail={detail} onOpenThread={openThread} dense />
-        </div>
+        {run?.state === 'done' && (
+          <div data-workflow-thread-done className="mt-2 text-[12px]" style={{ color: 'var(--c-muted)' }}>
+            Workflow run done{run.report ? ` — ${run.report.summary}` : '.'}
+          </div>
+        )}
+        {run && (
+          <div data-workflow-thread-tree className="mt-3">
+            <WorkflowInstanceTree detail={run} onOpenThread={openThread} dense />
+          </div>
+        )}
       </div>
       <div className="p-2.5" style={{ borderTop: '1px solid var(--c-hair)' }}>
         {waiting && (

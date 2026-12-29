@@ -10,8 +10,8 @@
  *   by the same rule of codes as ui-view `workspace-runs`
  *   (`GONE_READ_ERROR_CODES`).
  * - 2.2.8 (Brief §12.3): at the start of a row the shell's status icon
- *   (M53 `d9gykwf8`): the spinner „Working” for a local `running` and a remote
- *   `queued`, `preparing` or `running`, the cloud „Needs input” for `waiting`,
+ *   (M53 `d9gykwf8`): the spinner „Working” for a local `running` or
+ *   `deferred` (2.2.43) and a remote `queued`, `preparing` or `running`, the cloud „Needs input” for `waiting`,
  *   no icon otherwise. The time column shows the start relatively, with the
  *   full date and time in the tooltip; with „Working” it adds a live counter
  *   from `createdAt`, with `done` and `finishedAt` the duration
@@ -29,16 +29,30 @@
  *   moves with it, so a row pushed out of window 1 is read by window 2 — the
  *   list has no gap.
  * - Polling while the tab is open (M55 `odxso9ah` thresholds): every 5 s while
- *   a row of the window is non-terminal (local `running`, remote `queued`,
- *   `preparing` or `running`), every 30 s while a row is „State unknown” —
+ *   a row of the window is non-terminal (local `running` or `deferred`, remote
+ *   `queued`, `preparing` or `running`; 2.2.43: `not-started` is terminal),
+ *   every 30 s while a row is „State unknown” —
  *   runs of other projects and hosts bring no WS event to this project.
  * - Footer: „All workflow runs” (ui-view `workflow-runs-list`) and „All remote
  *   runs” (ui-view `workspace-runs`).
+ * - 2.2.43 (M66 `hh5isgym`, `5mi1wft5`, `ewp8o2w6`): a `deferred` row has
+ *   „Queued · {ahead} ahead” in the state column (from `queuePosition.ahead`),
+ *   „Local” in „Where” and the action „Cancel” (`POST /api/workflow-runs/:id/stop`
+ *   of the run's project), which invalidates the prefixes `['workflow-run']`,
+ *   `['workflow-runs']` and `['workspace-workflow-runs']` right after the
+ *   route answers. A `not-started` row has „Not started”, no icon, and the
+ *   refusal's code or „Cancelled” in the tooltip; an entry refused at dequeue
+ *   turns into it by polling alone (the transition writes no file and emits
+ *   no WS event). A resume with a `refused` trace keeps the state from the
+ *   file, with the refusal's code in the tooltip. A trace is never removed by
+ *   hand: no row has such an action.
  */
-import { useState } from 'react';
+import { useState, type KeyboardEvent, type MouseEvent } from 'react';
 import { keepPreviousData, useQueries, useQueryClient } from '@tanstack/react-query';
 import { useNavigate } from '@tanstack/react-router';
 import type { WorkflowRunRow } from '../../../shared/entities.js';
+import type { WorkflowRunQueueExitTrace, WorkflowRunQueuePosition } from '../../../shared/workflow-runs.js';
+import { toast } from '../../ui/events.js';
 import { ApiError, PROJECT_ID } from '../../lib/api-core.js';
 import { formatRelative, formatServerDate, parseServerTime } from '../../lib/server-time.js';
 import { workspaceRunsHref } from '../../lib/workspace-shadows.js';
@@ -47,7 +61,9 @@ import { formatElapsed } from '../../chat/elapsed.js';
 import { ThreadStatusIcon, type ThreadRowStatus } from '../../chat/ThreadStatusIcon.js';
 import {
   WORKSPACE_WORKFLOW_RUNS_WINDOW,
+  invalidateWorkflowRunQueries,
   nextWorkspaceWorkflowRunsCursor,
+  workflowRunsApi,
   workspaceWorkflowRunsApi,
   workspaceWorkflowRunsKey,
   type WorkspaceWorkflowRunsCursor,
@@ -62,7 +78,7 @@ import {
   REMOTE_RUNS_UNKNOWN_POLL_MS,
   STATE_UNKNOWN_LABEL,
 } from '../workspace-runs/remote-runs-shared.js';
-import { WORKFLOW_RUN_STATE_COLOR } from './workflow-run-labels.js';
+import { WORKFLOW_RUN_STATE_COLOR, WORKFLOW_RUN_STATE_LABEL } from './workflow-run-labels.js';
 
 /** The tab's id (persisted as `chatListTab`) and label. */
 export const WORKFLOW_RUNS_TAB_ID = 'workflow-runs';
@@ -74,6 +90,69 @@ export const ALL_WORKFLOW_RUNS_LABEL = 'All workflow runs';
 export const ALL_REMOTE_RUNS_LABEL = 'All remote runs';
 export const LOCAL_WHERE_LABEL = 'Local';
 export const DRAFT_LABEL = 'Draft';
+/** 2.2.43 (M66 L5 „Sloty”): the queue action of a `deferred` row and the tooltip of a cancelled trace. */
+export const CANCEL_QUEUED_RUN_LABEL = 'Cancel';
+export const CANCELLING_QUEUED_RUN_LABEL = 'Cancelling…';
+export const QUEUE_EXIT_CANCELLED_LABEL = 'Cancelled';
+
+/** 2.2.43 (M66 L5 „Sloty”): the state of a `deferred` run with its position — „Queued · {ahead} ahead”. */
+export function queuedAheadLabel(ahead: number): string {
+  return `${WORKFLOW_RUN_STATE_LABEL.deferred} · ${ahead} ahead`;
+}
+
+/**
+ * 2.2.43 (M66 L5 „Sloty”, `5mi1wft5`): the words of a run's state — „Queued ·
+ * {ahead} ahead” for `deferred` („Queued” alone without a position), „Not
+ * started” for `not-started`, the state verbatim otherwise.
+ */
+export function workflowRunQueueStateLabel(state: string, queuePosition?: WorkflowRunQueuePosition): string {
+  if (state === 'deferred') return queuePosition ? queuedAheadLabel(queuePosition.ahead) : WORKFLOW_RUN_STATE_LABEL.deferred;
+  if (state === 'not-started') return WORKFLOW_RUN_STATE_LABEL['not-started'];
+  return state;
+}
+
+/**
+ * 2.2.43 (M66 L5 „Sloty”, `5mi1wft5`): the tooltip of a run with a queue
+ * trace. A `not-started` run: the refusal's code (with its message) or
+ * „Cancelled”. A run with a file (a resume's trace): only a `refused` trace
+ * has one, with the refusal's code; the state stays the file's.
+ */
+export function workflowRunQueueExitTooltip(state: string | undefined, queueExit: WorkflowRunQueueExitTrace | undefined): string | undefined {
+  if (!queueExit) return undefined;
+  if (queueExit.exit === 'cancelled') return state === 'not-started' ? QUEUE_EXIT_CANCELLED_LABEL : undefined;
+  if (queueExit.code) return queueExit.message ? `${queueExit.code}: ${queueExit.message}` : queueExit.code;
+  return queueExit.message;
+}
+
+/** 2.2.43: whether a row carries the „Cancel” of its queue entry — a local `deferred` run. */
+export function workflowRunRowCancellable(row: Pick<WorkflowRunRow, 'where' | 'state' | 'readError'>): boolean {
+  return row.where.kind === 'local' && !row.readError && row.state === 'deferred';
+}
+
+/**
+ * 2.2.43 (M66 `ewp8o2w6`, L5 „Stan”): „Cancel” of a queued run — `POST
+ * /api/workflow-runs/:id/stop` in the run's project; the prefixes
+ * `['workflow-run']`, `['workflow-runs']` and `['workspace-workflow-runs']` are
+ * invalidated right after the route answers; a refusal is a toast with the
+ * route's (English) message.
+ */
+export function useCancelQueuedWorkflowRun(): { cancel: (id: string, projectId?: string) => Promise<void>; cancelling: string | null } {
+  const qc = useQueryClient();
+  const [cancelling, setCancelling] = useState<string | null>(null);
+  async function cancel(id: string, projectId?: string) {
+    if (cancelling) return;
+    setCancelling(id);
+    try {
+      await workflowRunsApi.stop(id, projectId);
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : String(err));
+    } finally {
+      setCancelling(null);
+      invalidateWorkflowRunQueries(qc);
+    }
+  }
+  return { cancel, cancelling };
+}
 
 /** The column order of a row (M66 L5 „Sloty”, the „Workflow runs” tab). */
 export const WORKSPACE_WORKFLOW_RUN_COLUMNS = ['workflow', 'input', 'project', 'where', 'state', 'draft', 'started'] as const;
@@ -85,10 +164,16 @@ export function isWorkflowRunRowStateUnknown(row: WorkflowRunRow): boolean {
   return !!row.readError && !GONE_READ_ERROR_CODES.has(row.readError.code);
 }
 
-/** Whether a row is in a non-terminal state: local `running`, remote `queued`, `preparing` or `running`. */
+/** 2.2.43 (M66 L5 „Stan”): the local non-terminal states; `not-started` is terminal. */
+const LOCAL_NON_TERMINAL: ReadonlySet<string> = new Set(['running', 'deferred']);
+
+/**
+ * Whether a row is in a non-terminal state: local `running` or `deferred`,
+ * remote `queued`, `preparing` or `running`.
+ */
 export function isWorkflowRunRowNonTerminal(row: WorkflowRunRow): boolean {
   if (row.readError || !row.state) return false;
-  if (row.where.kind === 'local') return row.state === 'running';
+  if (row.where.kind === 'local') return LOCAL_NON_TERMINAL.has(row.state);
   return REMOTE_NON_TERMINAL.has(row.state);
 }
 
@@ -136,7 +221,13 @@ export function workspaceWorkflowRunItemKey(row: Pick<WorkflowRunRow, 'where' | 
 /** The state column's text: the state, or „Gone” / „State unknown” for a row with `readError`. */
 export function workflowRunStateLabel(row: WorkflowRunRow): string {
   if (row.readError) return isWorkflowRunRowStateUnknown(row) ? STATE_UNKNOWN_LABEL : GONE_LABEL;
-  return row.state ?? '';
+  return row.state ? workflowRunQueueStateLabel(row.state, row.queuePosition) : '';
+}
+
+/** The state column's tooltip: the read error, or the queue trace's (2.2.43). */
+export function workflowRunStateTooltip(row: WorkflowRunRow): string | undefined {
+  if (row.readError) return `${row.readError.code}: ${row.readError.message}`;
+  return workflowRunQueueExitTooltip(row.state, row.queueExit);
 }
 
 /** The page of a local run in its project, as a document address. */
@@ -242,6 +333,7 @@ export function WorkspaceWorkflowRunsTab() {
     !last.isError;
 
   const loadOlder = () => setWindowCount(windows.length + 1);
+  const { cancel, cancelling } = useCancelQueuedWorkflowRun();
 
   const open = (row: WorkflowRunRow) => {
     if (row.where.kind === 'local' && row.projectId === PROJECT_ID && row.threadId) {
@@ -279,7 +371,13 @@ export function WorkspaceWorkflowRunsTab() {
     body = (
       <div data-workspace-workflow-runs-rows="" className="flex flex-col">
         {rows.map((row) => (
-          <WorkspaceWorkflowRunRowView key={rowKey(row)} row={row} onOpen={() => open(row)} />
+          <WorkspaceWorkflowRunRowView
+            key={rowKey(row)}
+            row={row}
+            onOpen={() => open(row)}
+            cancelling={cancelling}
+            onCancel={() => void cancel(row.id, row.projectId)}
+          />
         ))}
         {last?.isError && windows.length > 1 && (
           <div role="alert" data-workspace-workflow-runs-more-error="" className="px-3 py-1 text-[12px]" style={{ color: 'var(--c-danger, #b42318)' }}>
@@ -364,22 +462,51 @@ export function WorkflowRunTimeCell({ row, working }: { row: WorkflowRunRow; wor
   );
 }
 
-/** One row: the columns of a local run and of a Remote Run are the same. */
-function WorkspaceWorkflowRunRowView({ row, onOpen }: { row: WorkflowRunRow; onOpen: () => void }) {
+/**
+ * One row: the columns of a local run and of a Remote Run are the same. The
+ * row is a `role="button"` element, not a `<button>`, because a `deferred` row
+ * holds the nested „Cancel” button.
+ */
+function WorkspaceWorkflowRunRowView({
+  row,
+  onOpen,
+  cancelling,
+  onCancel,
+}: {
+  row: WorkflowRunRow;
+  onOpen: () => void;
+  cancelling: string | null;
+  onCancel: () => void;
+}) {
   const stateLabel = workflowRunStateLabel(row);
   const stateColor =
     !row.readError && row.state && row.state in WORKFLOW_RUN_STATE_COLOR
       ? WORKFLOW_RUN_STATE_COLOR[row.state as keyof typeof WORKFLOW_RUN_STATE_COLOR]
       : 'var(--c-muted)';
   const status = workflowRunRowStatus(row);
+  const cancellable = workflowRunRowCancellable(row);
+  const onKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
+    if (e.target !== e.currentTarget) return;
+    if (e.key === 'Enter' || e.key === ' ') {
+      e.preventDefault();
+      onOpen();
+    }
+  };
+  const onCancelClick = (e: MouseEvent<HTMLButtonElement>) => {
+    e.stopPropagation();
+    onCancel();
+  };
   return (
-    <button
-      type="button"
+    <div
+      role="button"
+      tabIndex={0}
       data-workspace-workflow-run={row.id}
       data-where={row.where.kind}
       data-project={row.projectId}
+      data-state={row.readError ? undefined : row.state}
       onClick={onOpen}
-      className="w-full text-left px-3 py-1.5 flex flex-col gap-0.5 text-[12px] hover:bg-[var(--c-hover)]"
+      onKeyDown={onKeyDown}
+      className="w-full text-left px-3 py-1.5 flex flex-col gap-0.5 text-[12px] cursor-pointer hover:bg-[var(--c-hover)]"
       style={{ color: 'var(--c-ink)' }}
     >
       <span className="flex items-baseline gap-2 min-w-0">
@@ -391,12 +518,25 @@ function WorkspaceWorkflowRunRowView({ row, onOpen }: { row: WorkflowRunRow; onO
         <span
           data-column="state"
           data-read-error={row.readError?.code}
-          title={row.readError ? `${row.readError.code}: ${row.readError.message}` : undefined}
+          data-queue-exit={row.readError ? undefined : row.queueExit?.exit}
+          title={workflowRunStateTooltip(row)}
           className="ml-auto shrink-0 font-mono text-[11.5px]"
           style={{ color: stateColor }}
         >
           {stateLabel}
         </span>
+        {cancellable && (
+          <button
+            type="button"
+            data-workspace-workflow-run-cancel={row.id}
+            disabled={cancelling != null}
+            onClick={onCancelClick}
+            className="shrink-0 rounded px-1.5 text-[11.5px] underline"
+            style={{ color: 'var(--c-ink)', opacity: cancelling != null ? 0.4 : 1 }}
+          >
+            {cancelling === row.id ? CANCELLING_QUEUED_RUN_LABEL : CANCEL_QUEUED_RUN_LABEL}
+          </button>
+        )}
       </span>
       <span className="flex items-baseline gap-2 min-w-0 text-[11.5px]" style={MUTED}>
         <span data-column="input" className="truncate">
@@ -410,6 +550,6 @@ function WorkspaceWorkflowRunRowView({ row, onOpen }: { row: WorkflowRunRow; onO
         </span>
         <WorkflowRunTimeCell row={row} working={status === 'working'} />
       </span>
-    </button>
+    </div>
   );
 }

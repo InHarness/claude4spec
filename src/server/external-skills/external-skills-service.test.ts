@@ -405,7 +405,7 @@ describe('writeFileSet', () => {
     expect(fs.readFileSync(target, 'utf8')).toBe(renderRefactorSkill(FIXTURE_CTX));
   });
 
-  it('[ac:ac-claude4spec-patches-powstaje-wylaczn] never creates a patches directory — that is the server\'s, lazily', () => {
+  it('[ac:ac-claude4spec-patches-powstaje-wylaczn] the FileSet the ZIP packs and `c4s install-skills` writes never creates `.claude4spec/patches/`', () => {
     const bundle = buildExternalSkillsBundle(CODEBASE_CTX);
     for (const [relPath] of bundle) expect(relPath).not.toMatch(/patches/);
     writeFileSet(dir, bundle);
@@ -995,7 +995,7 @@ describe('c4s-brief-implementer: the brief\'s releases, two projects (2.1.121)',
   });
 
   it('[section:hl6f508m] [section:h68z15an] the patch is pinned to the release read, RELEASE_NOT_FOUND is not guessed around, and the hand-off groups patches under the release', () => {
-    expect(out).toContain('pinned to the specification release you were reading when you found the deviation');
+    expect(out).toContain('pinned to the specification release you were reading when you found the problem');
     expect(out).toContain('A `RELEASE_NOT_FOUND` error means the release name is wrong');
     expect(out).toContain('grouped under the release you pinned them to');
     expect(out).not.toMatch(/create-patch[^\n]*--brief|--brief <brief-path> --desc/);

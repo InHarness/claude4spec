@@ -266,7 +266,7 @@ describe('spec-skill-tools · update_skill_file (M52, 2.1.9)', () => {
   it('[ac:m52-update-skill-file-refuses-exposed] [entity:spec-skill-tools-update-skill-file] update_skill_file refuses to write a skill of an exposed project with SKILL_READ_ONLY — and writes nothing; a package of the project\'s own `skills` root under that slug outranks it and is writable', async () => {
     // The registry the project context wires in: the project's own `skills` root
     // (project-rooted) and one attachment, `billing-rules`, exposed by `billing`.
-    const skillRegistry = SkillRegistry.load([], { rescanTtlMs: 0 });
+    const skillRegistry = SkillRegistry.load({ rescanTtlMs: 0 });
     // As the project context wires it: the winner, and whether the project's own root holds the package.
     let absOf: (rel: string) => string = () => '';
     const readOnlyReason = (slug: string) => exposedReadOnlyReason(skillRegistry.winnerOf(slug), fs.existsSync(absOf(slug)));

@@ -83,7 +83,7 @@ export interface McpInventoryEntry {
 export interface AvailableSkillEntry {
   slug: string;
   description: string;
-  origin?: 'user' | 'plugin' | 'project-rooted' | 'project-exposed' | 'host';
+  origin?: 'plugin' | 'project-rooted' | 'project-exposed' | 'host';
   project?: string;
 }
 

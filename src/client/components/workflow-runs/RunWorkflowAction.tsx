@@ -23,6 +23,17 @@
  *   piece, shared by the brief list, the plan page and (2.1.199) the patch
  *   page, so the rule of a badge
  *   click lives in one place.
+ * - 2.2.43 (M66 L5 `k4f5501k`, `nw105qb4`, `5mi1wft5`): a local run in the
+ *   start queue (`deferred`) shows „Queued”, the trace of an exit without
+ *   start (`not-started`) „Not started”. A new start has no workflow thread
+ *   until it leaves the queue: a click on its badge calls `openTabItem` and
+ *   opens its run screen in the „Workflow runs” tab
+ *   ({@link useOpenWorkflowRunScreen}). The badge goes from „Queued” to
+ *   „Not started” with the list closed, as the polling of
+ *   `['workflow-runs', rootId]` belongs to the query its readers share
+ *   (`useWorkflowRunsList`). `Cancel` here stays the Remote Run's: a local
+ *   queue entry is cancelled only from the „Workflow runs” tab or the
+ *   workflow thread panel.
  */
 import { useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
@@ -34,11 +45,13 @@ import {
 } from '../../../shared/workflow-runs.js';
 import type { RunStartedResponse } from '../../../shared/runs.js';
 import {
-  WORKFLOW_RUN_DETAIL_PREFIX,
   WORKFLOW_RUNS_LIST_PREFIX,
   WORKSPACE_WORKFLOW_RUNS_PREFIX,
+  invalidateWorkflowRunQueries,
 } from '../../lib/workflow-runs-api.js';
 import { runsApi } from '../../lib/runs-api.js';
+import { PROJECT_ID } from '../../lib/api-core.js';
+import { useChatStore } from '../../state/chat.js';
 import { openModal, toast } from '../../ui/events.js';
 import { shortRunId, workspaceNavigation, workspaceRunHref } from '../../lib/workspace-shadows.js';
 import { useOpenThreadInAgentPanel } from './WorkflowThreadPanel.js';
@@ -46,6 +59,12 @@ import { workflowStartRefusalMessage } from './WorkflowRunPage.js';
 import { workflowInputRunPending } from './WorkflowRunsList.js';
 import { WORKFLOW_RUN_STATE_COLOR, WORKFLOW_RUN_STATE_LABEL, workflowRunCommitsLabel } from './workflow-run-labels.js';
 import { ActionButton } from '../../host-ui-kit/actions/ActionButton.js';
+import {
+  WORKFLOW_RUNS_TAB_ID,
+  queuedAheadLabel,
+  workflowRunQueueExitTooltip,
+  workspaceWorkflowRunItemKey,
+} from './WorkspaceWorkflowRunsTab.js';
 
 /** An artifact of the current screen: the kinds its run input may carry, its project and its path. */
 export interface ArtifactRef {
@@ -184,11 +203,7 @@ export function toastRemoteRunOrdered(run: RunStartedResponse): void {
  */
 function useInvalidateWorkflowRuns(): () => void {
   const qc = useQueryClient();
-  return () => {
-    void qc.invalidateQueries({ queryKey: [...WORKFLOW_RUNS_LIST_PREFIX] });
-    void qc.invalidateQueries({ queryKey: [...WORKFLOW_RUN_DETAIL_PREFIX] });
-    void qc.invalidateQueries({ queryKey: [...WORKSPACE_WORKFLOW_RUNS_PREFIX] });
-  };
+  return () => invalidateWorkflowRunQueries(qc);
 }
 
 /**
@@ -224,7 +239,8 @@ export function useRunWorkflow(): { runWorkflow: (input: WorkflowRunInput) => Pr
       if (!result) return;
       if (result.place === 'local') {
         invalidateAfterLocalStart();
-        openThread(result.started.threadId);
+        // 2.2.43: a queued new start has no thread yet; the queue's toast comes with the start queue UI.
+        if (result.started.threadId) openThread(result.started.threadId);
         return;
       }
       invalidate();
@@ -264,6 +280,39 @@ export type ArtifactDataPrefix = 'brief' | 'plan' | 'patch';
 const BADGE_CLASS = 'inline-flex items-center rounded-full font-mono font-semibold tracking-wide';
 
 /**
+ * 2.2.43 (M66 L5 „Wkład w cudze ekrany”): whether a local run is a start
+ * without a workflow thread on this machine in the start queue (`deferred`) or
+ * after an exit without start (`not-started`) — a new start has no thread
+ * until it leaves the queue.
+ */
+export function isQueuedRunWithoutThread(row: Pick<WorkflowRunListRow, 'state' | 'threadId'>): boolean {
+  return !row.threadId && (row.state === 'deferred' || row.state === 'not-started');
+}
+
+/**
+ * 2.2.43: opens the run screen of a local run of the project `projectId` in
+ * the „Workflow runs” tab — `openTabItem` with the tab's item key — and shows
+ * the chat overlay that holds it.
+ */
+export function useOpenWorkflowRunScreen(): (id: string, projectId?: string) => void {
+  const openTabItem = useChatStore((s) => s.openTabItem);
+  const setChatOpen = useChatStore((s) => s.setChatOpen);
+  return (id, projectId = PROJECT_ID) => {
+    openTabItem(WORKFLOW_RUNS_TAB_ID, workspaceWorkflowRunItemKey({ where: { kind: 'local' }, projectId, id }));
+    setChatOpen(true);
+  };
+}
+
+/** The tooltip of a queued start's badge: its position or its trace, and where a click leads. */
+function queuedRunBadgeTitle(row: WorkflowRunListRow): string {
+  const where =
+    row.state === 'deferred' && row.queuePosition
+      ? queuedAheadLabel(row.queuePosition.ahead)
+      : (workflowRunQueueExitTooltip(row.state, row.queueExit) ?? WORKFLOW_RUN_STATE_LABEL[row.state]);
+  return `Workflow run ${row.id} (${row.workflowProject}): ${where} — open its run screen`;
+}
+
+/**
  * One badge per artifact (2.1.167, M66 `nw105qb4`): of its last local run and
  * its newest Remote Run, the one {@link pickArtifactRun} chooses. A local run's
  * badge shows its state (a `done` run keeps its badge) and progress; a click
@@ -282,12 +331,16 @@ export function ArtifactWorkflowRunBadges({
   lastRun,
   run,
   dataPrefix,
+  projectId = PROJECT_ID,
 }: {
   lastRun: WorkflowRunListRow | null;
   run: WorkflowInputRunRow | null;
   dataPrefix: ArtifactDataPrefix;
+  /** 2.2.43: the project of the runs list the rows come from — the current one. */
+  projectId?: string;
 }) {
   const openThread = useOpenThreadInAgentPanel();
+  const openRunScreen = useOpenWorkflowRunScreen();
   const { cancel, cancelling } = useCancelRemoteRun();
   const p = dataPrefix;
   const choice = pickArtifactRun(lastRun, run);
@@ -297,7 +350,12 @@ export function ArtifactWorkflowRunBadges({
   return (
     <>
       {shownLocal && (
-        <LocalRunBadge lastRun={shownLocal} p={p} onOpen={(threadId) => openThread(threadId, { refreshList: true })} />
+        <LocalRunBadge
+          lastRun={shownLocal}
+          p={p}
+          onOpen={(threadId) => openThread(threadId, { refreshList: true })}
+          onOpenRunScreen={() => openRunScreen(shownLocal.id, projectId)}
+        />
       )}
       {shownRemote && (
         <RemoteRunBadge
@@ -321,16 +379,47 @@ export function ArtifactWorkflowRunBadges({
   );
 }
 
-/** The badge of a local run: a click opens its workflow thread when this machine has one, otherwise nothing. */
+/**
+ * The badge of a local run: a click opens its workflow thread when this machine
+ * has one, otherwise nothing. 2.2.43: a queued start without a thread
+ * ({@link isQueuedRunWithoutThread}) shows „Queued” / „Not started” alone and
+ * a click opens its run screen in the „Workflow runs” tab.
+ */
 function LocalRunBadge({
   lastRun,
   p,
   onOpen,
+  onOpenRunScreen,
 }: {
   lastRun: WorkflowRunListRow;
   p: ArtifactDataPrefix;
   onOpen: (threadId: string) => void;
+  onOpenRunScreen: () => void;
 }) {
+  if (isQueuedRunWithoutThread(lastRun)) {
+    return (
+      <button
+        type="button"
+        {...{
+          [`data-${p}-workflow-run-badge`]: lastRun.state,
+          [`data-${p}-workflow-run-id`]: lastRun.id,
+        }}
+        title={queuedRunBadgeTitle(lastRun)}
+        onClick={onOpenRunScreen}
+        className={BADGE_CLASS}
+        style={{
+          padding: '1px 7px',
+          fontSize: 10.5,
+          background: 'var(--c-panel)',
+          color: WORKFLOW_RUN_STATE_COLOR[lastRun.state],
+          border: '1px solid var(--c-hair)',
+          cursor: 'pointer',
+        }}
+      >
+        {WORKFLOW_RUN_STATE_LABEL[lastRun.state]}
+      </button>
+    );
+  }
   return (
         <button
           type="button"

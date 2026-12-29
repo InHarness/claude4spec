@@ -24,6 +24,11 @@
  * 2.1.167 (M66 `nw105qb4`): the row shows one of the two badges — the run with
  * the latest start, a tie going to the Remote Run. The badge and `Cancel` are
  * the shared `ArtifactWorkflowRunBadges`.
+ *
+ * 2.2.43 (M66 L5 `k4f5501k`): the shared `ArtifactWorkflowRunBadges` shows
+ * „Queued” for `deferred`, „Not started” for `not-started`, and a new start
+ * without a workflow thread opens its run screen in the „Workflow runs” tab;
+ * `Cancel` stays the Remote Run's.
  */
 import type { WorkflowInputRunRow, WorkflowRunInput, WorkflowRunListRow } from '../../../shared/workflow-runs.js';
 import { ActionButton } from '../../host-ui-kit/actions/ActionButton.js';

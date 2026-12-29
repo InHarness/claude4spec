@@ -283,7 +283,7 @@ describe('#skills — Fork writing style locally (M52 L17, 2.1.9)', () => {
   });
 
   it('is shown only while the active writing style comes from a plugin (not shadowed by another source)', () => {
-    const available = [style('lvs', 'plugin'), style('mine', 'project-rooted'), style('team', 'user')];
+    const available = [style('lvs', 'plugin'), style('mine', 'project-rooted'), style('team', 'project-exposed')];
     expect(forkableWritingStyle({ active: 'lvs', available })).toBe('lvs');
     expect(forkableWritingStyle({ active: 'mine', available })).toBeNull();
     expect(forkableWritingStyle({ active: 'team', available })).toBeNull();

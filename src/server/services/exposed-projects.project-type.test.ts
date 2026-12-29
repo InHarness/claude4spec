@@ -71,7 +71,7 @@ function workspace() {
     { id: 'odd', cwd: cwds.odd, projectType: 'future-type' },
     { id: 'spec', cwd: cwds.spec },
   ];
-  const registry = SkillRegistry.load([], { rescanTtlMs: 0 });
+  const registry = SkillRegistry.load({ rescanTtlMs: 0 });
   registry.registerSource(
     new ProjectExposedSkillSource(
       'app',
@@ -247,7 +247,7 @@ describe('a project is never an item of its own turns (M37 m37attach, M52 z22iid
     writeConfig(cwds.team, { access: everything } as never);
     writeConfig(cwds.style, { access: everything } as never);
     const own = (id: string, cwd: string) => {
-      const registry = SkillRegistry.load([], { rescanTtlMs: 0 });
+      const registry = SkillRegistry.load({ rescanTtlMs: 0 });
       registry.registerSource(
         new ProjectExposedSkillSource(
           id,
@@ -299,7 +299,7 @@ describe('a Writing Style project cannot select the style it exposes itself (M15
       { id: 'app', cwd: appCwd },
     ];
     const rig = (id: string, cwd: string, capabilities: ReadonlySet<string>) => {
-      const registry = SkillRegistry.load([], { rescanTtlMs: 0 });
+      const registry = SkillRegistry.load({ rescanTtlMs: 0 });
       registry.registerSource(
         new ProjectExposedSkillSource(
           id,
@@ -339,7 +339,7 @@ describe('without skill-exposure the exposure keys are gone (M52 0ay8qh6u, wqvq1
     writeConfig(cwd, { name: 'Spec', skill: { name: 'copied-skill', description: 'Copied by hand.' } });
     const raw = JSON.parse(fs.readFileSync(configPath(cwd), 'utf8')) as { skill: Record<string, unknown> };
     expect(raw.skill.name).toBe('copied-skill');
-    const registry = SkillRegistry.load([], { rescanTtlMs: 0 });
+    const registry = SkillRegistry.load({ rescanTtlMs: 0 });
     const spec = express().use(express.json()).use(configRouter({ cwd, skillRegistry: registry, capabilities: SPEC_CAPS }));
     const res = await request(spec).get('/config');
     expect(res.status).toBe(200);
@@ -397,7 +397,7 @@ describe('the project registry\'s context types; skill.contextTypes is gone (M52
   it('GET /config hands the registry values; a PATCH of skill.contextTypes writes nothing — the key is no field any more', async () => {
     const cwd = dir();
     writeConfig(cwd, { name: 'Team skill', skill: { name: 'team-skill', description: 'Team procedures.' } });
-    const registry = SkillRegistry.load([], { rescanTtlMs: 0 });
+    const registry = SkillRegistry.load({ rescanTtlMs: 0 });
     // A Skill project (`skill-exposure`, no `briefs`, no `entities`): its registry is chat + pages_reader.
     const app = express().use(express.json()).use(configRouter({ cwd, skillRegistry: registry, capabilities: PROVIDER_CAPS }));
 
@@ -421,7 +421,7 @@ describe('the project registry\'s context types; skill.contextTypes is gone (M52
 
 describe('GET /config hands the chat shell its registry rows (M53 64xb1u7b, 2.1.88)', () => {
   it('[section:64xb1u7b] `contextTypeRows` is the project registry in the two columns the shell branches on: `Wątek` (thread column + artifact kind, or null) and `Powłoka`', async () => {
-    const registry = SkillRegistry.load([], { rescanTtlMs: 0 });
+    const registry = SkillRegistry.load({ rescanTtlMs: 0 });
     const specCwd = dir();
     writeConfig(specCwd, { name: 'Spec' });
     const spec = express().use(express.json()).use(configRouter({ cwd: specCwd, skillRegistry: registry, capabilities: SPEC_CAPS }));

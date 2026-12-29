@@ -149,7 +149,7 @@ function consumer(initial: {
       return read();
     },
   };
-  const registry = SkillRegistry.load([], { rescanTtlMs: 0 });
+  const registry = SkillRegistry.load({ rescanTtlMs: 0 });
   registry.registerSource(new ProjectExposedSkillSource('consumer', access));
   const cwd = tmp();
   const resolver = new SkillResolver(registry, cwd);
@@ -238,7 +238,7 @@ function workspaceOnDisk(providers: Array<{ id: string; projectType: string; nam
   cwds.shop = tmp();
   writeConfig(cwds.shop, { name: 'Shop', access: shopAccess } as never);
   projects.push({ id: 'shop', cwd: cwds.shop });
-  const registry = SkillRegistry.load([], { rescanTtlMs: 0 });
+  const registry = SkillRegistry.load({ rescanTtlMs: 0 });
   const access = workspaceExposedSkillAccess({
     consumerId: 'shop',
     readOwnAccess: () => readConfig(cwds.shop!).access,
@@ -283,25 +283,14 @@ describe('project-exposed source — listing and precedence (M52 + M37, 2.2.8)',
     expect(c.reads).toEqual([]);
   });
 
-  it('[ac:ac-styl-source-plugin-przeslania-bundl] listSelectable() settles a slug collision by the chain project-rooted > <cwd>/.claude/skills > project-exposed > ~/.claude/skills > plugin', () => {
+  it('[ac:ac-styl-source-plugin-przeslania-bundl] listSelectable() settles a slug collision by the chain project-rooted > project-exposed > plugin', () => {
     const cwd = tmp();
-    const home = tmp();
     const roots = new RootRegistry([{ id: 'pages', name: 'Pages', dir: 'pages', kind: 'pages', builtin: true }]);
     const skillsDir = path.join(cwd, roots.byKind('skills')[0]!.dir);
-    const userProject = path.join(cwd, '.claude', 'skills');
-    const userGlobal = path.join(home, '.claude', 'skills');
-    const style = (title: string) => `---\ntitle: ${title}\ndescription: House style (${title}).\nversion: 1\nlanguage: en\n---\n# ${title}\n`;
+    const style = (title: string) => `---\ntitle: ${title}\ndescription: House style (${title}).\nlanguage: en\n---\n# ${title}\n`;
     put(path.join(skillsDir, 'house-style', 'SKILL.md'), style('rooted'));
-    put(path.join(userProject, 'house-style', 'SKILL.md'), style('user-project'));
-    put(path.join(userGlobal, 'house-style', 'SKILL.md'), style('user-global'));
 
-    const registry = SkillRegistry.load(
-      [
-        { dir: userProject, source: 'user', registration: 'user-project' },
-        { dir: userGlobal, source: 'user', registration: 'user-global' },
-      ],
-      { rescanTtlMs: 0 },
-    );
+    const registry = SkillRegistry.load({ rescanTtlMs: 0 });
     registerProjectRootedSkills(registry, roots, cwd);
     const state = { connected: ['billing'], exposed: [{ ...BILLING, name: 'house-style', projectType: 'writing-style', scope: 'writing-style' as const }] };
     registry.registerSource(
@@ -312,18 +301,11 @@ describe('project-exposed source — listing and precedence (M52 + M37, 2.2.8)',
     );
     registry.addPluginStyle({ slug: 'house-style', title: 'plugin', description: 'House style (plugin).', language: 'en', content: 'plugin' });
 
-    const winner = () => {
-      const m = registry.listSelectable().find((s) => s.slug === 'house-style')!;
-      return m.source === 'user' ? (m.path.startsWith(userProject) ? 'user-project' : 'user-global') : m.source;
-    };
+    const winner = () => registry.listSelectable().find((s) => s.slug === 'house-style')!.source;
     expect(winner()).toBe('project-rooted');
     fs.rmSync(path.join(skillsDir, 'house-style'), { recursive: true });
-    expect(winner()).toBe('user-project');
-    fs.rmSync(path.join(userProject, 'house-style'), { recursive: true });
     expect(winner()).toBe('project-exposed');
     state.connected = [];
-    expect(winner()).toBe('user-global');
-    fs.rmSync(path.join(userGlobal, 'house-style'), { recursive: true });
     expect(winner()).toBe('plugin');
     // One row per slug at every step.
     expect(registry.listSelectable().filter((s) => s.slug === 'house-style')).toHaveLength(1);
@@ -332,7 +314,7 @@ describe('project-exposed source — listing and precedence (M52 + M37, 2.2.8)',
   it('[ac:ac-w-projekcie-bez-zaladowanych-pluginow] with no plugins, no `contextual` package in the `skills` root and no connections, the chat turn\'s <available_skills> has zero rows', () => {
     const cwd = tmp();
     const roots = new RootRegistry([{ id: 'pages', name: 'Pages', dir: 'pages', kind: 'pages', builtin: true }]);
-    const registry = SkillRegistry.load([], { rescanTtlMs: 0 });
+    const registry = SkillRegistry.load({ rescanTtlMs: 0 });
     registerProjectRootedSkills(registry, roots, cwd);
     registry.registerSource(
       new ProjectExposedSkillSource('consumer', {

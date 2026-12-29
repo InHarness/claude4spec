@@ -4,6 +4,7 @@ import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { SkillRegistry, SkillResolver, type BindingSkillDeclOf } from './skill-registry.js';
 import { listSkills } from './skill-operations.js';
+import { ProjectRootedSkillSource } from './project-rooted-skills.js';
 import { CONTEXT_TYPE_REGISTRY } from './context-types/registry.js';
 import { BRIEF_AUTHORING_SKILL, BRIEF_AUTHORING_SKILL_SLUG, registerBriefAuthoringSkill } from './brief-authoring-skill.js';
 import { buildBindingSkill, type BindingSkillScopeContribution } from './system-prompt/blocks/m37-skills.js';
@@ -25,6 +26,13 @@ function writeStyle(root: string, slug: string): void {
   );
 }
 
+/** The registry with the `project-rooted` source over the project's `skills` root (M52). */
+function loadRooted(skillsRoot: string): SkillRegistry {
+  const registry = SkillRegistry.load();
+  registry.registerSource(new ProjectRootedSkillSource(skillsRoot));
+  return registry;
+}
+
 function writeConfig(cwd: string, writingStyle: string | null): void {
   fs.mkdirSync(path.join(cwd, '.claude4spec'), { recursive: true });
   fs.writeFileSync(path.join(cwd, '.claude4spec', 'config.json'), JSON.stringify({ writingStyle }));
@@ -35,7 +43,7 @@ describe('the turn binding skill (M37 m37attach, 2.1.121)', () => {
   let stylesRoot: string;
   beforeEach(() => {
     dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'c4s-binding-skill-')));
-    stylesRoot = path.join(dir, '.claude', 'skills');
+    stylesRoot = path.join(dir, 'skills');
   });
   afterEach(() => {
     fs.rmSync(dir, { recursive: true, force: true });
@@ -44,7 +52,7 @@ describe('the turn binding skill (M37 m37attach, 2.1.121)', () => {
   it('[section:m37attach] a value whose row names the writing style binds to the active style; `—` binds to nothing', () => {
     writeStyle(stylesRoot, 'house-style');
     writeConfig(dir, 'house-style');
-    const registry = SkillRegistry.load([{ dir: stylesRoot, source: 'user' }]);
+    const registry = loadRooted(stylesRoot);
     const resolver = new SkillResolver(registry, dir);
 
     for (const ct of ['chat', 'pages_reader', 'patch'] as const) {
@@ -64,7 +72,7 @@ describe('the turn binding skill (M37 m37attach, 2.1.121)', () => {
   it('[section:m37edge01] config.writingStyle === null: no binding skill where the row names the style', () => {
     writeStyle(stylesRoot, 'house-style');
     writeConfig(dir, null);
-    const resolver = new SkillResolver(SkillRegistry.load([{ dir: stylesRoot, source: 'user' }]), dir);
+    const resolver = new SkillResolver(loadRooted(stylesRoot), dir);
     for (const ct of ['chat', 'pages_reader', 'patch'] as const) expect(resolver.resolveForContext(ct).bindingSkill, ct).toBeNull();
     // The thread pin overrides config, both ways.
     expect(resolver.resolveForContext('chat', { writingStyle: 'house-style' }).bindingSkill?.slug).toBe('house-style');
@@ -73,7 +81,7 @@ describe('the turn binding skill (M37 m37attach, 2.1.121)', () => {
   it('[section:m37attach] a value whose row names a host skill binds to the host entry of that slug, whatever config.writingStyle says', () => {
     writeStyle(stylesRoot, 'house-style');
     writeConfig(dir, 'house-style');
-    const registry = SkillRegistry.load([{ dir: stylesRoot, source: 'user' }]);
+    const registry = loadRooted(stylesRoot);
     // 2.1.122 (M37 `fgehgc8h`): the one host entry is M21's `brief-authoring`. 2.1.151 (M74
     // `t6h0l0p3`): no row of the registry binds it any more (`codebase_chat` declares `—`),
     // so the host-skill source is exercised through a rig declaration.
@@ -94,13 +102,13 @@ describe('the turn binding skill (M37 m37attach, 2.1.121)', () => {
   });
 
   it('[section:hobladq2] a host skill the registry does not hold does not resolve: no binding skill', () => {
-    const registry = SkillRegistry.load([]);
+    const registry = SkillRegistry.load();
     const resolver = new SkillResolver(registry, dir, undefined, () => ({ kind: 'host-skill', slug: 'brief-authoring' }));
     expect(resolver.resolveForContext('codebase_chat').bindingSkill).toBeNull();
   });
 
   it('[ac:ac-skill-wskazany-jako-wiazacy-w-bloku-b] the skill named as binding is not a row of the listing of the same turn', () => {
-    const registry = SkillRegistry.load([]);
+    const registry = SkillRegistry.load();
     registerBriefAuthoringSkill(registry);
     // The `codebase_chat` row declares no binding skill (2.1.151), so the host entry is an ordinary listing row …
     const plain = new SkillResolver(registry, dir);
@@ -117,7 +125,7 @@ describe('the turn binding skill (M37 m37attach, 2.1.121)', () => {
   it('[section:d015saim] list_skills keeps its contract: the listing plus the project active writing style', () => {
     writeStyle(stylesRoot, 'house-style');
     writeConfig(dir, 'house-style');
-    const resolver = new SkillResolver(SkillRegistry.load([{ dir: stylesRoot, source: 'user' }]), dir);
+    const resolver = new SkillResolver(loadRooted(stylesRoot), dir);
     const style = { slug: 'house-style', title: 'house-style title' };
     expect(listSkills(resolver)).toEqual({ listing: [], writingStyle: style });
     expect(listSkills(resolver, 'chat')).toEqual({ listing: [], writingStyle: style });

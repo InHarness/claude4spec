@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { SkillRegistry } from './skill-registry.js';
+import { ProjectRootedSkillSource } from './project-rooted-skills.js';
 
 /** Write `<root>/<slug>/SKILL.md` on disk and return the style dir path. */
 function writeStyleDir(root: string, slug: string, body = 'body'): string {
@@ -10,33 +11,40 @@ function writeStyleDir(root: string, slug: string, body = 'body'): string {
   fs.mkdirSync(dir, { recursive: true });
   fs.writeFileSync(
     path.join(dir, 'SKILL.md'),
-    `---\ntitle: ${slug}\ndescription: from user\nversion: 1\nlanguage: en\nscope: writing-style\n---\n${body}\n`,
+    `---\ntitle: ${slug}\ndescription: from disk\nlanguage: en\nscope: writing-style\n---\n${body}\n`,
   );
   return dir;
 }
 
-describe('SkillRegistry — symlinked style dirs are discoverable (0.1.130 → next)', () => {
+describe('SkillRegistry — symlinked package dirs of the project skills root are discoverable', () => {
   let tmp: string;
-  let userDir: string;
+  let skillsDir: string;
   let externalDir: string;
+
+  /** The registry with the `project-rooted` source over the project's `skills` root (M52). */
+  const loadRooted = (): SkillRegistry => {
+    const registry = SkillRegistry.load({ rescanTtlMs: 0 });
+    registry.registerSource(new ProjectRootedSkillSource(skillsDir));
+    return registry;
+  };
 
   beforeEach(() => {
     tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'c4s-skill-symlink-'));
-    userDir = path.join(tmp, 'user');
+    skillsDir = path.join(tmp, 'skills');
     externalDir = path.join(tmp, 'external');
-    fs.mkdirSync(userDir, { recursive: true });
+    fs.mkdirSync(skillsDir, { recursive: true });
     fs.mkdirSync(externalDir, { recursive: true });
   });
   afterEach(() => {
     fs.rmSync(tmp, { recursive: true, force: true });
   });
 
-  it('discovers and selects a style symlinked into a user root', () => {
-    // Real style dir lives outside the user root; only a symlink to it sits under `.claude/skills`.
+  it('discovers and selects a style symlinked into the skills root', () => {
+    // Real style dir lives outside the root; only a symlink to it sits under `skills`.
     const target = writeStyleDir(externalDir, 'terse', 'Be terse.');
-    fs.symlinkSync(target, path.join(userDir, 'terse'), 'dir');
+    fs.symlinkSync(target, path.join(skillsDir, 'terse'), 'dir');
 
-    const registry = SkillRegistry.load([{ dir: userDir, source: 'user' }], { rescanTtlMs: 0 });
+    const registry = loadRooted();
 
     expect(registry.has('terse')).toBe(true);
     expect(registry.isSelectable('terse')).toBe(true);
@@ -46,9 +54,9 @@ describe('SkillRegistry — symlinked style dirs are discoverable (0.1.130 → n
 
   it('silently skips a broken symlink (no crash, not discovered)', () => {
     // Symlink pointing at a target that does not exist.
-    fs.symlinkSync(path.join(externalDir, 'does-not-exist'), path.join(userDir, 'ghost'), 'dir');
+    fs.symlinkSync(path.join(externalDir, 'does-not-exist'), path.join(skillsDir, 'ghost'), 'dir');
 
-    const registry = SkillRegistry.load([{ dir: userDir, source: 'user' }], { rescanTtlMs: 0 });
+    const registry = loadRooted();
 
     expect(registry.has('ghost')).toBe(false);
     expect(registry.listSelectable()).toHaveLength(0);

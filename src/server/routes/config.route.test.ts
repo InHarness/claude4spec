@@ -609,9 +609,11 @@ describe('PATCH /config — roots[] kind rules over HTTP (2.1.169)', () => {
     });
   }
 
-  it('rule 4: in a codebase project a root on `.claude/skills` saves — a lazy reader is not in the collision set', async () => {
+  it('rule 3: in a codebase project code roots on `.notes` and `docs` save — neither overlaps a write-target', async () => {
     writeFile({ $schemaVersion: 5, name: 'demo', projectType: 'codebase', roots: [code('code', 'src')] });
-    const res = await request(app(codebase())).patch('/config').send({ roots: [code('code', '.claude/skills')] });
+    const res = await request(app(codebaseMulti()))
+      .patch('/config')
+      .send({ roots: [code('code', '.notes'), code('docs', 'docs')] });
     expect(res.status).toBe(200);
   });
 
@@ -1201,10 +1203,10 @@ describe('GET /writing-styles — where a style comes from (0.2.57)', () => {
 
     const { PluginRegistryImpl } = await import('../core/plugin-host/registry.js');
     const { loadBuiltinEnvelopes } = await import('../core/plugin-host/loader.js');
-    const { SkillRegistry, findSkillsRoots } = await import('../services/skill-registry.js');
+    const { SkillRegistry } = await import('../services/skill-registry.js');
     const plugins = new PluginRegistryImpl();
     await loadBuiltinEnvelopes(plugins);
-    skillRegistry = SkillRegistry.load(findSkillsRoots(dir));
+    skillRegistry = SkillRegistry.load();
     for (const skill of plugins.listSkills()) skillRegistry.addPluginSkill(skill);
   });
   afterEach(() => {
@@ -1233,13 +1235,16 @@ describe('GET /writing-styles — where a style comes from (0.2.57)', () => {
    */
   it('serves every style with a source from the registry\'s set — the bundled class is gone', async () => {
     // 2.1.9: the set is the registry's `SkillSource` (project-rooted and
-    // project-exposed joined it); the all-sources rig is writing-styles.route.test.ts.
+    // project-exposed joined it); 2.2.43: `user` left it with the `.claude/skills`
+    // roots. The all-sources rig is writing-styles.route.test.ts.
     const { SKILL_SOURCES } = await import('../../shared/writing-styles.js');
+    expect([...SKILL_SOURCES].sort()).toEqual(['host', 'plugin', 'project-exposed', 'project-rooted']);
     const res = await request(app()).get('/writing-styles');
     const sources = (res.body.available as Array<{ source: string }>).map((s) => s.source);
     expect(sources.length).toBeGreaterThan(0);
     expect([...new Set(sources)].filter((x) => !(SKILL_SOURCES as readonly string[]).includes(x))).toEqual([]);
     expect(sources).not.toContain('bundled');
+    expect(sources).not.toContain('user');
     expect(res.body.active).toBe(STYLE);
   });
 });

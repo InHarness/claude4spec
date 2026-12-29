@@ -26,8 +26,6 @@ vi.mock('@tanstack/react-router', async (importOriginal) => ({
 import {
   AGENT_SKILLS_EMPTY_UNASSIGNED,
   AGENT_SKILLS_EMPTY_UNUSABLE,
-  AGENT_SKILLS_HELPER,
-  AGENT_SKILLS_SAVED,
   EXTERNAL_MCP_SETTINGS,
   EXTERNAL_SKILLS_SETTINGS,
 } from './ExternalIntegrationsElements.js';
@@ -64,7 +62,6 @@ let root: Root;
 let requests: Array<{ url: string; method: string; body?: string }>;
 let skillsList: unknown;
 let mcpVariants: Array<{ id: string; label: string; snippet: string }>;
-let localSave: () => Response;
 
 const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
@@ -85,7 +82,6 @@ beforeEach(() => {
     { id: 'http-workspace', label: 'HTTP (workspace)', snippet: SNIPPETS['http-workspace'] },
     { id: 'stdio', label: 'stdio', snippet: SNIPPETS.stdio },
   ];
-  localSave = () => json({ skills: [] });
   vi.stubGlobal(
     'fetch',
     vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -95,7 +91,6 @@ beforeEach(() => {
       requests.push({ url, method, body: typeof init?.body === 'string' ? init.body : undefined });
       if (url === '/api/external-skills') return json(skillsList);
       if (url.startsWith('/api/external-skills/bundle')) return new Response(new Blob(['zip']), { status: 200 });
-      if (url === '/api/external-skills/local' && method === 'POST') return localSave();
       if (url === '/api/_meta/mcp-config') return json({ variants: mcpVariants });
       return new Response('{}', { status: 404 });
     }),
@@ -296,54 +291,28 @@ describe('External Skills card (M22 `#external-skills`)', () => {
     expect(host.querySelector('[data-testid="external-skills-source-note"]')).toBeNull();
   });
 
-  it('[ac:ac-save-as-local-skills-nie-otwiera-okna] `Save as local skills` opens no confirmation window', async () => {
-    const confirm = vi.fn(() => true);
-    const alert = vi.fn();
-    const prompt = vi.fn(() => '');
-    vi.stubGlobal('confirm', confirm);
-    vi.stubGlobal('alert', alert);
-    vi.stubGlobal('prompt', prompt);
-    await mountCards(SPEC_CONFIG, 'external-skills');
-    const card = host.querySelector<HTMLElement>('#external-skills')!;
-
-    await act(async () => {
-      byText(card, 'Save as local skills')!.click();
-    });
-    await flush();
-
-    // No window of any kind: no browser confirm/alert/prompt, no dialog in the DOM.
-    expect(confirm).not.toHaveBeenCalled();
-    expect(alert).not.toHaveBeenCalled();
-    expect(prompt).not.toHaveBeenCalled();
-    expect(document.querySelector('dialog, [role="dialog"], [role="alertdialog"]')).toBeNull();
-    // The one click sent the save straight away, with the checked skills.
-    const posts = requests.filter((r) => r.method === 'POST');
-    expect(posts).toHaveLength(1);
-    expect(posts[0]!.url).toBe('/api/external-skills/local');
-    expect(JSON.parse(posts[0]!.body!)).toEqual({ skills: FOUR_SKILLS.map((s) => s.slug) });
-    expect(card.querySelector('[data-testid="external-skills-save-done"]')!.textContent).toBe(AGENT_SKILLS_SAVED);
-  });
-
-  it('a refused local save shows `Couldn\'t save skills: <reason>` and keeps the selection', async () => {
-    localSave = () => json({ error: { code: 'SKILL_READ_ONLY', message: 'c4s-refactor is read-only' } }, 409);
-    await mountCards(SPEC_CONFIG, 'external-skills');
-    const card = host.querySelector<HTMLElement>('#external-skills')!;
-    // Uncheck one skill, then save the rest.
-    await act(async () => {
-      card.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')[1]!.click();
-    });
-    await act(async () => {
-      byText(card, 'Save as local skills')!.click();
-    });
-    await flush();
-    expect(card.querySelector('[data-testid="external-skills-save-error"]')!.textContent).toBe(
-      "Couldn't save skills: c4s-refactor is read-only",
-    );
-    const checked = Array.from(card.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')).map((b) => b.checked);
-    expect(checked).toEqual([true, false, true, true]);
-    expect(JSON.parse(requests.find((r) => r.method === 'POST')!.body!)).toEqual({
-      skills: ['c4s-spec-reader', 'c4s-refactor', 'c4s-workflow-implementer'],
-    });
+  it('[section:stegqpdx] the card has one action — the download button — and exactly one CLI note under it; no `Save as local skills`', async () => {
+    for (const config of [SPEC_CONFIG, CODEBASE_CONFIG]) {
+      await mountCards(config, 'external-skills');
+      const el = host.querySelector<HTMLElement>('#external-skills [data-testid="external-skills-agent-skills"]')!;
+      expect(buttonLabels(el)).toEqual(['Download ZIP']);
+      expect(byText(el, 'Save as local skills')).toBeUndefined();
+      expect(el.textContent).not.toContain('Save as local skills');
+      expect(el.textContent).not.toContain('skills folder');
+      const hints = el.querySelectorAll('[data-testid="skills-cli-hint"]');
+      expect(hints).toHaveLength(1);
+      expect(hints[0]!.textContent).toContain('Same from the terminal:');
+      expect(hints[0]!.textContent).toContain('(writes directly to .claude/skills).');
+      expect(Array.from(el.querySelectorAll('p')).filter((p) => /Same from the terminal/.test(p.textContent ?? ''))).toHaveLength(1);
+      // Using the action sends no write of any kind.
+      await act(async () => {
+        byText(el, 'Download ZIP')!.click();
+      });
+      await flush();
+      expect(requests.every((r) => r.method === 'GET')).toBe(true);
+      act(() => root.unmount());
+      root = createRoot(host);
+    }
   });
 
   it('[section:stegqpdx] [section:8tvwx2ry] without the subject `sources` an empty set shows no empty state', async () => {
@@ -412,7 +381,6 @@ describe('External Skills card (M22 `#external-skills`)', () => {
     const boxes = Array.from(el.querySelectorAll<HTMLInputElement>('input[type="checkbox"]'));
     expect(boxes).toHaveLength(FOUR_SKILLS.length);
     expect(boxes.every((b) => b.checked)).toBe(true);
-    expect(el.textContent).toContain(AGENT_SKILLS_HELPER);
 
     // Full selection → "Download ZIP"; a partial one → "Download selected".
     expect(byText(el, 'Download ZIP')).toBeDefined();

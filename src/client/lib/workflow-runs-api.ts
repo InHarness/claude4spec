@@ -1,8 +1,12 @@
-import { useQuery } from '@tanstack/react-query';
-import { apiFetch, handle, unwrap } from './api-core.js';
+import { useQuery, type QueryClient } from '@tanstack/react-query';
+import { ApiError, PROJECT_ID, apiFetch, handle, unwrap } from './api-core.js';
 import {
+  WORKFLOW_INPUT_RUN_STATE_UNKNOWN,
   WORKFLOW_RUNS_KIND,
+  type WorkflowInputRunRow,
+  type WorkflowRunState,
   type WorkflowRunDetail,
+  type WorkflowRunQueuedDetail,
   type WorkflowRunLockRow,
   type WorkflowRunDiffResponse,
   type WorkflowRunStartRequest,
@@ -11,6 +15,7 @@ import {
   type WorkflowRunsListResponse,
 } from '../../shared/workflow-runs.js';
 import type { WorkflowRunRow } from '../../shared/entities.js';
+import { IMPLEMENTATION_RUN_FINAL_STATES } from '../../shared/implementations.js';
 import { systemRootId } from '../../shared/root-kinds.js';
 import { rootKindOf } from './root-kind.js';
 
@@ -72,9 +77,15 @@ export const workflowRunsApi = {
   async locks(): Promise<WorkflowRunLockRow[]> {
     return (await unwrap<WorkflowRunLockRow[] | undefined>(await apiFetch('/api/workflow-run-locks'))) ?? [];
   },
-  /** `GET /api/workflow-runs/:id` (`get-api-workflow-runs-id`). */
-  async get(id: string): Promise<WorkflowRunDetail> {
-    return unwrap<WorkflowRunDetail>(await apiFetch(`/api/workflow-runs/${encodeURIComponent(id)}`));
+  /**
+   * `GET /api/workflow-runs/:id` (`get-api-workflow-runs-id`). 2.2.43 (M66
+   * `hh5isgym`): a run without a file — a queued new start (`deferred`) or the
+   * trace of its exit without start (`not-started`) — answers only its header
+   * and one queue field ({@link WorkflowRunQueuedDetail}); tell it apart with
+   * {@link isWorkflowRunQueuedDetail}.
+   */
+  async get(id: string): Promise<WorkflowRunDetail | WorkflowRunQueuedDetail> {
+    return unwrap<WorkflowRunDetail | WorkflowRunQueuedDetail>(await apiFetch(`/api/workflow-runs/${encodeURIComponent(id)}`));
   },
   /**
    * 2.1.129 — `GET /api/workflow-runs/:id/diff` (`get-api-workflow-runs-id-diff`):
@@ -97,6 +108,9 @@ export const workflowRunsApi = {
    * `POST /api/workflow-runs` (`post-api-workflow-runs`): a start, a resume or a
    * resume with an answer. `202` before the loop's first step; a refusal is an
    * `ApiError` carrying the route's code and English message.
+   * 2.2.43 (M66 `be15nmos`): the body may carry `queue: true` („Queue”,
+   * „Queue run”); the answer is `{ id, threadId?, deferred? }` — a queued new
+   * start has no workflow thread yet and carries `deferred: { ahead }`.
    */
   async start(body: WorkflowRunStartRequest): Promise<WorkflowRunStartResponse> {
     return unwrap<WorkflowRunStartResponse>(
@@ -111,13 +125,51 @@ export const workflowRunsApi = {
    * 2.1.114 — `POST /api/workflow-runs/:id/stop` (`post-api-workflow-runs-id-stop`):
    * sets the run's stop marker and aborts the turn in progress; `200` with the
    * run's state at the moment of the answer. A refusal is an `ApiError`.
+   * 2.2.43 (M66 `ewp8o2w6`): also „Cancel” of a `deferred` run — the answer
+   * carries `cancelled: true` when the queue entry was cancelled, or
+   * `cancelTooLate: true` when its dequeue had already begun.
+   * `projectId`: the run's project, when it is not the current one (the
+   * „Cancel” of a `deferred` row of the workspace „Workflow runs” tab may stand
+   * at a run of a sibling project); the route is then read under that
+   * project's prefix.
    */
-  async stop(id: string): Promise<WorkflowRunStopResponse> {
-    return unwrap<WorkflowRunStopResponse>(
-      await apiFetch(`/api/workflow-runs/${encodeURIComponent(id)}/stop`, { method: 'POST' }),
-    );
+  async stop(id: string, projectId?: string): Promise<WorkflowRunStopResponse> {
+    const path = `/workflow-runs/${encodeURIComponent(id)}/stop`;
+    if (projectId && projectId !== PROJECT_ID) {
+      return unwrap<WorkflowRunStopResponse>(
+        await fetch(`/api/projects/${encodeURIComponent(projectId)}${path}`, { method: 'POST' }),
+      );
+    }
+    return unwrap<WorkflowRunStopResponse>(await apiFetch(`/api${path}`, { method: 'POST' }));
   },
 };
+
+/**
+ * 2.2.43 (M66 `hh5isgym`): whether a detail is the header of a run WITHOUT a
+ * file (a queued new start or its exit trace) — it carries no node instances,
+ * no threads and no report, so the views show no instance tree for it.
+ */
+export function isWorkflowRunQueuedDetail(
+  detail: WorkflowRunDetail | WorkflowRunQueuedDetail,
+): detail is WorkflowRunQueuedDetail {
+  return !('nodes' in detail) || detail.nodes == null;
+}
+
+/** 2.2.43 (M66 L5 „Sloty”): the toast action that repeats a refused request with `queue: true`. */
+export const QUEUE_ACTION_LABEL = 'Queue';
+
+/**
+ * 2.2.43 (M66 `yevhwzus`): whether a start was refused because the
+ * repository is busy (`409 WORKFLOW_RUNNING`) — the refusal „Queue” answers.
+ */
+export function isWorkflowRunningRefusal(err: unknown): boolean {
+  return err instanceof ApiError && err.code === 'WORKFLOW_RUNNING';
+}
+
+/** The same start request with `queue: true` — what „Queue” and „Queue run” send. */
+export function queuedWorkflowRunStart<T extends WorkflowRunStartRequest>(body: T): T {
+  return { ...body, queue: true };
+}
 
 /**
  * 2.1.161 (M66 L5 `k4f5501k` „Stan”, endpoint `get-api-workspace-workflow-runs`)
@@ -182,6 +234,76 @@ export const workspaceWorkflowRunsApi = {
     return (await unwrap<WorkflowRunRow[] | undefined>(await fetch(workspaceWorkflowRunsUrl(cursor)))) ?? [];
   },
 };
+
+/** The interval at which a list or a detail in motion re-reads. */
+export const WORKFLOW_RUNS_POLL_MS = 3000;
+
+/**
+ * M66 L5 `Stan`: a Run in a state that is not final moves — while the list
+ * carries one, the list re-reads. The unknown state (a host that does not
+ * answer) is not a runner state and does not keep polling.
+ */
+export function workflowInputRunPending(run: Pick<WorkflowInputRunRow, 'state'>): boolean {
+  return run.state !== WORKFLOW_INPUT_RUN_STATE_UNKNOWN && !IMPLEMENTATION_RUN_FINAL_STATES.includes(run.state);
+}
+
+/**
+ * 2.2.43 (M66 L5 `k4f5501k` „Stan”): the local states that move without a file
+ * event — `running` (statuses change between file events) and `deferred` (the
+ * transition `deferred → not-started` writes no file and emits no WS event).
+ */
+export function workflowRunStatePolls(state: WorkflowRunState | string | undefined): boolean {
+  return state === 'running' || state === 'deferred';
+}
+
+/**
+ * The refetch interval of the list `['workflow-runs', rootId]` or of a detail
+ * `['workflow-run', rootId, path]`: 3 s while the list carries a local run
+ * `running` or `deferred`, or a Run in a known non-terminal state; 3 s while
+ * the detail is `running` or `deferred`; otherwise off.
+ */
+export function workflowRunsPollInterval(
+  data: Pick<WorkflowRunsListResponse, 'data' | 'runs'> | { state: WorkflowRunState } | undefined,
+): number | false {
+  if (!data) return false;
+  if ('state' in data) return workflowRunStatePolls(data.state) ? WORKFLOW_RUNS_POLL_MS : false;
+  if ((data.data ?? []).some((r) => workflowRunStatePolls(r.state))) return WORKFLOW_RUNS_POLL_MS;
+  return (data.runs ?? []).some(workflowInputRunPending) ? WORKFLOW_RUNS_POLL_MS : false;
+}
+
+/**
+ * The query of the list, shared by the view, the badges and the `Cancel`
+ * actions at the artifact screens. 2.2.43 (M66 L5 „Stan”): the polling
+ * condition belongs to the QUERY, not to the list view — every reader carries
+ * it, so the list re-reads while any reader is mounted, also with the list
+ * view closed (a plan's badge goes from „Queued” to „Not started” by itself).
+ */
+export function useWorkflowRunsList(enabled = true) {
+  return useQuery<WorkflowRunsListResponse>({
+    queryKey: WORKFLOW_RUNS_QUERY_KEY,
+    queryFn: () => workflowRunsApi.list(),
+    enabled,
+    refetchInterval: (query) => workflowRunsPollInterval(query.state.data),
+  });
+}
+
+/**
+ * 2.2.43 (M66 L5 „Stan”): the prefixes a run action invalidates right after
+ * the route's answer — the answer from the input field, „Resume”, „Stop” and
+ * the queue actions „Queue”, „Queue run” and „Cancel”.
+ */
+export const WORKFLOW_RUN_ACTION_INVALIDATED_PREFIXES = [
+  WORKFLOW_RUN_DETAIL_PREFIX,
+  WORKFLOW_RUNS_LIST_PREFIX,
+  WORKSPACE_WORKFLOW_RUNS_PREFIX,
+] as const;
+
+/** Invalidates {@link WORKFLOW_RUN_ACTION_INVALIDATED_PREFIXES}; call it right after the route answers. */
+export function invalidateWorkflowRunQueries(qc: Pick<QueryClient, 'invalidateQueries'>): void {
+  for (const prefix of WORKFLOW_RUN_ACTION_INVALIDATED_PREFIXES) {
+    void qc.invalidateQueries({ queryKey: [...prefix] });
+  }
+}
 
 /** The run row of a workflow thread: the list row whose `threadId` is the thread's id. */
 export function workflowRunRowOfThread<T extends { threadId?: string }>(

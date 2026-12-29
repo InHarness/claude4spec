@@ -11,12 +11,17 @@
  * 2.2.8 (Brief §12.3): the shell's status icon at the start of a row, the time
  * column (relative start, full date in the tooltip, live counter, duration),
  * and the click of any row without a thread here through `openTabItem`.
+ *
+ * 2.2.43 (M66 L5 „Sloty”, `hh5isgym`, `5mi1wft5`, `ewp8o2w6`): the `deferred`
+ * and `not-started` rows of this tab and of the project's list
+ * (`WorkflowRunsList`, ui-view `workflow-runs-list`), with „Cancel”.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, createElement } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import type { WorkflowRunRow } from '../../../shared/entities.js';
+import type { WorkflowRunListRow, WorkflowRunsListResponse } from '../../../shared/workflow-runs.js';
 
 const nav = vi.hoisted(() => ({ navigate: vi.fn() }));
 
@@ -40,6 +45,7 @@ import {
   workspaceWorkflowRunItemKey,
   workspaceWorkflowRunsPollInterval,
 } from './WorkspaceWorkflowRunsTab.js';
+import { WorkflowRunsList } from './WorkflowRunsList.js';
 import {
   WORKSPACE_WORKFLOW_RUNS_WINDOW,
   nextWorkspaceWorkflowRunsCursor,
@@ -89,6 +95,8 @@ function unreadable(id: string, code: string): WorkflowRunRow {
 }
 
 let answers: Record<string, WorkflowRunRow[]>;
+/** The answer of the project's list `GET /api/workflow-runs?limit=200`. */
+let listRows: WorkflowRunListRow[];
 let fetchMock: ReturnType<typeof vi.fn>;
 let container: HTMLDivElement;
 let root: Root;
@@ -134,8 +142,14 @@ beforeEach(() => {
       const qs = decodeURIComponent(u.slice(BASE.length).replace(/^\?/, ''));
       return json({ data: answers[qs] ?? [] });
     }
+    if (u.startsWith('/api/workflow-runs?')) {
+      const body: WorkflowRunsListResponse = { data: listRows, total: listRows.length, runs: [], dirIgnored: false, unignoreLine: '' };
+      return json(body);
+    }
+    if (u.endsWith('/stop')) return json({ data: { state: 'not-started', cancelled: true } });
     return json({});
   });
+  listRows = [];
   vi.stubGlobal('fetch', fetchMock);
   nav.navigate.mockReset();
   useChatStore.setState({ chatOpen: true, chatScreen: 'list', chatListTab: 'workflow-runs', chatThreadId: null, chatTabItem: null });
@@ -381,6 +395,180 @@ describe('Workflow runs tab — polling (M66 k4f5501k, M55 odxso9ah)', () => {
     expect(workspaceWorkflowRunsPollInterval([local('l', { state: 'waiting' }), unknownRow])).toBe(30_000);
     expect(workspaceWorkflowRunsPollInterval([goneRow, local('l', { state: 'waiting' }), remote('r', { state: 'interrupted' })])).toBe(false);
     expect(workspaceWorkflowRunsPollInterval([])).toBe(false);
+  });
+
+  it('[section:k4f5501k] 2.2.43: a local deferred row is non-terminal, a local not-started row is terminal', () => {
+    expect(workspaceWorkflowRunsPollInterval([local('l', { state: 'deferred' })])).toBe(5_000);
+    expect(workspaceWorkflowRunsPollInterval([local('l', { state: 'not-started' })])).toBe(false);
+    expect(workspaceWorkflowRunsPollInterval([local('l', { state: 'not-started' }), remote('r', { state: 'done' })])).toBe(false);
+  });
+});
+
+const stopRequests = () =>
+  fetchMock.mock.calls
+    .filter(([url, init]) => String(url).endsWith('/stop') && (init as RequestInit | undefined)?.method === 'POST')
+    .map(([url]) => String(url));
+
+describe('Workflow runs tab — queued and not-started rows (2.2.43, M66 k4f5501k)', () => {
+  it('[ac:ac-wiersz-deferred-w-zakladce-workflow-r] a deferred row has the „Working” icon and a live counter from createdAt', async () => {
+    const createdAt = new Date(Date.now() - 65_000).toISOString();
+    answers[''] = [local('l-q', { state: 'deferred', queuePosition: { ahead: 2, kind: 'start' }, createdAt })];
+    await mount();
+    const icon = rowEl('l-q').querySelector('[data-thread-row-status]')!;
+    expect(icon.getAttribute('data-thread-row-status')).toBe('working');
+    expect(icon.getAttribute('title')).toBe('Working');
+    expect(rowEl('l-q').querySelector('[data-column="started"] [data-elapsed-clock]')!.textContent).toMatch(/^1:0[5-9]$/);
+    expect(workflowRunRowStatus(local('l', { state: 'deferred' }))).toBe('working');
+  });
+
+  it('[ac:ac-wiersz-deferred-w-zakladce-workflow-r-2] a deferred row: „Queued · {ahead} ahead” in the state column and „Local” in „Where”', async () => {
+    answers[''] = [local('l-q', { state: 'deferred', queuePosition: { ahead: 3, kind: 'start' } }), remote('r-q', { state: 'queued' })];
+    await mount();
+    expect(cell('l-q', 'state')).toBe('Queued · 3 ahead');
+    expect(cell('l-q', 'where')).toBe('Local');
+    // The Remote Run's `queued` has neither the count nor „Local”.
+    expect(cell('r-q', 'state')).toBe('queued');
+    expect(cell('r-q', 'where')).toBe('Runner A');
+    expect(rowEl('r-q').querySelector('[data-workspace-workflow-run-cancel]')).toBeNull();
+  });
+
+  it('[section:ewp8o2w6] „Cancel” of a deferred row posts stop in the run’s project and invalidates the three prefixes, without opening the row', async () => {
+    answers[''] = [
+      local('l-q', { state: 'deferred', queuePosition: { ahead: 0, kind: 'start' } }),
+      local('l-s', { state: 'deferred', queuePosition: { ahead: 1, kind: 'start' }, projectId: 'other', projectName: 'Other' }),
+    ];
+    await mount();
+    const invalidate = vi.spyOn(qc, 'invalidateQueries');
+    const cancel = rowEl('l-q').querySelector('[data-workspace-workflow-run-cancel]')!;
+    expect(cancel.textContent).toBe('Cancel');
+    await click(cancel);
+    expect(stopRequests()).toEqual(['/api/workflow-runs/l-q/stop']);
+    const keys = invalidate.mock.calls.map(([f]) => (f as { queryKey: unknown[] }).queryKey);
+    expect(keys).toEqual(expect.arrayContaining([['workflow-run'], ['workflow-runs'], ['workspace-workflow-runs']]));
+    expect(useChatStore.getState().chatScreen).toBe('list');
+    expect(useChatStore.getState().chatTabItem).toBeNull();
+
+    await click(rowEl('l-s').querySelector('[data-workspace-workflow-run-cancel]'));
+    expect(stopRequests()).toEqual(['/api/workflow-runs/l-q/stop', '/api/projects/other/workflow-runs/l-s/stop']);
+  });
+
+  it('[section:5mi1wft5] a not-started row: „Not started”, no icon, the refusal’s code or „Cancelled” in the tooltip, no action', async () => {
+    answers[''] = [
+      local('l-ref', { state: 'not-started', queueExit: { exit: 'refused', code: 'WORKFLOW_NOT_RELEASED', message: 'No release.' } }),
+      local('l-can', { state: 'not-started', queueExit: { exit: 'cancelled' } }),
+    ];
+    await mount();
+    for (const id of ['l-ref', 'l-can']) {
+      expect(cell(id, 'state')).toBe('Not started');
+      expect(rowEl(id).querySelector('[data-thread-row-status]')).toBeNull();
+      expect(rowEl(id).querySelector('[data-elapsed-clock]')).toBeNull();
+      expect(rowEl(id).querySelector('button')).toBeNull();
+    }
+    expect(rowEl('l-ref').querySelector('[data-column="state"]')!.getAttribute('title')).toContain('WORKFLOW_NOT_RELEASED');
+    expect(rowEl('l-can').querySelector('[data-column="state"]')!.getAttribute('title')).toBe('Cancelled');
+  });
+
+  it('[ac:ac-wiersz-zakladki-workflow-runs-pozycji] an entry refused at dequeue turns into „Not started” by polling, without a user action', async () => {
+    answers[''] = [local('l-q', { state: 'deferred', queuePosition: { ahead: 0, kind: 'start' } })];
+    await mount();
+    expect(cell('l-q', 'state')).toBe('Queued · 0 ahead');
+    // The deferred row keeps the window polling (no file, no WS event).
+    expect(workspaceWorkflowRunsPollInterval(answers['']!)).toBe(5_000);
+    answers[''] = [local('l-q', { state: 'not-started', queueExit: { exit: 'refused', code: 'WORKFLOW_RUNNING_ELSEWHERE' } })];
+    await act(async () => {
+      await qc.refetchQueries({ queryKey: workspaceWorkflowRunsKey(), exact: true });
+    });
+    await flush();
+    expect(cell('l-q', 'state')).toBe('Not started');
+    expect(rowEl('l-q').querySelector('[data-column="state"]')!.getAttribute('title')).toBe('WORKFLOW_RUNNING_ELSEWHERE');
+    expect(rowEl('l-q').querySelector('[data-workspace-workflow-run-cancel]')).toBeNull();
+    expect(stopRequests()).toEqual([]);
+  });
+
+  it('[section:5mi1wft5] a resume with a refused trace keeps the file’s state, with the refusal’s code in the tooltip', async () => {
+    answers[''] = [local('l-r', { state: 'interrupted', threadId: 'wt-r', queueExit: { exit: 'refused', code: 'WORKFLOW_NOT_RELEASED' } })];
+    await mount();
+    expect(cell('l-r', 'state')).toBe('interrupted');
+    expect(rowEl('l-r').querySelector('[data-column="state"]')!.getAttribute('title')).toBe('WORKFLOW_NOT_RELEASED');
+  });
+
+  it('[section:k4f5501k] a deferred row without threadId opens the run screen, not a thread', async () => {
+    answers[''] = [local('l-q', { state: 'deferred', queuePosition: { ahead: 0, kind: 'start' } })];
+    await mount();
+    await click(rowEl('l-q'));
+    expect(useChatStore.getState().chatScreen).toBe('tab-item');
+    expect(useChatStore.getState().chatTabItem).toEqual({ tab: 'workflow-runs', key: 'local:app:l-q' });
+    expect(useChatStore.getState().chatThreadId).toBeNull();
+  });
+});
+
+function listRow(id: string, over: Partial<WorkflowRunListRow> = {}): WorkflowRunListRow {
+  return {
+    id,
+    workflowProject: 'brief-implementation',
+    input: { kind: 'briefs', projectId: 'app', path: `${id}.md` },
+    createdAt: '2026-12-01T10:00:00.000Z',
+    state: 'done',
+    commitCount: 0,
+    ...over,
+  };
+}
+
+async function mountList() {
+  await act(async () => {
+    root.render(createElement(QueryClientProvider, { client: qc }, createElement(WorkflowRunsList)));
+  });
+  await flush();
+}
+
+const listRowEl = (id: string) => container.querySelector(`[data-workflow-run-row="${id}"]`)!;
+const listBadge = (id: string) => listRowEl(id).querySelector('[data-workflow-run-state-badge]')!;
+
+describe('Workflow runs list — queued and not-started rows (2.2.43, M66 k4f5501k)', () => {
+  it('[ac:ac-lista-przebiegow-pokazuje-wiersz-defe] a deferred row shows the number of entries ahead of it', async () => {
+    listRows = [listRow('l-q', { state: 'deferred', queuePosition: { ahead: 4, kind: 'start' } })];
+    await mountList();
+    expect(listBadge('l-q').textContent).toBe('Queued · 4 ahead');
+    expect(listBadge('l-q').getAttribute('data-workflow-run-state-badge')).toBe('deferred');
+  });
+
+  it('[section:ewp8o2w6] „Cancel” of a deferred row posts stop and invalidates the three prefixes', async () => {
+    listRows = [listRow('l-q', { state: 'deferred', queuePosition: { ahead: 0, kind: 'start' } }), listRow('l-d')];
+    await mountList();
+    expect(container.querySelector('[data-workflow-run-row-cancel="l-d"]')).toBeNull();
+    const invalidate = vi.spyOn(qc, 'invalidateQueries');
+    await click(container.querySelector('[data-workflow-run-row-cancel="l-q"] button'));
+    expect(stopRequests()).toEqual(['/api/workflow-runs/l-q/stop']);
+    const keys = invalidate.mock.calls.map(([f]) => (f as { queryKey: unknown[] }).queryKey);
+    expect(keys).toEqual(expect.arrayContaining([['workflow-run'], ['workflow-runs'], ['workspace-workflow-runs']]));
+    expect(nav.navigate).not.toHaveBeenCalled();
+  });
+
+  it('[section:5mi1wft5] a not-started row: „Not started” with the refusal’s code or „Cancelled” in the tooltip, no action', async () => {
+    listRows = [
+      listRow('l-ref', { state: 'not-started', queueExit: { exit: 'refused', code: 'WORKFLOW_NOT_RELEASED' } }),
+      listRow('l-can', { state: 'not-started', queueExit: { exit: 'cancelled' } }),
+      listRow('l-int', { state: 'interrupted', queueExit: { exit: 'refused', code: 'WORKFLOW_NOT_RELEASED' } }),
+    ];
+    await mountList();
+    expect(listBadge('l-ref').textContent).toBe('Not started');
+    expect(listBadge('l-ref').getAttribute('title')).toBe('WORKFLOW_NOT_RELEASED');
+    expect(listBadge('l-can').textContent).toBe('Not started');
+    expect(listBadge('l-can').getAttribute('title')).toBe('Cancelled');
+    expect(container.querySelector('[data-workflow-run-row-cancel="l-ref"]')).toBeNull();
+    expect(container.querySelector('[data-workflow-run-row-open-thread]')).toBeNull();
+    // A resume with a refused trace keeps the file's state.
+    expect(listBadge('l-int').textContent).toBe('interrupted');
+    expect(listBadge('l-int').getAttribute('title')).toBe('WORKFLOW_NOT_RELEASED');
+  });
+
+  it('[section:k4f5501k] a row without threadId has no „Open thread”; a click opens the run’s report', async () => {
+    listRows = [listRow('l-q', { state: 'deferred', queuePosition: { ahead: 0, kind: 'start' } })];
+    await mountList();
+    expect(container.querySelector('[data-workflow-run-row-open-thread]')).toBeNull();
+    await click(container.querySelector('[data-workflow-run-open-report="l-q"]'));
+    expect(nav.navigate).toHaveBeenCalledWith({ to: '/workflow-runs/$id', params: { id: 'l-q' } });
+    expect(useChatStore.getState().chatThreadId).toBeNull();
   });
 });
 

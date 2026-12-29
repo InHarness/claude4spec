@@ -590,10 +590,10 @@ describe('config — roots[] / v4 migration (0.1.96)', () => {
     // Two roots that never see each other's files: the namespace of '.' skips the
     // dot-dir, and the one inside it never climbs out.
     // (2.1.9: not `.claude4spec/skills` — that is the `skills` system root's own dir now.)
-    const skills = userRoot('styles', '.claude/skills');
-    expect(validateRootDirs([builtinPagesRoot('.'), skills]).errors).toEqual([]);
+    const notes = userRoot('notes', '.notes');
+    expect(validateRootDirs([builtinPagesRoot('.'), notes]).errors).toEqual([]);
     // Order must not change the verdict either.
-    expect(validateRootDirs([skills, builtinPagesRoot('.')]).errors).toEqual([]);
+    expect(validateRootDirs([notes, builtinPagesRoot('.')]).errors).toEqual([]);
 
     expect(validateRootDirs([userRoot('docs', 'docs'), userRoot('arch', 'docs/.archive')]).errors).toEqual([]);
   });
@@ -621,8 +621,10 @@ describe('config — roots[] / v4 migration (0.1.96)', () => {
     ]);
   });
 
-  it('validateRootDirs allows .claude/skills as a user root (writing styles, M15)', () => {
-    expect(validateRootDirs([builtinPagesRoot('pages'), userRoot('styles', '.claude/skills')]).errors).toHaveLength(0);
+  it('validateRootDirs allows .notes and docs as user roots next to the base root', () => {
+    expect(
+      validateRootDirs([builtinPagesRoot('pages'), userRoot('notes', '.notes'), userRoot('docs', 'docs')]).errors,
+    ).toHaveLength(0);
   });
 
   it('[ac:ac-korzen-uzytkownika-o-identyfikatorze] roots[] entry with id plans is a reserved-identifier error', () => {
@@ -862,8 +864,10 @@ describe('config — roots[] / v4 migration (0.1.96)', () => {
     expect(() =>
       parseRootsArray([builtinPagesRoot(), codeRoot('docs', 'docs')], { capabilities: caps, previous }),
     ).toThrow(/root 'docs' cannot change its kind from 'pages' to 'sources'/);
-    // The same kind, or a new id, passes.
-    expect(() => parseRootsArray([builtinPagesRoot(), userRoot('docs', 'guides')], { capabilities: caps, previous })).not.toThrow();
+    // The same kind, or a new id, passes. (Rule 5: the subject `sources` needs its root beside them.)
+    expect(() =>
+      parseRootsArray([builtinPagesRoot(), userRoot('docs', 'guides'), codeRoot('code', 'src')], { capabilities: caps, previous }),
+    ).not.toThrow();
     expect(() => parseRootsArray([builtinPagesRoot(), codeRoot('api', 'api')], { capabilities: caps, previous })).not.toThrow();
   });
 
@@ -886,7 +890,7 @@ describe('config — roots[] / v4 migration (0.1.96)', () => {
     expect(errors[0]).toMatch(/overlaps/);
   });
 
-  it('[ac:ac-dir-rootu-nie-moze-overlappowac-write-ta] a user root of any kind overlapping a system root or .claude4spec/plugins is an error; .claude/skills is allowed', () => {
+  it('[ac:ac-dir-rootu-nie-moze-overlappowac-write-ta] a user root of any kind overlapping a system root or .claude4spec/plugins is an error', () => {
     expect(validateRootDirs([codeRoot('code', '.claude4spec/briefs')], CODEBASE).errors).toContain(
       "config.json: 'code' overlaps write-target 'briefs'",
     );
@@ -894,7 +898,7 @@ describe('config — roots[] / v4 migration (0.1.96)', () => {
       "config.json: 'gen' overlaps write-target '.claude4spec/plugins'",
     );
     expect(validateRootDirs([builtinPagesRoot('pages'), codeRoot('pages-code', 'pages/src')]).errors).toHaveLength(1);
-    expect(validateRootDirs([codeRoot('styles', '.claude/skills')], CODEBASE).errors).toEqual([]);
+    expect(validateRootDirs([codeRoot('notes', '.notes'), codeRoot('docs', 'docs')], CODEBASE).errors).toEqual([]);
   });
 
   it('[ac:ac-projekt-ktorego-konfiguracja-nie-zawi] a config with no `pages` id and the base root `docs` loads without a validation error', () => {

@@ -19,24 +19,38 @@
  * root's directory: the view gives the exception line to add to `.gitignore`.
  *
  * Query `['workflow-runs', rootId]`, invalidated by a `file:changed` in a root
- * of the `workflow-runs` kind (`workflowRunInvalidationFor`); while the list
- * carries a Run in a state that is not final, the view re-reads it.
+ * of the `workflow-runs` kind (`workflowRunInvalidationFor`). 2.2.43: the
+ * polling condition belongs to the query (`useWorkflowRunsList` in
+ * `workflow-runs-api.ts`), not to this view; it is re-exported here for the
+ * existing imports.
+ *
+ * 2.2.43 (M66 L5 `k4f5501k`, `hh5isgym`, `5mi1wft5`, `ewp8o2w6`): a `deferred`
+ * row shows „Queued · {ahead} ahead” (the entries ahead of it, from
+ * `queuePosition.ahead`) and the action „Cancel” (`POST
+ * /api/workflow-runs/:id/stop`, then the three prefixes invalidated); a
+ * `not-started` row shows „Not started” with the refusal's code or
+ * „Cancelled” in the tooltip; a resume with a `refused` trace keeps the
+ * file's state with the refusal's code in the tooltip. A row without
+ * `threadId` has no „Open thread”: a click opens the run's report only.
  */
-import { useQuery } from '@tanstack/react-query';
 import { useNavigate } from '@tanstack/react-router';
 import { MessageSquare, Workflow } from 'lucide-react';
 import {
-  WORKFLOW_INPUT_RUN_STATE_UNKNOWN,
   WORKFLOW_RUNS_DIR,
   type WorkflowInputRunRow,
   type WorkflowRunInput,
   type WorkflowRunListRow,
   type WorkflowRunState,
-  type WorkflowRunsListResponse,
 } from '../../../shared/workflow-runs.js';
-import { IMPLEMENTATION_RUN_FINAL_STATES } from '../../../shared/implementations.js';
 import { ApiError } from '../../lib/api-core.js';
-import { WORKFLOW_RUNS_QUERY_KEY, workflowRunsApi } from '../../lib/workflow-runs-api.js';
+import { useWorkflowRunsList, workflowInputRunPending } from '../../lib/workflow-runs-api.js';
+import {
+  CANCEL_QUEUED_RUN_LABEL,
+  CANCELLING_QUEUED_RUN_LABEL,
+  useCancelQueuedWorkflowRun,
+  workflowRunQueueExitTooltip,
+  workflowRunQueueStateLabel,
+} from './WorkspaceWorkflowRunsTab.js';
 import { EntityListRow } from '../../host-ui-kit/list/EntityListRow.js';
 import { Badge } from '../../host-ui-kit/actions/Badge.js';
 import { ActionButton } from '../../host-ui-kit/actions/ActionButton.js';
@@ -46,40 +60,13 @@ import { WORKFLOW_RUN_STATE_COLOR, WORKFLOW_RUN_STATE_LABEL, workflowRunCommitsL
 import { useOpenWorkflowThread, useResumeWorkflowRun } from './WorkflowRunPage.js';
 import type { Tag } from '../../../shared/plugin-host/tag.js';
 
-/** The interval at which a list or a detail in motion re-reads. */
-export const WORKFLOW_RUNS_POLL_MS = 3000;
-
-/**
- * M66 L5 `Stan`: a Run in a state that is not final moves — while the list
- * carries one, the list re-reads. The unknown state (a host that does not
- * answer) is not a runner state and does not keep polling.
- */
-export function workflowInputRunPending(run: Pick<WorkflowInputRunRow, 'state'>): boolean {
-  return run.state !== WORKFLOW_INPUT_RUN_STATE_UNKNOWN && !IMPLEMENTATION_RUN_FINAL_STATES.includes(run.state);
-}
-
-/**
- * The refetch interval of the list or of a detail: a Run not final in the list,
- * or a run the loop is running (its statuses move between file events).
- */
-export function workflowRunsPollInterval(
-  data: Pick<WorkflowRunsListResponse, 'data' | 'runs'> | { state: WorkflowRunState } | undefined,
-): number | false {
-  if (!data) return false;
-  if ('state' in data) return data.state === 'running' ? WORKFLOW_RUNS_POLL_MS : false;
-  if (data.data.some((r) => r.state === 'running')) return WORKFLOW_RUNS_POLL_MS;
-  return (data.runs ?? []).some(workflowInputRunPending) ? WORKFLOW_RUNS_POLL_MS : false;
-}
-
-/** The query of the list, shared by the view and the workflow actions at an input's screen. */
-export function useWorkflowRunsList(enabled = true) {
-  return useQuery<WorkflowRunsListResponse>({
-    queryKey: WORKFLOW_RUNS_QUERY_KEY,
-    queryFn: () => workflowRunsApi.list(),
-    enabled,
-    refetchInterval: (query) => workflowRunsPollInterval(query.state.data),
-  });
-}
+/** 2.2.43: moved to `workflow-runs-api.ts` (the polling condition is the query's); re-exported for the existing imports. */
+export {
+  WORKFLOW_RUNS_POLL_MS,
+  useWorkflowRunsList,
+  workflowInputRunPending,
+  workflowRunsPollInterval,
+} from '../../lib/workflow-runs-api.js';
 
 /** The input as one line: its kind, its path and its project. */
 export function workflowInputLabel(input: WorkflowRunInput): string {
@@ -93,6 +80,7 @@ export function WorkflowRunsList() {
   const navigate = useNavigate();
   const openThread = useOpenWorkflowThread();
   const { resume, resuming } = useResumeWorkflowRun();
+  const { cancel, cancelling } = useCancelQueuedWorkflowRun();
 
   let body;
   if (list.isPending) {
@@ -134,8 +122,10 @@ export function WorkflowRunsList() {
                   <WorkflowRunRowActions
                     row={r}
                     resuming={resuming}
+                    cancelling={cancelling}
                     onOpenThread={openThread}
                     onResume={(id) => void resume(id)}
+                    onCancel={(id) => void cancel(id)}
                   />
                 }
               >
@@ -187,7 +177,7 @@ function WorkflowRunRowBody({ row }: { row: WorkflowRunListRow }) {
       <span data-workflow-run-input className="text-[12px]" style={{ color: 'var(--c-muted)' }}>
         {workflowInputLabel(row.input)}
       </span>
-      <WorkflowRunStateBadge state={row.state} />
+      <WorkflowRunListStateBadge row={row} />
       <span data-workflow-run-progress className="text-[11.5px] font-mono" style={{ color: 'var(--c-subtle)' }}>
         {workflowRunCommitsLabel(row.commitCount)}
       </span>
@@ -198,20 +188,46 @@ function WorkflowRunRowBody({ row }: { row: WorkflowRunListRow }) {
   );
 }
 
-/** The row's actions: "Open thread" when the run has a workflow thread here, "Resume" at `interrupted`. */
+/**
+ * 2.2.43: the state badge of a list row — „Queued · {ahead} ahead” for
+ * `deferred`, „Not started” for `not-started`, with the queue trace's tooltip.
+ */
+function WorkflowRunListStateBadge({ row }: { row: WorkflowRunListRow }) {
+  const label = row.state === 'deferred' || row.state === 'not-started'
+    ? workflowRunQueueStateLabel(row.state, row.queuePosition)
+    : WORKFLOW_RUN_STATE_LABEL[row.state];
+  return (
+    <span
+      data-workflow-run-state-badge={row.state}
+      data-queue-exit={row.queueExit?.exit}
+      title={workflowRunQueueExitTooltip(row.state, row.queueExit)}
+    >
+      <Badge label={label} mono small foreground={WORKFLOW_RUN_STATE_COLOR[row.state]} />
+    </span>
+  );
+}
+
+/**
+ * The row's actions: "Open thread" when the run has a workflow thread here,
+ * "Resume" at `interrupted`, 2.2.43 "Cancel" at `deferred`.
+ */
 function WorkflowRunRowActions({
   row,
   resuming,
+  cancelling,
   onOpenThread,
   onResume,
+  onCancel,
 }: {
   row: WorkflowRunListRow;
   resuming: string | null;
+  cancelling: string | null;
   onOpenThread: (threadId: string) => void;
   onResume: (id: string) => void;
+  onCancel: (id: string) => void;
 }) {
   const threadId = row.threadId;
-  if (!threadId && row.state !== 'interrupted') return null;
+  if (!threadId && row.state !== 'interrupted' && row.state !== 'deferred') return null;
   return (
     <span className="flex items-center gap-2 shrink-0">
       {threadId && (
@@ -226,6 +242,15 @@ function WorkflowRunRowActions({
             variant="primary"
             disabled={resuming != null}
             onClick={() => onResume(row.id)}
+          />
+        </span>
+      )}
+      {row.state === 'deferred' && (
+        <span data-workflow-run-row-cancel={row.id}>
+          <ActionButton
+            label={cancelling === row.id ? CANCELLING_QUEUED_RUN_LABEL : CANCEL_QUEUED_RUN_LABEL}
+            disabled={cancelling != null}
+            onClick={() => onCancel(row.id)}
           />
         </span>
       )}

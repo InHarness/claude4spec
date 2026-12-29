@@ -29,6 +29,7 @@ export const BASELINE_TABLES: ReadonlySet<string> = new Set([
   'section_index',
   'spec_release',
   'tag',
+  'workflow_run_queue_payload',
 ]);
 
 /*

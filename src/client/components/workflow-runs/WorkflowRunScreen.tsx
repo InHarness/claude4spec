@@ -23,6 +23,11 @@
  *   older window is polled and kept after the tab closes. A key that resolves
  *   to no run once both observed windows are read calls `onMissing` — the shell
  *   falls back to the list.
+ * - 2.2.43 (M66 L5 „Sloty”, `hh5isgym`, `5mi1wft5`): a local run shows its
+ *   start-queue position „Queued · {ahead} ahead”, and with a queue trace the
+ *   refusal's code and message or „Cancelled” (the field „Queue”). The screen
+ *   never shows an instance tree, so a new start without a file (`deferred`
+ *   or `not-started`) reads like any other row.
  */
 import type { ReactNode } from 'react';
 import { useEffect, useRef } from 'react';
@@ -58,6 +63,7 @@ import {
   workspaceWorkflowRunsPollInterval,
 } from './WorkspaceWorkflowRunsTab.js';
 import { WORKFLOW_RUN_STATE_COLOR } from './workflow-run-labels.js';
+import { workflowRunQueueLine } from './WorkflowRunPage.js';
 
 export const OPEN_RUN_PAGE_LABEL = 'Open page';
 
@@ -249,6 +255,8 @@ export function WorkflowRunScreen({ itemKey, onMissing }: ChatTabItemScreenProps
   };
 
   const duration = workflowRunDuration(row);
+  // 2.2.43: the queue position or the queue trace — local runs only; a Remote Run row never carries them.
+  const queueLine = row.where.kind === 'local' && !row.readError ? workflowRunQueueLine(row) : null;
   return (
     <div data-workflow-run-screen="" data-where={row.where.kind} className="flex-1 min-h-0 overflow-y-auto nice-scroll px-3 py-2 flex flex-col gap-1 text-[12px]" style={{ color: 'var(--c-ink)' }}>
       {row.readError && (
@@ -264,6 +272,9 @@ export function WorkflowRunScreen({ itemKey, onMissing }: ChatTabItemScreenProps
       </Field>
       <Field label="Where" name="where">
         {workflowRunWhereLabel(row)}
+      </Field>
+      <Field label="Queue" name="queue">
+        {queueLine}
       </Field>
       <Field label="Draft" name="draft">
         {row.draft ? <Badge label={DRAFT_LABEL} mono small foreground="var(--c-yellow-ink)" /> : null}

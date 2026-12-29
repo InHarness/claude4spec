@@ -68,7 +68,7 @@ function project() {
   tmpDirs.push(cwd);
   const roots = new RootRegistry([{ id: 'pages', name: 'Pages', dir: 'pages', kind: 'pages', builtin: true }]);
   const skillsDir = path.join(cwd, roots.byKind('skills')[0]!.dir);
-  const registry = SkillRegistry.load([], { rescanTtlMs: 0 });
+  const registry = SkillRegistry.load({ rescanTtlMs: 0 });
   const source = registerProjectRootedSkills(registry, roots, cwd)!;
   return { skillsDir, registry, source };
 }
@@ -156,7 +156,7 @@ describe('<available_skills> — M52 lines (2.1.9)', () => {
         availableSkills: [
           { slug: 'a', description: 'plugin one', origin: 'plugin', project: 'x' },
           { slug: 'b', description: 'rooted one', origin: 'project-rooted', project: '' },
-          { slug: 'c', description: 'user one', origin: 'user' },
+          { slug: 'c', description: 'rooted two', origin: 'project-rooted' },
           { slug: 'd', description: 'peer one', origin: 'project-exposed', project: 'billing' },
         ],
       }),
@@ -165,7 +165,7 @@ describe('<available_skills> — M52 lines (2.1.9)', () => {
     expect(rows).toEqual([
       '  <skill slug="a" description="plugin one" origin="plugin"/>',
       '  <skill slug="b" description="rooted one" origin="project-rooted"/>',
-      '  <skill slug="c" description="user one" origin="user"/>',
+      '  <skill slug="c" description="rooted two" origin="project-rooted"/>',
       '  <skill slug="d" description="peer one" origin="project-exposed" project="billing"/>',
     ]);
     for (const row of rows) expect(row).toMatch(/ origin="[^"]+"/);

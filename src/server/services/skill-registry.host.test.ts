@@ -6,6 +6,7 @@ import { HostSkillSource, SKILL_PRECEDENCE, SkillRegistry, SkillResolver, type H
 import { loadSkillFile } from './skill-operations.js';
 import { SKILL_SOURCES } from '../../shared/writing-styles.js';
 import { BRIEF_AUTHORING_SKILL, BRIEF_AUTHORING_SKILL_SLUG, registerBriefAuthoringSkill } from './brief-authoring-skill.js';
+import { ProjectRootedSkillSource } from './project-rooted-skills.js';
 
 /**
  * The skill registry's `host` source (M37 `zscui1qz`), carrier "Paczka hosta"
@@ -34,7 +35,8 @@ describe('the host skill source (M37)', () => {
   let registry: SkillRegistry;
   beforeEach(() => {
     dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'c4s-host-skill-')));
-    registry = SkillRegistry.load([{ dir: path.join(dir, '.claude', 'skills'), source: 'user' }], { rescanTtlMs: 0 });
+    registry = SkillRegistry.load({ rescanTtlMs: 0 });
+    registry.registerSource(new ProjectRootedSkillSource(path.join(dir, 'skills')));
   });
   afterEach(() => {
     fs.rmSync(dir, { recursive: true, force: true });
@@ -74,7 +76,7 @@ describe('the host skill source (M37)', () => {
     expect(file!.isText).toBe(true);
     expect(file!.content).toBe(RIG_PACKAGE.files['modes/one.md']);
     // The skill is in the registry, not on disk: nothing was written under the project.
-    expect(fs.existsSync(path.join(dir, '.claude'))).toBe(false);
+    expect(fs.existsSync(path.join(dir, 'skills'))).toBe(false);
   });
 
   it('[section:ddj327uy] contextTypes of a host entry come from the declaration in code', () => {

@@ -278,6 +278,41 @@ describe('patch page — the badge of the patch\'s last run and `Cancel` (M66 k4
   });
 });
 
+describe('patch screens — a queued start\'s badge (2.2.43, M66 k4f5501k)', () => {
+  beforeEach(() => {
+    useChatStore.setState({ chatScreen: 'list', chatTabItem: null });
+  });
+
+  it('[section:k4f5501k] the patch page shows „Queued” for `deferred`; a click on a new start without a thread opens its run screen through openTabItem', async () => {
+    list = {
+      ...list,
+      data: [{ ...wfRow('fix-login', 'deferred'), commitCount: 0, queuePosition: { ahead: 1, kind: 'start' } }],
+      total: 1,
+    };
+    await renderPatchPage();
+    expect(localBadge()!.getAttribute('data-patch-workflow-run-badge')).toBe('deferred');
+    expect(localBadge()!.textContent).toBe('Queued');
+    expect(cancelButton()).toBeNull();
+    await click(localBadge());
+    expect(useChatStore.getState().chatTabItem).toEqual({ tab: 'workflow-runs', key: 'local:app:fix-login' });
+    expect(useChatStore.getState().chatScreen).toBe('tab-item');
+    expect(useChatStore.getState().chatOpen).toBe(true);
+  });
+
+  it('[section:k4f5501k] a patch row of the releases screen shows „Not started” for `not-started`, with the trace in the tooltip and no `Cancel`', async () => {
+    list = {
+      ...list,
+      data: [{ ...wfRow('orphan', 'not-started', undefined, 'orphan.md'), commitCount: 0, queueExit: { exit: 'cancelled' } }],
+      total: 1,
+    };
+    await renderReleasePatches();
+    const unknown = patchRow('orphan.md')!;
+    expect(localBadge(unknown)!.textContent).toBe('Not started');
+    expect(localBadge(unknown)!.getAttribute('title')).toContain('Cancelled');
+    expect(cancelButton(unknown)).toBeNull();
+  });
+});
+
 describe('releases screen — the patch row\'s badge and `Cancel` (M66 k4f5501k, releases-list)', () => {
   it('[section:k4f5501k] a patch row of the „Patches” block and of „Release unknown” shows its own patch\'s badge and `Cancel`', async () => {
     list = {

@@ -1,5 +1,5 @@
 /**
- * 2.1.26 — the window's 78 `spec-operation` records (79 since 2.1.46 added `shadow-diff`, 80 since 2.1.47 added `accept-shadow`; 2.1.48 changed `get-plan`'s `powody.cli`; 77 since 2.1.55 deleted `push-release`, `list-release-pushes` and `get-release-push`; 80 since 2.1.64 added `run-remote`, `get-run` and `cancel-run`; 88 since 2.1.89 added the eight M62 code-root reads; 89 since 2.1.93 added `list-code-spec-projects`; 92 since 2.1.95 added `list-spec-project-briefs`, `get-spec-project-brief` and `spec-project-release-diff`; 93 since 2.1.97 added `reject-shadow`; 94 since 2.1.98 added `shadow-conflict`; 95 since 2.1.99 added `save-external-skills-locally`; 96 since 2.1.106 added `shadow-file-diff`; 98 since 2.1.114 added `run-workflow` and `stop-workflow`; 99 since 2.1.118 added `spec-project-release-show`; 98 since 2.1.121 replaced `list-spec-project-briefs` and `get-spec-project-brief` with `get-spec-project-scope`; 99 since 2.1.124 added `list-runs`; 100 since 2.1.129 added `get-workflow-description`, 2.1.129 also `list-workflows` and `update-workflow-description`; 108 since 2.1.134 added M65's `write-code-file`, `smart-replace`, `move-code-file` and `delete-code-file`; 109 since 2.1.149 added M66's `list-workflow-node-types`; 111 since 2.1.198 gave the catalog M66's `get-run-overview` and `get-run-diff`; 114 since 2.1.198 also gave it M70's `get-workflow-overview`, `get-workflow-nodes` and `edit-workflow-description`; 115 since 2.2.10 added M66's `get-run-input`, 116 since 2.2.10 also added M66's `get-my-step`, 117 since 2.2.10 also added M66's `submit-result`, 118 since 2.2.10 also added M66's `validate-result` — its mirror carries `zasieg: project` instead of the release's `workspace` until the filed patch is accepted; 121 since 2.2.8 added `get-dependencies`, `list-commands` and `run-command`), as `release-diff --from
+ * 2.1.26 — the window's 78 `spec-operation` records (79 since 2.1.46 added `shadow-diff`, 80 since 2.1.47 added `accept-shadow`; 2.1.48 changed `get-plan`'s `powody.cli`; 77 since 2.1.55 deleted `push-release`, `list-release-pushes` and `get-release-push`; 80 since 2.1.64 added `run-remote`, `get-run` and `cancel-run`; 88 since 2.1.89 added the eight M62 code-root reads; 89 since 2.1.93 added `list-code-spec-projects`; 92 since 2.1.95 added `list-spec-project-briefs`, `get-spec-project-brief` and `spec-project-release-diff`; 93 since 2.1.97 added `reject-shadow`; 94 since 2.1.98 added `shadow-conflict`; 95 since 2.1.99 added `save-external-skills-locally`; 96 since 2.1.106 added `shadow-file-diff`; 98 since 2.1.114 added `run-workflow` and `stop-workflow`; 99 since 2.1.118 added `spec-project-release-show`; 98 since 2.1.121 replaced `list-spec-project-briefs` and `get-spec-project-brief` with `get-spec-project-scope`; 99 since 2.1.124 added `list-runs`; 100 since 2.1.129 added `get-workflow-description`, 2.1.129 also `list-workflows` and `update-workflow-description`; 108 since 2.1.134 added M65's `write-code-file`, `smart-replace`, `move-code-file` and `delete-code-file`; 109 since 2.1.149 added M66's `list-workflow-node-types`; 111 since 2.1.198 gave the catalog M66's `get-run-overview` and `get-run-diff`; 114 since 2.1.198 also gave it M70's `get-workflow-overview`, `get-workflow-nodes` and `edit-workflow-description`; 115 since 2.2.10 added M66's `get-run-input`, 116 since 2.2.10 also added M66's `get-my-step`, 117 since 2.2.10 also added M66's `submit-result`, 118 since 2.2.10 also added M66's `validate-result` — its mirror carries `zasieg: project` instead of the release's `workspace` until the filed patch is accepted; 121 since 2.2.8 added `get-dependencies`, `list-commands` and `run-command`; 120 since 2.2.43 deleted `save-external-skills-locally`), as `release-diff --from
  * initial --to 2.1.26` returns them, in the fields a catalog row answers for:
  * `nazwa`, scope, mediation, the four channel values with the channel entries of
  * `powody`, `efekty`, `idempotencja`, `opisTresci`, `reguly`, `kodyBledow` and
@@ -1836,6 +1836,9 @@ export const SPEC_OPERATION_RECORDS: readonly SpecOperationRecord[] = [
     reguly: [{ id: 'error-code-once' }, { id: 'reachable-error-code' }, { id: 'error-navigation' }, { id: 'echo-free' }, { id: 'explicit-addressing' }, { id: 'project-addressing' }],
     kodyBledow: [
       'WORKFLOW_RUNNING',
+      // 2.2.43 (M66 `yevhwzus`): a run with a live start-queue entry; the operation also returns on admission to the
+      // queue (`deferred`), and an exit without start is delivered to the dispatcher.
+      'WORKFLOW_RUN_DEFERRED',
       'WORKFLOW_DONE',
       'WORKFLOW_DIR_IGNORED',
       'WORKFLOW_HEAD_MOVED',
@@ -1873,6 +1876,7 @@ export const SPEC_OPERATION_RECORDS: readonly SpecOperationRecord[] = [
     idempotencja: 'tak',
     opisTresci: 'n/d',
     reguly: [{ id: 'error-code-once' }, { id: 'reachable-error-code' }, { id: 'error-navigation' }, { id: 'echo-free' }, { id: 'explicit-addressing' }, { id: 'project-addressing' }],
+    // 2.2.43 (M66 `ewp8o2w6`): it also cancels a start-queue entry; the states returned unchanged include `not-started`.
     kodyBledow: ['WORKFLOW_RUN_NOT_FOUND', 'WORKFLOW_RUN_NOT_DISPATCHED'],
     narzedzia: { internal: ['dispatch-tools-stop-workflow'] },
   },
@@ -1905,6 +1909,7 @@ export const SPEC_OPERATION_RECORDS: readonly SpecOperationRecord[] = [
       },
       { id: 'project-addressing' },
     ],
+    // 2.2.43 (M66 `vk0kul02`): a run without a file returns the header alone (`id`, `state`, `queuePosition` or `queueExit`).
     kodyBledow: ['WORKFLOW_RUN_NOT_FOUND', 'WORKFLOW_RUN_NOT_DISPATCHED', 'SCOPE_NOT_FOUND', 'INVALID_ARGUMENT', 'PROJECT_NOT_READY'],
     narzedzia: { internal: ['workflow-tools-get-run-overview', 'dispatch-tools-get-run-overview'] },
   },
@@ -2344,29 +2349,6 @@ export const SPEC_OPERATION_RECORDS: readonly SpecOperationRecord[] = [
       'ACCESS_DENIED',
     ],
     narzedzia: { internal: ['code-tools-spec-project-release-show'] },
-  },
-  // 2.1.99 (M22 `m22mcp00`) — the local save of the rendered external skills.
-  {
-    slug: 'save-external-skills-locally',
-    nazwa: 'save_external_skills_locally',
-    przedmiot: 'skills', dzialanie: 'write', cele: [], towarzyszy: null,
-    zasieg: 'project',
-    mediacja: 'human-mediated',
-    internal: 'n/a',
-    cli: 'n/a',
-    mcp: 'n/a',
-    rest: 'direct',
-    powody: {
-      internal: 'user-initiated: akcja karty ustawień, która nadpisuje pakiety dostrojone przez zespół',
-      cli: 'user-initiated: akcja karty ustawień, która nadpisuje pakiety dostrojone przez zespół',
-      mcp: 'user-initiated: akcja karty ustawień, która nadpisuje pakiety dostrojone przez zespół',
-    },
-    efekty: ['plik'],
-    idempotencja: 'tak',
-    opisTresci: 'n/d',
-    reguly: [{ id: 'echo-free' }, { id: 'error-code-once' }, { id: 'reachable-error-code' }, { id: 'error-navigation' }],
-    kodyBledow: ['INVALID_ARGUMENT', 'SKILL_READ_ONLY'],
-    narzedzia: {},
   },
   // 2.1.129 (M70 `robuufo2`) — the read of the workflow description.
   {

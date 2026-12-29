@@ -128,9 +128,18 @@ function summaryOf(file: WorkflowRunFile, end: WorkflowReportEnd): string {
     }
     case 'interrupted':
       return `${run} was interrupted.`;
+    // 2.2.43 (M66 `wkck84tf`): the start-queue states; their full report rules come with the queue.
+    case 'deferred':
+      return `${run} is queued.`;
+    case 'not-started':
+      return `${run} did not start.`;
     case 'failed':
       return `${run} failed: ${end.error}.`;
   }
+}
+
+function isReportRunState(state: WorkflowReportEnd['state']): state is WorkflowReportRunState {
+  return state === 'waiting' || state === 'interrupted' || state === 'done';
 }
 
 /** The report of a run from its file, its description and the run's commits (oldest first). */
@@ -144,7 +153,7 @@ export function workflowRunReport(
   const endReason = end.state === 'done' ? endReasonOf(file) : null;
   return {
     outcome: reportOutcome(end, file, conflicts),
-    ...(end.state !== 'failed' ? { runState: end.state } : {}),
+    ...(isReportRunState(end.state) ? { runState: end.state } : {}),
     summary: summaryOf(file, end),
     commits: [...commits],
     decisions,

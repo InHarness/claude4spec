@@ -10,8 +10,11 @@ import { errorHandler } from './errors.js';
 import {
   deriveLocalWorkflowRuns,
   readLocalWorkflowRunFiles,
+  readQueuedWorkflowRuns,
   type LocalWorkflowRun,
+  type LocalWorkflowRunsQueue,
   type LocalWorkflowRunsSource,
+  type QueuedWorkflowRun,
 } from './workflow-runs.js';
 import { WORKSPACE_RUNS_DEFAULT_LIMIT, WORKSPACE_RUNS_MAX_LIMIT } from './workspace-runs.js';
 
@@ -60,6 +63,15 @@ import { WORKSPACE_RUNS_DEFAULT_LIMIT, WORKSPACE_RUNS_MAX_LIMIT } from './worksp
  *  - **Names on demand.** A project's name is read only when one of its rows —
  *    local, or a Remote Run of it — is in the answer, at most once per request,
  *    and never kept between requests.
+ *  - 2.2.43 (M66 `hh5isgym`, `5mi1wft5`; L10 `stke4n4t`): **the start queue.**
+ *    The local sources include the entries of the start queue, read from the
+ *    workspace's register; their payload is read in the context of the owner
+ *    project. A run without a file with a live entry or a trace is a local row
+ *    (`deferred` or `not-started`) of its owner (`projectId`), `createdAt` the
+ *    moment its entry was admitted, `input` from the payload. A local row
+ *    carries `queuePosition` or `queueExit`; a Remote Run's row never does.
+ *    The window and its cursors are unchanged: a queued row takes its place
+ *    by `(createdAt, projectId, id)` like a run file.
  */
 
 /** One project of the workspace as the list reads it. */
@@ -82,10 +94,17 @@ export interface WorkspaceWorkflowRunsProject {
    * files, one per file, in their order.
    */
   deriveRuns: (files: readonly WorkflowRunFile[]) => Promise<LocalWorkflowRun[]>;
+  /**
+   * 2.2.43 (M66 `hh5isgym`): the project's runs without a file (none of
+   * `fileIds`) that have a live start-queue entry or a trace, by the
+   * workspace's register, the payload read in the project's context. Absent —
+   * nothing is queued.
+   */
+  listQueuedRuns?: (fileIds: ReadonlySet<string>) => Promise<QueuedWorkflowRun[]>;
 }
 
-/** How a project's local runs are read: its file phase and its state phase. */
-export type WorkspaceWorkflowRunsReader = Pick<WorkspaceWorkflowRunsProject, 'listRunFiles' | 'deriveRuns'>;
+/** How a project's local runs are read: its file phase, its state phase and its queued runs. */
+export type WorkspaceWorkflowRunsReader = Pick<WorkspaceWorkflowRunsProject, 'listRunFiles' | 'deriveRuns' | 'listQueuedRuns'>;
 
 export interface WorkspaceWorkflowRunsRouterDeps {
   /** The projects of the workspace, read per request. */
@@ -231,7 +250,34 @@ export function localWorkflowRunRow(run: LocalWorkflowRun, project: { projectId:
     // 2.2.8 — only a closed run carries it; a file without the field gives a row without it.
     ...(file.done && typeof file.finishedAt === 'string' && file.finishedAt !== '' ? { finishedAt: file.finishedAt } : {}),
     ...(run.threadId ? { threadId: run.threadId } : {}),
+    ...(run.queuePosition ? { queuePosition: { ...run.queuePosition } } : {}),
+    ...(run.queueExit ? { queueExit: { ...run.queueExit } } : {}),
   };
+}
+
+/**
+ * 2.2.43 (M66 `hh5isgym`): a run without a file — a queued new start or its
+ * exit trace — as a local {@link WorkflowRunRow} of the entry's owner.
+ */
+export function queuedWorkflowRunRow(run: QueuedWorkflowRun, projectName: string): WorkflowRunRow {
+  return {
+    where: { kind: 'local' },
+    id: run.id,
+    projectId: run.projectId,
+    projectName,
+    ...(run.workflowProject ? { workflowProject: run.workflowProject } : {}),
+    ...(run.draft ? { draft: true } : {}),
+    ...(run.input ? { input: { ...run.input } } : {}),
+    state: run.state,
+    createdAt: run.createdAt,
+    ...(run.queuePosition ? { queuePosition: { ...run.queuePosition } } : {}),
+    ...(run.queueExit ? { queueExit: { ...run.queueExit } } : {}),
+  };
+}
+
+/** The queued runs of a project's start queue, read now; a payload out of reach leaves the row without `input`. */
+function listQueuedRunsOf(queue: LocalWorkflowRunsQueue): (fileIds: ReadonlySet<string>) => Promise<QueuedWorkflowRun[]> {
+  return (fileIds) => Promise.resolve().then(() => readQueuedWorkflowRuns(queue, fileIds));
 }
 
 /**
@@ -248,13 +294,13 @@ function listRunFilesOf(runsRoot: WorkflowRunsRoot): Promise<WorkflowRunFile[]> 
  * no workflow thread, since only a built context holds either — the state
  * read from the file alone (`done`, `waiting`, else `interrupted`).
  */
-export function deriveRunsWithoutContext(files: readonly WorkflowRunFile[]): Promise<LocalWorkflowRun[]> {
+export function deriveRunsWithoutContext(files: readonly WorkflowRunFile[], queue?: LocalWorkflowRunsQueue): Promise<LocalWorkflowRun[]> {
   const project: Pick<WorkflowStartProject, 'repoRootFor' | 'workflowSource'> = {
     repoRootFor: () => null,
     // Never called: the description reader below answers for it.
     workflowSource: undefined as unknown as WorkflowStartProject['workflowSource'],
   };
-  return deriveLocalWorkflowRuns({ project }, files, async () => ({
+  return deriveLocalWorkflowRuns({ project, ...(queue ? { queue } : {}) }, files, async () => ({
     ok: false,
     code: 'PROJECT_CONTEXT_UNAVAILABLE',
     message: 'the project has no built context',
@@ -264,9 +310,15 @@ export function deriveRunsWithoutContext(files: readonly WorkflowRunFile[]): Pro
 /**
  * The local runs of a project read without its context (none is built now):
  * its root's files, the state derived by {@link deriveRunsWithoutContext}.
+ * 2.2.43: with `queue`, its queue fields and its runs without a file, by the
+ * workspace's register (the payload out of reach without a context).
  */
-export function readRunsWithoutContext(runsRoot: WorkflowRunsRoot): WorkspaceWorkflowRunsReader {
-  return { listRunFiles: () => listRunFilesOf(runsRoot), deriveRuns: deriveRunsWithoutContext };
+export function readRunsWithoutContext(runsRoot: WorkflowRunsRoot, queue?: LocalWorkflowRunsQueue): WorkspaceWorkflowRunsReader {
+  return {
+    listRunFiles: () => listRunFilesOf(runsRoot),
+    deriveRuns: (files) => deriveRunsWithoutContext(files, queue),
+    ...(queue ? { listQueuedRuns: listQueuedRunsOf(queue) } : {}),
+  };
 }
 
 /**
@@ -278,6 +330,7 @@ export function readRunsInContext(source: Omit<LocalWorkflowRunsSource, 'skipUnr
   return {
     listRunFiles: () => listRunFilesOf(source.runsRoot),
     deriveRuns: (files) => deriveLocalWorkflowRuns(source, files),
+    ...(source.queue ? { listQueuedRuns: listQueuedRunsOf(source.queue) } : {}),
   };
 }
 
@@ -298,16 +351,24 @@ export function lazyWorkflowRunsReader(resolve: () => WorkspaceWorkflowRunsReade
       const r = await readerOf();
       return r ? r.deriveRuns(files) : deriveRunsWithoutContext(files);
     },
+    listQueuedRuns: async (fileIds) => {
+      const r = await readerOf();
+      return r?.listQueuedRuns ? r.listQueuedRuns(fileIds) : [];
+    },
   };
 }
 
-/** One local run in the list before its state is derived: its file and its project. */
-interface LocalRunEntry {
-  project: WorkspaceWorkflowRunsProject;
-  file: WorkflowRunFile;
-}
+/**
+ * One local run in the list before its state is derived: its file and its
+ * project — or, 2.2.43, a run without a file read from the start queue, its
+ * row already known.
+ */
+type LocalRunEntry =
+  | { project: WorkspaceWorkflowRunsProject; file: WorkflowRunFile; queued?: undefined }
+  | { project: WorkspaceWorkflowRunsProject; queued: QueuedWorkflowRun; file?: undefined };
 
 function positionOf(entry: LocalRunEntry): LocalRunPosition {
+  if (entry.queued) return { createdAt: entry.queued.createdAt, projectId: entry.project.projectId, id: entry.queued.id };
   return { createdAt: entry.file.createdAt, projectId: entry.project.projectId, id: entry.file.id };
 }
 
@@ -369,7 +430,18 @@ async function localWindow(
     projects.map(async (project): Promise<LocalRunEntry[]> => {
       try {
         const files = await project.listRunFiles();
-        return files ? files.map((file) => ({ project, file })) : [];
+        if (!files) return [];
+        const entries: LocalRunEntry[] = files.map((file) => ({ project, file }));
+        // 2.2.43 (M66 `hh5isgym`): the project's runs without a file, by the start queue.
+        if (project.listQueuedRuns) {
+          try {
+            const queued = await project.listQueuedRuns(new Set(files.map((file) => file.id)));
+            for (const run of queued) entries.push({ project, queued: run });
+          } catch (err) {
+            log?.(`the start queue of project '${project.projectId}' could not be read`, err);
+          }
+        }
+        return entries;
       } catch (err) {
         log?.(`the workflow runs of project '${project.projectId}' could not be read`, err);
         return [];
@@ -382,27 +454,31 @@ async function localWindow(
     .sort((a, b) => compareNewestFirst(positionOf(a), positionOf(b)))
     .slice(0, limit);
 
-  // The window's runs grouped by project, in window order within each group.
-  const groups = new Map<WorkspaceWorkflowRunsProject, LocalRunEntry[]>();
+  // The window's run files grouped by project, in window order within each group.
+  const groups = new Map<WorkspaceWorkflowRunsProject, Array<{ entry: LocalRunEntry; file: WorkflowRunFile }>>();
   for (const entry of window) {
+    if (!entry.file) continue;
+    const item = { entry, file: entry.file };
     const group = groups.get(entry.project);
-    if (group) group.push(entry);
-    else groups.set(entry.project, [entry]);
+    if (group) group.push(item);
+    else groups.set(entry.project, [item]);
   }
   const runs = new Map<LocalRunEntry, LocalWorkflowRun>();
   await Promise.all(
-    [...groups].map(async ([project, entries]) => {
+    [...groups].map(async ([project, items]) => {
       const derived = await deriveWindowRuns(
         project,
-        entries.map((entry) => entry.file),
+        items.map((item) => item.file),
         log,
       );
-      for (const [k, entry] of entries.entries()) runs.set(entry, derived[k] ?? (await runOfFileAlone(entry.file)));
+      for (const [k, item] of items.entries()) runs.set(item.entry, derived[k] ?? (await runOfFileAlone(item.file)));
     }),
   );
-  // Every entry of the window is in one group, so every entry has its run.
+  // Every file entry of the window is in one group, so every one has its run; a queued run is its own row.
   return window.map((entry) => ({
-    row: localWorkflowRunRow(runs.get(entry)!, { projectId: entry.project.projectId, projectName: '' }),
+    row: entry.queued
+      ? queuedWorkflowRunRow({ ...entry.queued, projectId: entry.project.projectId }, '')
+      : localWorkflowRunRow(runs.get(entry)!, { projectId: entry.project.projectId, projectName: '' }),
     project: entry.project,
   }));
 }

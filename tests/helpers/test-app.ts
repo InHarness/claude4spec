@@ -55,6 +55,8 @@ import { createEntityToolsServer } from '../../src/server/mcp/entity-tools.js';
 import type { ExternalSurfaceDeps } from '../../src/server/mcp/surface.js';
 import type { ChatContextType } from '../../src/shared/entities.js';
 import { SkillRegistry, SkillResolver } from '../../src/server/services/skill-registry.js';
+import { registerProjectRootedSkills } from '../../src/server/services/project-rooted-skills.js';
+import { RootRegistry } from '../../src/server/roots/registry.js';
 import { skillsRouter } from '../../src/server/routes/skills.js';
 import { registerFixtureEnvelope } from './fixture-envelope.js';
 import { SPEC_PROJECT_TYPE } from '../../src/server/project-types/entries.js';
@@ -408,11 +410,16 @@ export async function createTestApp(opts: { extraModules?: BackendModule[] } = {
     ws,
   });
   router.use('/plans', plansRouter(planService));
-  // M37 (0.2.99). Project root only — never the developer's `~/.claude/skills` —
-  // and no coalescing window, so a test that drops a skill sees it on the next call.
-  const skillRegistry = SkillRegistry.load([{ dir: path.join(cwd, '.claude', 'skills'), source: 'user' }], {
-    rescanTtlMs: 0,
-  });
+  // M37. The plugin source plus the project's `skills` root (project-rooted), found
+  // by kind in the root registry exactly as `createProjectContext` finds it
+  // (`.claude4spec/skills`), with no coalescing window, so a test that drops a
+  // skill sees it on the next call.
+  const skillRegistry = SkillRegistry.load({ rescanTtlMs: 0 });
+  registerProjectRootedSkills(
+    skillRegistry,
+    new RootRegistry([{ id: 'pages', name: 'Pages', dir: 'pages', kind: 'pages', builtin: true }]),
+    cwd,
+  );
   const skillResolver = new SkillResolver(skillRegistry, cwd);
   router.use('/skills', skillsRouter({ skillRegistry, skillResolver }));
   router.use('/artifacts', artifactsRouter({ brief: briefService, patch: patchService, plan: planService, pageVersions, chat: chatService }));
