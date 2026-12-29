@@ -206,6 +206,47 @@ describe('registry-ratchet: an ordinary word is skipped', () => {
   });
 });
 
+describe('registry-ratchet: module specifiers are no T12 hit', () => {
+  it('an import path is no server-name hit, with or without .js', () => {
+    expect(matchServerNames("import { buildSkillToolsServer } from '../mcp/skill-tools';", ['skill-tools'])).toEqual([]);
+    expect(matchServerNames("import { buildSkillToolsServer } from '../mcp/skill-tools.js';", ['skill-tools'])).toEqual([]);
+    expect(matchServerNames("import type { X } from '../mcp/skill-tools.js';", ['skill-tools'])).toEqual([]);
+  });
+
+  it('export from, side-effect import, dynamic import and require are no hit', () => {
+    const source = src(
+      "export { x } from './skill-tools.js';",
+      "export * from './skill-tools.js';",
+      "import './skill-tools.js';",
+      "const m = await import('../mcp/skill-tools.js');",
+      "const n = require('../mcp/spec-skill-tools');",
+      'import {',
+      '  a,',
+      "} from /* owner */ '../mcp/spec-skill-tools.js';",
+    );
+    expect(matchServerNames(source, SERVER_NAMES)).toEqual([]);
+  });
+
+  it("'mcp__skill-tools__load_skill_file' is still one hit", () => {
+    expect(matchServerNames("const t = 'mcp__skill-tools__load_skill_file';", ['skill-tools'])).toEqual([
+      { line: 1, literal: 'skill-tools' },
+    ]);
+  });
+
+  it('only the specifier token is skipped: the server name beside the import still counts', () => {
+    const source = src(
+      "import { buildSkillToolsServer } from '../mcp/skill-tools.js';",
+      "const server = createMcpServer({ name: 'skill-tools' });",
+    );
+    expect(matchServerNames(source, SERVER_NAMES)).toEqual([{ line: 2, literal: 'skill-tools' }]);
+  });
+
+  it('an absolute specifier is no route hit, a mount point still is', () => {
+    expect(matchRouteSegments("import x from '/skills';", ROUTE_SEGMENTS)).toEqual([]);
+    expect(matchRouteSegments("router.use('/skills', r);", ROUTE_SEGMENTS)).toEqual([{ line: 1, literal: '/skills' }]);
+  });
+});
+
 describe('registry-ratchet: a skill root path and native Skill() are skipped', () => {
   it('root paths and Skill are no hit', () => {
     const source = src(

@@ -19,6 +19,10 @@
  *   (`.claude4spec/skills/`, `.claude/skills`), `/pages/skills`, a bare
  *   `'skills'` and the native `Skill()` are no hit.
  *
+ * A module specifier (`import … from '…'`, `export … from '…'`, `import '…'`,
+ * `import('…')`, `require('…')`) is no hit: a module path points at the
+ * owner's file, not at a server name or a route (architect's decision).
+ *
  * Every hit must be on a ledger below; the ledgers follow the scan of HEAD.
  */
 
@@ -91,8 +95,8 @@ const SERVER_LEDGER: RatchetEntry[] = [
   known(
     'src/server/mcp/surface.ts',
     'skill-tools',
-    2,
-    "Zewnętrzna powierzchnia MCP podaje etykietę serwera literałem (name: 'skill-tools') i importuje builder ścieżką './skill-tools.js', zamiast czytać nazwę z rejestracji serwera.",
+    1,
+    "Zewnętrzna powierzchnia MCP podaje etykietę serwera literałem (name: 'skill-tools'), zamiast czytać nazwę z rejestracji serwera.",
   ),
   known(
     'src/server/operations/core-operations.ts',
@@ -115,14 +119,8 @@ const SERVER_LEDGER: RatchetEntry[] = [
   known(
     'src/server/routes/agent-turn.ts',
     'skill-tools',
-    2,
-    "Tura montuje serwer pod kluczem-literałem ('skill-tools': () => buildSkillToolsServer(...)) i importuje builder ścieżką '../mcp/skill-tools.js'.",
-  ),
-  known(
-    'src/server/routes/agent-turn.ts',
-    'spec-skill-tools',
     1,
-    "Import modułu właściciela ścieżką '../mcp/spec-skill-tools.js' (sama stała SPEC_SKILL_TOOLS_SERVER nie jest literałem i nie jest liczona).",
+    "Tura montuje serwer pod kluczem-literałem ('skill-tools': () => buildSkillToolsServer(...)).",
   ),
   known(
     'src/server/services/chat-context.ts',
@@ -141,12 +139,6 @@ const SERVER_LEDGER: RatchetEntry[] = [
     'spec-skill-tools',
     1,
     "Blok M52 powtarza nazwę serwera we własnej stałej (SPEC_SKILL_TOOLS = 'spec-skill-tools') zamiast importować SPEC_SKILL_TOOLS_SERVER.",
-  ),
-  known(
-    'src/server/workspace/project-context.ts',
-    'spec-skill-tools',
-    1,
-    "Import modułu właściciela ścieżką '../mcp/spec-skill-tools.js'.",
   ),
 ];
 

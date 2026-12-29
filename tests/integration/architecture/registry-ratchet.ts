@@ -727,6 +727,23 @@ export function matchLiteralUnions(source: string, members: Iterable<string>, am
   return hits;
 }
 
+/** Code ending in `from` / `import` (word, not a member `.import`). */
+const SPECIFIER_AFTER_KEYWORD = /(?:^|[^\w$.])(?:from|import)\s*$/;
+/** Code ending in `import(` / `require(` (first argument). */
+const SPECIFIER_AFTER_CALL = /(?:^|[^\w$.])(?:import|require)\s*\(\s*$/;
+
+/**
+ * Whether the literal token is a module specifier: the code before it
+ * (comments blanked, whitespace skipped) ends in `from` (`import … from`,
+ * `export … from`, also `import type`, `export type`, `export * from`),
+ * `import` (side-effect import `import '…'`), `import(` (dynamic import) or
+ * `require(`. `code` is the comment-blanked source from `lex`.
+ */
+export function isModuleSpecifier(code: string, token: LiteralToken): boolean {
+  const before = code.slice(Math.max(0, token.start - 200), token.start);
+  return SPECIFIER_AFTER_KEYWORD.test(before) || SPECIFIER_AFTER_CALL.test(before);
+}
+
 function isSegmentBoundaryBefore(text: string, idx: number): boolean {
   if (idx === 0) return true;
   const c = text.charAt(idx - 1);
@@ -744,14 +761,17 @@ function isSegmentBoundaryAfter(text: string, idx: number): boolean {
  * or a segment bounded by the literal's edge (a `${…}` counts as one) or by a
  * separator `.`, `/` or `__` (`mcp__skill-tools__list` holds `skill-tools`).
  * A name inside a longer word is no hit: `spec-skill-tools` does not hold
- * `skill-tools`.
+ * `skill-tools`. A module specifier (`isModuleSpecifier`) is skipped whole.
  */
 export function matchServerNames(source: string, names: Iterable<string>): Hit[] {
   const wanted = [...new Set(names)].filter((name) => name.length > 0);
-  const { literals: tokens } = lex(source);
+  const { code, literals: tokens } = lex(source);
   const lineOf = lineIndex(source);
   const hits: Array<Hit & { at: number }> = [];
   for (const t of tokens) {
+    // Architect's decision: a module path points at the owner's file, not at
+    // an MCP server name, so a module specifier is never a T12 hit.
+    if (isModuleSpecifier(code, t)) continue;
     for (const chunk of t.chunks) {
       for (const name of wanted) {
         let idx = chunk.text.indexOf(name);
@@ -773,14 +793,18 @@ export function matchServerNames(source: string, names: Iterable<string>): Hit[]
  * followed by `/`, `?`, `${` or the end of the literal. The hit's literal is
  * the route prefix: `'/skills'` or `'/api/skills'`. Paths that do not start
  * with `/` (`.claude4spec/skills/`, `http://host/skills`) and routes with
- * another first segment (`/pages/skills`) are no hit.
+ * another first segment (`/pages/skills`) are no hit. A module specifier
+ * (`isModuleSpecifier`) is skipped whole.
  */
 export function matchRouteSegments(source: string, segments: Iterable<string>): Hit[] {
   const wanted = new Set(segments);
-  const { literals: tokens } = lex(source);
+  const { code, literals: tokens } = lex(source);
   const lineOf = lineIndex(source);
   const hits: Hit[] = [];
   for (const t of tokens) {
+    // Architect's decision: a module path points at the owner's file, not at
+    // a REST route, so a module specifier is never a T12 hit.
+    if (isModuleSpecifier(code, t)) continue;
     const head = t.chunks[0];
     if (!head || !head.text.startsWith('/')) continue;
     const prefix = head.text.startsWith('/api/') ? '/api/' : '/';
