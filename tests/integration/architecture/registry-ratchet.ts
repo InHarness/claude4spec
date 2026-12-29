@@ -14,15 +14,19 @@
  *   unions / arrays of literals (`matchLiteralUnions`), MCP server name
  *   segments (`matchServerNames`) and the first segment of a route
  *   (`matchRouteSegments`),
- * - aggregation of hits into `(file, literal) → count + lines`.
+ * - aggregation of hits into `(file, literal) → count + lines`,
+ * - the ledger format (`RatchetEntry`, `RatchetKind`, criterion 6) and the
+ *   ratchet assertion `assertRatchet` (criteria 7–9),
+ * - the existence check of explicitly listed file sets (`assertFilesExist`).
  *
  * Every matcher takes the source as a string, so the scanner itself is tested
  * on in-memory examples (`registry-ratchet.test.ts`). No tests live here.
  */
 
-import { readdirSync, readFileSync } from 'node:fs';
+import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join, relative, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { expect } from 'vitest';
 
 export const REPO_ROOT = fileURLToPath(new URL('../../../', import.meta.url));
 
@@ -318,6 +322,136 @@ export function scanFiles(files: readonly string[], matcher: Matcher): Found[] {
   return [...found.values()].sort((a, b) =>
     a.file === b.file ? (a.literal < b.literal ? -1 : a.literal > b.literal ? 1 : 0) : a.file < b.file ? -1 : 1,
   );
+}
+
+// ---------------------------------------------------------------------------
+// Ledger and the ratchet assertion
+// ---------------------------------------------------------------------------
+
+/**
+ * `znane`: a known violation, frozen until it is removed. `dozwolone`: a place
+ * the architect allows, pointing at the specification section that says so.
+ */
+export type RatchetKind = 'znane' | 'dozwolone';
+
+/**
+ * One ledger entry (criterion 6). No line numbers: lines only appear in the
+ * assertion's message.
+ */
+export interface RatchetEntry {
+  /** Repo-relative path, e.g. `'src/server/services/skill-registry.ts'`. */
+  file: string;
+  /** The matched name (for unions: the members joined with `' | '`). */
+  literal: string;
+  /** Occurrences in the file. */
+  count: number;
+  kind: RatchetKind;
+  /** Why it is here; non-empty. */
+  reason: string;
+  /** Required when `kind === 'dozwolone'`: `<spec project id>#<section id>`, e.g. `'app-spec#r8sajsmk'`. */
+  anchor?: string;
+}
+
+/** Format of a `dozwolone` entry's anchor. */
+export const RATCHET_ANCHOR = /^[a-z0-9-]+#[a-z0-9]+$/;
+
+const describeKey = (file: string, literal: string): string => `${file} '${literal}'`;
+const describeLines = (lines: readonly number[]): string => (lines.length > 0 ? `linie ${lines.join(', ')}` : 'brak trafień');
+
+/**
+ * Every discrepancy between what the scan `found` and the `ledger`, as one
+ * message per problem:
+ * - a `dozwolone` entry without an anchor or with a malformed one →
+ *   `dozwolone bez kotwicy` (criterion 7); an empty `reason`;
+ * - a duplicated `(file, literal)` key in the ledger;
+ * - a key found in code but not in the ledger → `nowe naruszenie` (criterion 8);
+ * - found more than `count` → `nowe naruszenie`; fewer but > 0 →
+ *   `zmniejsz liczbę`; 0 → `usuń z listy` (criterion 9).
+ * A count message names the file, the literal, the found and the expected
+ * count and the lines of the hits.
+ */
+export function ratchetProblems(found: Iterable<Found>, ledger: readonly RatchetEntry[]): string[] {
+  const problems: string[] = [];
+  const byKey = new Map<string, RatchetEntry>();
+
+  for (const entry of ledger) {
+    const where = describeKey(entry.file, entry.literal);
+    if (entry.kind === 'dozwolone' && (entry.anchor === undefined || !RATCHET_ANCHOR.test(entry.anchor))) {
+      const got = entry.anchor === undefined ? 'brak anchor' : `anchor '${entry.anchor}'`;
+      problems.push(`dozwolone bez kotwicy: ${where} (${got}; wymagany format ${RATCHET_ANCHOR.source}, np. 'app-spec#r8sajsmk')`);
+    }
+    if (entry.reason.trim() === '') {
+      problems.push(`pusty reason: ${where} (każda pozycja listy musi mieć uzasadnienie)`);
+    }
+    const key = foundKey(entry.file, entry.literal);
+    if (byKey.has(key)) {
+      problems.push(`zduplikowany klucz na liście: ${where} (klucz (plik, literał) może wystąpić tylko raz)`);
+      continue;
+    }
+    byKey.set(key, entry);
+  }
+
+  const seen = new Set<string>();
+  for (const f of found) {
+    const key = foundKey(f.file, f.literal);
+    seen.add(key);
+    const entry = byKey.get(key);
+    const where = describeKey(f.file, f.literal);
+    if (!entry) {
+      problems.push(`nowe naruszenie: ${where} — znaleziono ${f.count}, oczekiwano 0 (spoza listy; ${describeLines(f.lines)})`);
+    } else if (f.count > entry.count) {
+      problems.push(`nowe naruszenie: ${where} — znaleziono ${f.count}, oczekiwano ${entry.count} (${describeLines(f.lines)})`);
+    } else if (f.count === 0) {
+      problems.push(`usuń z listy: ${where} — znaleziono 0, oczekiwano ${entry.count} (brak trafień)`);
+    } else if (f.count < entry.count) {
+      problems.push(`zmniejsz liczbę: ${where} — znaleziono ${f.count}, oczekiwano ${entry.count} (${describeLines(f.lines)})`);
+    }
+  }
+  for (const [key, entry] of byKey) {
+    if (seen.has(key)) continue;
+    problems.push(`usuń z listy: ${describeKey(entry.file, entry.literal)} — znaleziono 0, oczekiwano ${entry.count} (brak trafień)`);
+  }
+  return problems;
+}
+
+/**
+ * The ratchet assertion: every discrepancy of `ratchetProblems` is gathered in
+ * one failure, so a single run shows all of them.
+ */
+export function assertRatchet(testName: string, found: Iterable<Found>, ledger: readonly RatchetEntry[]): void {
+  const problems = ratchetProblems(found, ledger);
+  if (problems.length > 0) {
+    expect.fail(`${testName}: ${problems.length} rozbieżności z listą zapadki\n${problems.map((p) => `- ${p}`).join('\n')}`);
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Explicit file sets
+// ---------------------------------------------------------------------------
+
+/** Whether a repo-relative path is an existing file. */
+export function repoFileExists(file: string): boolean {
+  try {
+    return statSync(join(REPO_ROOT, file)).isFile();
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Checks that every file of an explicitly listed set (owners, skill domain
+ * files) exists: a renamed file would otherwise silently drop out of the scan.
+ * `exists` defaults to the repository; tests pass an in-memory predicate.
+ */
+export function assertFilesExist(
+  testName: string,
+  files: readonly string[],
+  exists: (file: string) => boolean = repoFileExists,
+): void {
+  const missing = files.filter((file) => !exists(file));
+  if (missing.length > 0) {
+    expect.fail(`${testName}: brak plików z jawnego zbioru (zmiana nazwy wyłączyłaby skan)\n${missing.map((f) => `- ${f}`).join('\n')}`);
+  }
 }
 
 // ---------------------------------------------------------------------------

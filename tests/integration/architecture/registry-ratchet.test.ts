@@ -8,6 +8,8 @@
 import { describe, expect, it } from 'vitest';
 import {
   aggregateHits,
+  assertFilesExist,
+  assertRatchet,
   describeOperand,
   foundKey,
   matchComparisons,
@@ -16,8 +18,11 @@ import {
   matchRouteSegments,
   matchServerNames,
   productionFiles,
+  ratchetProblems,
   stripComments,
+  type Found,
   type Hit,
+  type RatchetEntry,
 } from './registry-ratchet.js';
 
 // Example name sets of the shape the ratchet tests use.
@@ -262,6 +267,124 @@ describe('registry-ratchet: aggregation', () => {
     });
     expect(found.get(foundKey('src/x.ts', 'writing-style'))?.count).toBe(1);
     expect(found.size).toBe(2);
+  });
+});
+
+describe('registry-ratchet: assertRatchet (criteria 6–9)', () => {
+  const FILE = 'src/x.ts';
+  const found = (literal: string, lines: number[], file = FILE): Found => ({ file, literal, count: lines.length, lines });
+  const known = (literal: string, count: number, file = FILE): RatchetEntry => ({
+    file,
+    literal,
+    count,
+    kind: 'znane',
+    reason: 'known violation, frozen until removed',
+  });
+  const red = (f: Found[], ledger: RatchetEntry[]): string => {
+    let message = '';
+    try {
+      assertRatchet('example', f, ledger);
+    } catch (error) {
+      message = error instanceof Error ? error.message : String(error);
+    }
+    expect(message, 'assertRatchet should fail').not.toBe('');
+    return message;
+  };
+
+  it('a matching ledger is green', () => {
+    expect(() => assertRatchet('example', [found('host-skill', [3, 7])], [known('host-skill', 2)])).not.toThrow();
+    expect(() => assertRatchet('example', [], [])).not.toThrow();
+  });
+
+  it('a key outside the ledger is „nowe naruszenie”', () => {
+    const message = red([found('host-skill', [3, 7])], []);
+    expect(message).toContain('nowe naruszenie');
+    expect(message).toContain("src/x.ts 'host-skill'");
+    expect(message).toContain('znaleziono 2, oczekiwano 0');
+    expect(message).toContain('linie 3, 7');
+  });
+
+  it('a count above the ledger is „nowe naruszenie”', () => {
+    const message = red([found('host-skill', [3, 7, 9])], [known('host-skill', 2)]);
+    expect(message).toContain('nowe naruszenie');
+    expect(message).toContain('znaleziono 3, oczekiwano 2');
+    expect(message).toContain('linie 3, 7, 9');
+    expect(message).not.toContain('zmniejsz liczbę');
+    expect(message).not.toContain('usuń z listy');
+  });
+
+  it('a count below the ledger but above 0 is „zmniejsz liczbę”', () => {
+    const message = red([found('host-skill', [7])], [known('host-skill', 2)]);
+    expect(message).toContain('zmniejsz liczbę');
+    expect(message).toContain("src/x.ts 'host-skill'");
+    expect(message).toContain('znaleziono 1, oczekiwano 2');
+    expect(message).toContain('linie 7');
+    expect(message).not.toContain('nowe naruszenie');
+    expect(message).not.toContain('usuń z listy');
+  });
+
+  it('a count of 0 for a ledger entry is „usuń z listy”', () => {
+    const message = red([], [known('host-skill', 2)]);
+    expect(message).toContain('usuń z listy');
+    expect(message).toContain("src/x.ts 'host-skill'");
+    expect(message).toContain('znaleziono 0, oczekiwano 2');
+    expect(message).not.toContain('nowe naruszenie');
+    expect(message).not.toContain('zmniejsz liczbę');
+  });
+
+  it('a dozwolone entry without an anchor or with a malformed one is red with „dozwolone bez kotwicy”', () => {
+    const f = [found('writing-style', [12])];
+    const base: RatchetEntry = { file: FILE, literal: 'writing-style', count: 1, kind: 'dozwolone', reason: 'allowed by the architect' };
+    expect(red(f, [base])).toContain('dozwolone bez kotwicy');
+    for (const anchor of ['', 'r8sajsmk', 'app-spec#', '#r8sajsmk', 'App-Spec#r8sajsmk', 'app-spec#r8-sajsmk', 'app spec#r8sajsmk']) {
+      expect(red(f, [{ ...base, anchor }]), anchor).toContain('dozwolone bez kotwicy');
+    }
+  });
+
+  it("a dozwolone entry with anchor 'app-spec#r8sajsmk' is green", () => {
+    const entry: RatchetEntry = {
+      file: FILE,
+      literal: 'writing-style',
+      count: 1,
+      kind: 'dozwolone',
+      reason: 'allowed by the architect',
+      anchor: 'app-spec#r8sajsmk',
+    };
+    expect(() => assertRatchet('example', [found('writing-style', [12])], [entry])).not.toThrow();
+  });
+
+  it('an empty reason is red', () => {
+    expect(red([found('host-skill', [1])], [{ ...known('host-skill', 1), reason: '' }])).toContain('pusty reason');
+    expect(red([found('host-skill', [1])], [{ ...known('host-skill', 1), reason: '   ' }])).toContain('pusty reason');
+  });
+
+  it('a duplicated ledger key is red', () => {
+    const message = red([found('host-skill', [1])], [known('host-skill', 1), known('host-skill', 1)]);
+    expect(message).toContain('zduplikowany klucz');
+    expect(message).toContain("src/x.ts 'host-skill'");
+  });
+
+  it('every discrepancy is gathered in one assertion', () => {
+    const f = [found('host-skill', [1, 2]), found('writing-style', [4]), found('project-exposed', [5], 'src/y.ts')];
+    const ledger = [known('host-skill', 1), known('writing-style', 3), known('host', 1)];
+    expect(ratchetProblems(f, ledger)).toHaveLength(4);
+    const message = red(f, ledger);
+    for (const phrase of ['nowe naruszenie', 'zmniejsz liczbę', 'usuń z listy', "src/y.ts 'project-exposed'"]) {
+      expect(message).toContain(phrase);
+    }
+  });
+
+  it('a ledger entry has no line numbers (criterion 6)', () => {
+    expect(Object.keys(known('host-skill', 1)).sort()).toEqual(['count', 'file', 'kind', 'literal', 'reason']);
+  });
+});
+
+describe('registry-ratchet: explicit file sets exist', () => {
+  it('a missing file of an explicit set is red', () => {
+    const present = new Set(['src/a.ts', 'src/b.ts']);
+    const exists = (file: string): boolean => present.has(file);
+    expect(() => assertFilesExist('example', ['src/a.ts', 'src/b.ts'], exists)).not.toThrow();
+    expect(() => assertFilesExist('example', ['src/a.ts', 'src/gone.ts'], exists)).toThrow(/src\/gone\.ts/);
   });
 });
 
