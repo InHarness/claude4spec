@@ -384,7 +384,7 @@ describe('M01 lazy project activation (2.1.58)', () => {
     const broken = dirOf('broken');
     writeRawConfig(broken, '{ "name": ');
     const fine = dirOf('fine');
-    writeRawConfig(fine, JSON.stringify({ $schemaVersion: 5, name: 'fine', roots: [BASE_ROOT] }));
+    writeRawConfig(fine, JSON.stringify({ $schemaVersion: 6, name: 'fine', roots: [BASE_ROOT] }));
     const brokenProject = registry.registerProject(ws, broken);
     const fineProject = registry.registerProject(ws, fine);
 
@@ -415,9 +415,36 @@ describe('M01 lazy project activation (2.1.58)', () => {
     expect(built).toEqual([fineProject.id]);
   });
 
+  it('[ac:ac-config-json-schemaversion-nowsza-ni] a config.json with $schemaVersion above the newest known (7) is not loaded, migrated or written — that project answers PROJECT_BUILD_FAILED with the file version and update advice, the others serve', async () => {
+    const newer = dirOf('newer');
+    // Legacy keys a migration step would otherwise rewrite: the file stays as written.
+    const text = JSON.stringify({ $schemaVersion: 8, name: 'newer', pagesDir: 'docs', port: 4000 }, null, 2);
+    writeRawConfig(newer, text);
+    const fine = dirOf('fine-v7');
+    writeRawConfig(fine, JSON.stringify({ $schemaVersion: 6, name: 'fine', roots: [BASE_ROOT] }));
+    const newerProject = registry.registerProject(ws, newer);
+    const fineProject = registry.registerProject(ws, fine);
+
+    const built: string[] = [];
+    const { app } = serve(built);
+    const bad = await request(app).get(`/api/projects/${newerProject.id}/ping`);
+    expect(bad.status).toBe(500);
+    expect(bad.body.error.code).toBe('PROJECT_BUILD_FAILED');
+    expect(bad.body.error.message).toContain('schema version 8');
+    expect(bad.body.error.message).toMatch(/update claude4spec/);
+    expect(fs.readFileSync(configPath(newer), 'utf8')).toBe(text);
+    expect(() => activateProject(registry, view(), newerProject)).toThrow(/schema version 8 not supported/);
+    expect(fs.readFileSync(configPath(newer), 'utf8')).toBe(text);
+
+    const ok = await request(app).get(`/api/projects/${fineProject.id}/ping`);
+    expect(ok.status).toBe(200);
+    expect(ok.body).toEqual({ project: fineProject.id });
+    expect(built).toEqual([fineProject.id]);
+  });
+
   it('[ac:ac-npx-inharness-ai-claude4spec-w-katalo] activating a project with an existing config.json loads the values from the file without rewriting it', () => {
     const cwd = dirOf('existing');
-    const text = JSON.stringify({ $schemaVersion: 5, name: 'Kept Name', roots: [{ id: 'docs', name: 'Docs', dir: 'docs', kind: 'pages', builtin: true }], writingStyle: null, language: 'English', onboardingCompleted: true });
+    const text = JSON.stringify({ $schemaVersion: 6, name: 'Kept Name', roots: [{ id: 'docs', name: 'Docs', dir: 'docs', kind: 'pages', builtin: true }], writingStyle: null, language: 'English', onboardingCompleted: true });
     writeRawConfig(cwd, text);
     const project = registry.registerProject(ws, cwd);
 
@@ -519,7 +546,7 @@ describe('M01 lazy project activation (2.1.58)', () => {
       ['$schemaVersion', 'language', 'name', 'onboardingCompleted', 'projectType', 'roots', 'writingStyle'].sort(),
     );
     expect(onDisk).toEqual({
-      $schemaVersion: 5,
+      $schemaVersion: 6,
       name: 'fresh',
       // 2.1.77 (M01 `v878dqht`): the type is written even when it is the default.
       projectType: 'spec',
@@ -685,9 +712,10 @@ describe('M01 lazy project activation (2.1.58)', () => {
     expect(body.writingStyle).toBeNull();
     expect(body.language).toBeNull();
     expect('remoteApiUrl' in body).toBe(false);
-    expect(body.$schemaVersion).toBe(5);
+    expect(body.$schemaVersion).toBe(6);
     expect(typeof body.agent).toBe('object');
-    expect(typeof body.git).toBe('object');
+    // 2.1.158 (M28): git sync has no settings — the response has no `git` branch.
+    expect('git' in body).toBe(false);
     expect('consistency' in body).toBe(false);
   });
 });

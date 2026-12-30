@@ -72,6 +72,8 @@ const WRITING_NODE_TOOLS = new Set([
   'get_run_diff',
   'list_commands',
   'run_command',
+  // 2.2.47: mounted next to the command tools.
+  'get_command_output',
 ]);
 
 /** The snippet `opis-workflow-brief-implementation-prompt-wave-planner` (app-spec 2.2.18), without its final newline. */

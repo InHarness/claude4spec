@@ -27,6 +27,8 @@ import {
   parseRootsArray,
   builtinPagesRoot,
   bootstrapCodeRoot,
+  CURRENT_SCHEMA_VERSION,
+  type Config,
 } from './config.js';
 import { DISABLED_PLUGINS_KEY, readDisabledPlugins } from './core/plugin-host/disabled-plugins.js';
 import type { Root } from '../shared/types.js';
@@ -1439,6 +1441,125 @@ describe('config — v5: the command registry `commands` (2.1.117)', () => {
     } finally {
       setInactiveConfigPaths(() => []);
     }
+  });
+});
+
+// 2.2.47 (M26 `hozcm4w5`, M68 `v38b9gxj`; brief §2.6): version 7 — `params`
+// needs it, a write stamps the version its content requires.
+describe('config — $schemaVersion 7 and content-derived stamping (2.2.47)', () => {
+  let dir: string;
+  beforeEach(() => {
+    dir = fs.mkdtempSync(path.join(os.tmpdir(), 'c4s-cfg-v7-'));
+  });
+  afterEach(() => {
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+  const writeRaw = (cfg: Record<string, unknown>) => {
+    const file = configPath(dir);
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, JSON.stringify(cfg, null, 2) + '\n');
+  };
+  const onDisk = () => JSON.parse(fs.readFileSync(configPath(dir), 'utf8')) as Record<string, unknown>;
+  const base = { name: 'X', roots: [builtinPagesRoot('pages')] };
+  const plain = { id: 'typecheck', kind: 'check', run: 'tsc --noEmit', timeoutSeconds: 300 };
+  const withParams = {
+    id: 'test-files',
+    kind: 'other',
+    run: 'npx vitest run {{files}}',
+    timeoutSeconds: 600,
+    params: [{ name: 'files', description: 'Test files to run', required: false, multiple: true }],
+  };
+
+  it('the newest known version is 7; a file with params at 7 loads them', () => {
+    expect(CURRENT_SCHEMA_VERSION).toBe(7);
+    writeRaw({ $schemaVersion: 7, ...base, commands: [plain, withParams] });
+    const config = readConfig(dir);
+    expect(config.$schemaVersion).toBe(7);
+    expect(normalizeCommandsConfig(config)[1]).toEqual(withParams);
+  });
+
+  it('[ac:ac-plik-z-schemaversion-6-i-wpisem-comma] a file at $schemaVersion 6 with a commands entry with non-empty params does not load', () => {
+    writeRaw({ $schemaVersion: 6, ...base, commands: [plain, withParams] });
+    expect(() => readConfig(dir)).toThrow();
+    expect(() => loadOrCreateConfig(dir)).toThrow();
+    // Empty `params` needs no version 7.
+    writeRaw({ $schemaVersion: 6, ...base, commands: [{ ...plain, params: [] }] });
+    expect(() => readConfig(dir)).not.toThrow();
+  });
+
+  it('[ac:ac-odmowa-wczytania-pliku-z-schemaversio] [ac:ac-odmowa-wczytania-pliku-z-schemaversio-2] the refusal names the key `params` with the command id, the file version and the required version 7', () => {
+    writeRaw({ $schemaVersion: 6, ...base, commands: [plain, withParams] });
+    const message = 'config.json: commands[1].params (id "test-files") requires "$schemaVersion": 7, file has 6';
+    expect(() => readConfig(dir)).toThrow(message);
+  });
+
+  it('a file below 6 with params is refused on its own version, before any migration step — and left untouched', () => {
+    writeRaw({ $schemaVersion: 5, ...base, commands: [withParams] });
+    const text = fs.readFileSync(configPath(dir), 'utf8');
+    const message = 'config.json: commands[0].params (id "test-files") requires "$schemaVersion": 7, file has 5';
+    expect(() => configMigrationPending(dir)).toThrow(message);
+    expect(() => migrateConfigToV6(dir)).toThrow(message);
+    expect(fs.readFileSync(configPath(dir), 'utf8')).toBe(text);
+  });
+
+  it('[ac:ac-zapis-pliku-config-json-bez-kluczy-wy] a write without keys needing more stamps $schemaVersion 6 — also from a file at 7 without params, and a fresh file', () => {
+    writeRaw({ $schemaVersion: 6, ...base, commands: [plain] });
+    writeConfig(dir, { language: 'English' });
+    expect(onDisk().$schemaVersion).toBe(6);
+
+    writeRaw({ $schemaVersion: 7, ...base, commands: [plain] });
+    writeConfig(dir, { language: 'Polski' });
+    expect(onDisk().$schemaVersion).toBe(6);
+
+    fs.rmSync(configPath(dir));
+    loadOrCreateConfig(dir);
+    expect(onDisk().$schemaVersion).toBe(6);
+  });
+
+  it('[ac:ac-zapis-pliku-w-ktorym-ktorys-wpis-comm] a write of a file where some commands entry has non-empty params stamps $schemaVersion 7; removing the last params stamps 6 again', () => {
+    writeRaw({ $schemaVersion: 7, ...base, commands: [plain, withParams] });
+    writeConfig(dir, { language: 'English' });
+    expect(onDisk().$schemaVersion).toBe(7);
+
+    writeConfig(dir, { commands: [plain, withParams] as Config['commands'] });
+    expect(onDisk().$schemaVersion).toBe(7);
+    writeConfig(dir, { commands: [plain, { ...withParams, run: 'npx vitest run', params: [] }] as Config['commands'] });
+    expect(onDisk().$schemaVersion).toBe(6);
+  });
+
+  it('[ac:ac-zapis-innego-klucza-w-pliku-z-niepust] a write of another key keeps `params` in the file', () => {
+    writeRaw({ $schemaVersion: 7, ...base, commands: [plain, withParams] });
+    writeConfig(dir, { language: 'English' });
+    const raw = onDisk();
+    expect(raw.commands).toEqual([plain, withParams]);
+    expect(raw.language).toBe('English');
+    expect(normalizeCommandsConfig(readConfig(dir))).toEqual([plain, withParams]);
+  });
+
+  it('a write in a project whose type lacks `commands` stamps the content as written — the inactive commands with params keep 7', () => {
+    setInactiveConfigPaths((projectType) => (projectType === 'spec' ? [['commands']] : []));
+    try {
+      writeRaw({ $schemaVersion: 7, ...base, projectType: 'spec', commands: [withParams] });
+      writeConfig(dir, { language: 'English' });
+      const raw = onDisk();
+      expect(raw.$schemaVersion).toBe(7);
+      expect(raw.commands).toEqual([withParams]);
+      expect(raw.language).toBe('English');
+    } finally {
+      setInactiveConfigPaths(() => []);
+    }
+  });
+
+  it('[ac:ac-config-json-schemaversion-nowsza-ni] a file above 7 is refused with its version and update advice — not migrated, not written', () => {
+    writeRaw({ $schemaVersion: 8, ...base, commands: [withParams] });
+    const text = fs.readFileSync(configPath(dir), 'utf8');
+    expect(() => readConfig(dir)).toThrow(/schema version 8 not supported .*update claude4spec/);
+    for (const step of [migrateConfigToV3, migrateConfigToV4, migrateConfigToV5, migrateConfigToV6] as Array<(cwd: string) => unknown>) {
+      expect(() => step(dir)).toThrow(/schema version 8/);
+    }
+    expect(() => configMigrationPending(dir)).toThrow(/schema version 8/);
+    expect(() => writeConfig(dir, { language: 'English' })).toThrow(/schema version 8/);
+    expect(fs.readFileSync(configPath(dir), 'utf8')).toBe(text);
   });
 });
 

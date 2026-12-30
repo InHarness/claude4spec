@@ -57,6 +57,7 @@ import { isPathWithin } from '../workspace/registry.js';
 import { slugify } from '../../shared/slug.js';
 import { acceptedShadowFromRow, toReleaseFileData, type ReleaseFileStore } from './release-store.js';
 import { mapBounded, type GitService } from './git.js';
+import type { GitCommitResult, GitPushResult } from '../../shared/git.js';
 import { anyLoopLockHeld, loopLockHolder } from '../workflows/run-state.js';
 import { gitToplevelSync } from '../workspace/project-repo.js';
 import {
@@ -112,6 +113,28 @@ import {
 } from './release-read.js';
 import { extractEntityName } from '../mcp/release-tools/projection.js';
 import { hostProjectTypeRegistry } from '../project-types/registry.js';
+
+/**
+ * 2.2.47 (M17 `xy3wxevh`, code-snippet `release-service-contract`): the answer
+ * of the release sequence — the created release with its `countBreakdown`,
+ * the commit's `gitSync` and the push's `gitPush` (`null` when the gate of the
+ * hook did not let it through, or no git service is wired).
+ */
+export type ReleaseCreateOperationResult = ReleaseDetail & {
+  gitSync: GitCommitResult | null;
+  gitPush: GitPushResult | null;
+};
+
+/**
+ * 2.2.47 (M17 `xy3wxevh`): what a channel of the release sequence hands it —
+ * the broadcaster of `release:created` and, when given, the git service the
+ * channel was wired with (`null`: no git). Omitted fields fall back to the
+ * service's own wiring (`setGitService`, `setReleaseAnnouncer`).
+ */
+export interface ReleaseCreateChannel {
+  gitService?: GitService | null;
+  broadcast?: ((release: ReleaseDetail) => void) | null;
+}
 
 /**
  * A workspace project as the release service reads it (M31 `t97gncju`): its
@@ -733,6 +756,43 @@ export class ReleaseService {
   }
 
   /**
+   * 2.2.47 (M17 `xy3wxevh`, spec-operation `release-create`): the release
+   * sequence, ONE for every channel — the REST route `POST /api/releases`, the
+   * MCP tool `release_create` and internal callers. In this order:
+   *   1. `409 RELEASE_WORKFLOW_RUNNING` while a workflow run holds the
+   *      repository's loop lock, before the mutex (`1gm93tt7`) —
+   *      `acknowledgedRunId` only the REST channel passes;
+   *   2. the release mutex (`g4rsukyw`), taken before validation;
+   *   3. `createRelease()` — validation, transaction, metadata file;
+   *   4. the `release:created` broadcast;
+   *   5. `commitOnRelease(release)`, also when the file write failed;
+   *   6. the mutex is released;
+   *   7. `pushOnRelease(gitSync)`, outside the mutex and the commit lock;
+   *   8. the answer with `countBreakdown`, `gitSync` and `gitPush`.
+   * A failed commit or push never fails the release.
+   */
+  async releaseCreateOperation(
+    input: { name: string; description: string; acknowledgedRunId?: string },
+    createdBy: ChangedBy,
+    channel: ReleaseCreateChannel = {},
+  ): Promise<ReleaseCreateOperationResult> {
+    const gitService = channel.gitService !== undefined ? channel.gitService : this.gitService;
+    const broadcast = channel.broadcast !== undefined ? channel.broadcast : this.releaseAnnouncer;
+    await this.assertNoWorkflowRunning(input.acknowledgedRunId);
+    const created = await this.withReleaseMutex(async () => {
+      const release = this.createRelease(
+        { name: input.name ?? '', description: input.description ?? '' },
+        createdBy,
+      );
+      broadcast?.(release);
+      const gitSync = gitService ? await gitService.commitOnRelease(release) : null;
+      return { release, gitSync };
+    });
+    const gitPush = gitService ? await gitService.pushOnRelease(created.gitSync) : null;
+    return { ...created.release, gitSync: created.gitSync, gitPush };
+  }
+
+  /**
    * `createRelease`'s validation of the name and the description (`hybasevj`)
    * — trimmed name non-empty, not reserved, unique (also as a slug);
    * description non-empty and at most {@link MAX_RELEASE_DESCRIPTION_LENGTH}
@@ -821,8 +881,8 @@ export class ReleaseService {
     // (`resolveReleaseCommit` → null, its diff and snapshot answer
     // RELEASE_CONTENT_UNAVAILABLE).
     // The commit-on-release hook is NOT called from here (w6cocvik): the
-    // release channels (REST route, MCP tool) call it after this returns,
-    // whatever the outcome of the file write.
+    // release sequence (`releaseCreateOperation`, `xy3wxevh`) calls it after
+    // this returns, whatever the outcome of the file write.
     if (this.releaseStore) {
       try {
         this.releaseStore.write(slug, toReleaseFileData(releaseRow, slug, this.pagesKindRootIds));

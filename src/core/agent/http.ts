@@ -76,7 +76,11 @@ export type AgentErrorCode =
   | 'SPEC_PROJECT_UNAVAILABLE'
   // 0.1.106 `c4s mark-brief-implemented` (M36: `PATCH /api/artifacts/brief/:path/frontmatter`).
   | 'BRIEF_NOT_FOUND'
-  | 'IMMUTABLE_FIELD';
+  | 'IMMUTABLE_FIELD'
+  // 2.2.47 (M36 `7kzxldee`) — the family's shared refusal of a field value on the same route.
+  | 'INVALID_FIELD_VALUE'
+  // 2.2.47 (M23 `z0xgexf6`) — a patch state transition refused from the state found under the per-path lock.
+  | 'PATCH_TRANSITION_DENIED';
 
 /**
  * A failure carrying the code the SERVER used.

@@ -20,8 +20,8 @@ import type { TagsService } from '../services/tags.js';
 import type { PagesService } from '../services/pages.js';
 
 /**
- * 2.1.47 — dto `release` field `accepted_shadow` (served as `acceptedShadow`,
- * like `created_by` → `createdBy`): `{ id, tipSha } | null` on every
+ * 2.1.47 — dto `release` field `acceptedShadow` (camelCase in the dto since
+ * 2.2.47, as on the wire): `{ id, tipSha } | null` on every
  * `/api/releases` answer that carries a release; `null` for a release that did
  * not accept a shadow, including every one created through `POST /api/releases`.
  */

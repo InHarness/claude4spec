@@ -505,7 +505,7 @@ describe('the seeded catalog', () => {
    * 2.2.8 (brief §4.2, M43 `1bym2p10`) — the companion reads and lists name
    * the dispatching operation they serve, and every other row names none.
    */
-  it('[section:1bym2p10] the companion operations of the full catalog: get_run → run_remote, list_patches and list_plans → spawn_child_turn, get_run_overview → run_workflow', () => {
+  it('[section:1bym2p10] the companion operations of the full catalog: get_run → run_remote, list_patches and list_plans → spawn_child_turn, get_run_overview → run_workflow; 2.2.47: get_command_output → run_command', () => {
     const companions = Object.fromEntries(
       CATALOG.list()
         .filter((op) => op.towarzyszy !== null)
@@ -516,6 +516,7 @@ describe('the seeded catalog', () => {
       list_patches: 'spawn_child_turn',
       list_plans: 'spawn_child_turn',
       get_run_overview: 'run_workflow',
+      get_command_output: 'run_command',
     });
     for (const dispatcher of Object.values(companions)) {
       expect(CATALOG.require(dispatcher!).dzialanie, dispatcher!).toBe('dispatch');
@@ -627,6 +628,34 @@ describe('context profiles', () => {
     const src = fs.readFileSync(path.join(here, 'core-operations.ts'), 'utf8');
     const doc = src.slice(0, src.indexOf('function registerImplementationToolOperations('));
     expect(doc.slice(doc.lastIndexOf('/**')).replace(/\s*\n\s*\*\s*/g, ' ')).toContain(NO_REFUSAL);
+  });
+
+  it('[entity:run-command] 2.2.47: the row of run_command takes `id` and optional `args`, refuses with COMMAND_NOT_AVAILABLE, INVALID_ARGUMENT and COMMAND_SHELL_UNAVAILABLE, and its `echo-free` rule excludes `run`', () => {
+    const record = SPEC_OPERATION_RECORDS.find((r) => r.slug === 'run-command')!;
+    const op = CATALOG.require('run_command');
+    expect(Object.keys(op.inputSchema)).toEqual(['id', 'args']);
+    expect(op.inputSchema.args!.safeParse(undefined).success).toBe(true);
+    expect(op.inputSchema.args!.safeParse({ files: ['a.ts', 'b.ts'], mode: 'x' }).success).toBe(true);
+    expect(op.inputSchema.args!.safeParse({ n: 1 }).success).toBe(false);
+    expect(op.errorCodes).toEqual(['COMMAND_NOT_AVAILABLE', 'INVALID_ARGUMENT', 'COMMAND_SHELL_UNAVAILABLE']);
+    expect(record.kodyBledow).toEqual(op.errorCodes);
+    const echoFree = record.reguly.find((r) => r.id === 'echo-free') as { id: string; wykluczenie?: string } | undefined;
+    expect(echoFree?.wykluczenie).toMatch(/^`run` jest jedynym echem wejścia/);
+  });
+
+  it('[entity:get-command-output] 2.2.47: the row of get_command_output is the companion read of run_command — commands:read, internal only, idempotent, no effects, codes COMMAND_OUTPUT_NOT_AVAILABLE and INVALID_ARGUMENT, input executionId + the text-read core\'s parameters, no hash', () => {
+    const op = CATALOG.require('get_command_output');
+    expect([op.przedmiot, op.dzialanie, op.towarzyszy]).toEqual(['commands', 'read', 'run_command']);
+    expect(operationClassOf(op)).toBe('read');
+    expect(op.scope).toBe('project');
+    expect(op.idempotent).toBe(true);
+    expect(op.sideEffects).toEqual(['none']);
+    expect(op.errorCodes).toEqual(['COMMAND_OUTPUT_NOT_AVAILABLE', 'INVALID_ARGUMENT']);
+    expect(Object.keys(op.inputSchema)).toEqual(['executionId', 'range', 'regex', 'query', 'limit', 'offset']);
+    expect(op.channels.internal.kind).toBe('direct');
+    for (const channel of ['cli', 'mcp', 'rest'] as const) expect(op.channels[channel].kind, channel).toBe('na');
+    expect(op.renderings).toEqual({ internal: ['implementation-tools.get_command_output'] });
+    expect(profileAdmits('brief_implementation', op)).toBe(true);
   });
 
   it('[entity:list-commands] 2.2.18: the description of list_commands says it has no refusal state — an empty set is an empty list and no granted set takes the tool out of the turn — and no error code of the record carries a refusal', () => {
@@ -2219,9 +2248,9 @@ describe("the catalogue against the window's 80 records", () => {
 
   const byName = new Map(SPEC_OPERATION_RECORDS.map((r) => [r.nazwa, r]));
 
-  it('every one of the 120 records has its row (2.2.43: save_external_skills_locally out; 2.2.8: get_dependencies, list_commands, run_command; 2.2.10: get_run_input, get_my_step, submit_result, validate_result; 2.1.198: get_run_overview, get_run_diff, get_workflow_overview, get_workflow_nodes, edit_workflow_description; 2.1.149: list_workflow_node_types; 2.1.129: list_workflow_templates, import_workflow_template; 2.1.97: reject_shadow; 2.1.98: shadow_conflict; 2.1.106: shadow_file_diff; 2.1.114: run_workflow, stop_workflow; 2.1.118: spec_project_release_show; 2.1.121: get_spec_project_scope in, list_spec_project_briefs and get_spec_project_brief out; 2.1.124: list_runs; 2.1.129: get_workflow_description, list_workflows, update_workflow_description; 2.1.134: write_code_file, smart_replace, move_code_file, delete_code_file), and every other row is a plugin row the window has no record for', () => {
-    expect(SPEC_OPERATION_RECORDS).toHaveLength(120);
-    expect(byName.size).toBe(120);
+  it('every one of the 122 records has its row (2.2.47: mark_patch_rejected, get_command_output; 2.2.43: save_external_skills_locally out; 2.2.8: get_dependencies, list_commands, run_command; 2.2.10: get_run_input, get_my_step, submit_result, validate_result; 2.1.198: get_run_overview, get_run_diff, get_workflow_overview, get_workflow_nodes, edit_workflow_description; 2.1.149: list_workflow_node_types; 2.1.129: list_workflow_templates, import_workflow_template; 2.1.97: reject_shadow; 2.1.98: shadow_conflict; 2.1.106: shadow_file_diff; 2.1.114: run_workflow, stop_workflow; 2.1.118: spec_project_release_show; 2.1.121: get_spec_project_scope in, list_spec_project_briefs and get_spec_project_brief out; 2.1.124: list_runs; 2.1.129: get_workflow_description, list_workflows, update_workflow_description; 2.1.134: write_code_file, smart_replace, move_code_file, delete_code_file), and every other row is a plugin row the window has no record for', () => {
+    expect(SPEC_OPERATION_RECORDS).toHaveLength(122);
+    expect(byName.size).toBe(122);
     for (const record of SPEC_OPERATION_RECORDS) expect(CATALOG.has(record.nazwa), record.nazwa).toBe(true);
     const withoutRecord = CATALOG.list()
       .filter((op) => !byName.has(op.name))
@@ -2818,9 +2847,9 @@ describe('the 2.1.43 catalogue wave', () => {
     );
   });
 
-  it('get_patch and mark_patch_applied: rest is direct, with no reason and no via', () => {
+  it('get_patch, mark_patch_applied and mark_patch_rejected: rest is direct, with no reason and no via', () => {
     registerCoreOperations();
-    for (const name of ['get_patch', 'mark_patch_applied']) {
+    for (const name of ['get_patch', 'mark_patch_applied', 'mark_patch_rejected']) {
       expect(kinds(name), name).toBe('D/N/N/D');
       expect(CATALOG.require(name).channels.rest, name).toEqual({ kind: 'direct' });
     }
@@ -3423,9 +3452,31 @@ describe('the human-decision tag (M43 rp99fpc1)', () => {
     for (const channel of ['internal', 'cli', 'mcp', 'rest'] as const) expect(op.channels[channel].kind).not.toBe('via');
     // 2.1.102 — `efekty: [plik, ui-notify]`: frontmatter only, no version row, so no `db`.
     expect(op.sideEffects).toEqual(['file', 'ui-notify']);
-    expect(op.errorCodes).toEqual(['PATCH_NOT_FOUND', 'INVALID_ARGUMENT', 'PATCH_INVALID_FRONTMATTER']);
+    // 2.2.47 — + PATCH_TRANSITION_DENIED and INVALID_FIELD_VALUE.
+    expect(op.errorCodes).toEqual(['PATCH_NOT_FOUND', 'INVALID_ARGUMENT', 'PATCH_INVALID_FRONTMATTER', 'PATCH_TRANSITION_DENIED', 'INVALID_FIELD_VALUE']);
     expect(op.rules?.map((r) => r.id)).toEqual(['echo-free', 'error-code-once', 'reachable-error-code', 'error-navigation', 'explicit-addressing', 'operation-only-write']);
     expect(op.renderings?.internal).toEqual(['patch-tools.mark_patch_applied']);
+  });
+
+  it('[ac:ac-rekord-mark-patch-rejected-nie-nosi-t] [entity:mark-patch-rejected] the row mark_patch_rejected (2.2.47) carries no tag decyzja-czlowieka and keeps its record\'s fields: project, direct, internal direct rendered by patch-tools.mark_patch_rejected, rest direct, cli/mcp n/a with the record\'s reasons, file+ui-notify, idempotent, five codes', () => {
+    registerCoreOperations();
+    const op = CATALOG.require('mark_patch_rejected');
+    expect(op.tags ?? []).not.toContain(HUMAN_DECISION_TAG);
+    expect(op.tags).toBeUndefined();
+    expect(Object.hasOwn(HUMAN_DECISION_OPERATIONS, 'mark_patch_rejected')).toBe(false);
+    expect(CATALOG.listTagged(HUMAN_DECISION_TAG).map((o) => o.name)).not.toContain('mark_patch_rejected');
+    expect(op.scope).toBe('project');
+    expect(op.mediation).toBe('direct');
+    expect(op.channels.internal).toEqual(direct());
+    expect(op.channels.rest).toEqual(direct());
+    expect(op.channels.cli).toEqual(na('jedyny realny wołający stwierdza sprzeczność patcha w wątku, nie w terminalu'));
+    expect(op.channels.mcp).toEqual(na('odrzucenie składa wątek, który patch ocenia; kanał `mcp` nie ma wątku zakotwiczonego w patchu'));
+    expect(op.idempotent).toBe(true);
+    expect(op.sideEffects).toEqual(['file', 'ui-notify']);
+    expect(op.errorCodes).toEqual(['PATCH_NOT_FOUND', 'INVALID_ARGUMENT', 'PATCH_INVALID_FRONTMATTER', 'PATCH_TRANSITION_DENIED', 'INVALID_FIELD_VALUE']);
+    expect(op.rules?.map((r) => r.id)).toEqual(['echo-free', 'error-code-once', 'reachable-error-code', 'error-navigation', 'explicit-addressing', 'operation-only-write']);
+    expect(op.renderings?.internal).toEqual(['patch-tools.mark_patch_rejected']);
+    expect(Object.keys(op.inputSchema).sort()).toEqual(['path', 'reason']);
   });
 
   it('is an axis apart from mediation: a tagged row may be direct with an agentic channel, and the tag takes no tool away', () => {

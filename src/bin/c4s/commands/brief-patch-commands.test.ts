@@ -14,6 +14,9 @@ import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import express from 'express';
+import matter from 'gray-matter';
+import { patchesRouter } from '../../../server/routes/patches.js';
 import { parseArgs } from '../args.js';
 import { CliError } from '../errors.js';
 import { WorkspaceRegistry } from '../../../server/workspace/registry.js';
@@ -497,7 +500,7 @@ describe('[ac:ac-rodzina-brief-patch-list-briefs-read] the brief/patch family de
     });
     const rows = [row('a.md', false), row('b.md', true), row('c.md')];
 
-    it('[entity:cli-command/list-patches] GETs /artifacts/patch, maps --release to ?release= and --status to ?applied=, prints { items, total, hasMore } with the route\'s rows untouched', async () => {
+    it('[entity:cli-command/list-patches] GETs /artifacts/patch, maps --release to ?release= and --status to ?state=, prints { items, total, hasMore } with the route\'s rows untouched', async () => {
       reply = { data: rows };
       await runListPatches(args('list-patches'));
       expect(seen).toHaveLength(1);
@@ -511,11 +514,14 @@ describe('[ac:ac-rodzina-brief-patch-list-briefs-read] the brief/patch family de
       const q = new URL(seen[0]!.url, 'http://x').searchParams;
       expect(q.get('release')).toBe('2.1.120');
       expect(q.has('brief')).toBe(false);
-      expect(q.get('applied')).toBe('true');
+      expect(q.get('state')).toBe('applied');
+      expect(q.has('applied')).toBe(false);
 
-      seen = [];
-      await runListPatches(args('list-patches', '--status', 'pending'));
-      expect(new URL(seen[0]!.url, 'http://x').searchParams.get('applied')).toBe('false');
+      for (const status of ['pending', 'rejected']) {
+        seen = [];
+        await runListPatches(args('list-patches', '--status', status));
+        expect(new URL(seen[0]!.url, 'http://x').searchParams.get('state')).toBe(status);
+      }
     });
 
     it('[entity:cli-command/list-patches] the window is the operation\'s: default limit 50, `total` before the window, `hasMore` after it', async () => {
@@ -543,7 +549,7 @@ describe('[ac:ac-rodzina-brief-patch-list-briefs-read] the brief/patch family de
 
       const refused = runListPatches(args('list-patches', '--status', 'maybe'));
       await expect(refused).rejects.toMatchObject({ code: 'VALIDATION' });
-      await expect(refused).rejects.toThrow(/--status must be 'applied' or 'pending'/);
+      await expect(refused).rejects.toThrow(/--status must be 'pending', 'applied' or 'rejected'/);
       await expect(refused).rejects.not.toThrow(/\?applied|true|false/);
       expect(seen).toEqual([]);
     });
@@ -558,7 +564,7 @@ describe('[ac:ac-rodzina-brief-patch-list-briefs-read] the brief/patch family de
     };
     const paths = () => (printed().items as Array<{ path: string }>).map((i) => i.path);
     /** The operation's own answer: `PatchService.listPatches`, the function REST and the agent tool call. */
-    const operation = (opts: { release?: string; applied?: boolean }) =>
+    const operation = (opts: { release?: string; state?: 'pending' | 'applied' | 'rejected' }) =>
       testApp.patchService.listPatches(opts).map((p) => p.path);
 
     beforeEach(async () => {
@@ -575,6 +581,10 @@ describe('[ac:ac-rodzina-brief-patch-list-briefs-read] the brief/patch family de
       await write('patches', 'y-other.md', 'type: patch\nrelease: v3\npatch_kind: drift\ncreated_at: 2026-01-03T00:00:00.000Z\napplied: false\n');
       // A legacy patch with `brief` and no `release`: release unknown, pending.
       await write('patches', 'z-orphan.md', 'type: patch\nbrief: gone.md\npatch_kind: drift\ncreated_at: 2026-01-01T00:00:00.000Z\n');
+      // Release v2, rejected with a reason (applied: false derived).
+      await write('patches', 'x-rejected.md', 'type: patch\nrelease: v2\npatch_kind: drift\ncreated_at: 2026-01-04T00:00:00.000Z\nstate: rejected\napplied: false\nrejected_reason: superseded by v3\n');
+      // `state: rejected` overruled by the predecessor `applied: true`: resolved applied, not rejected.
+      await write('patches', 'x-overruled.md', 'type: patch\nrelease: v2\npatch_kind: drift\ncreated_at: 2026-01-06T00:00:00.000Z\nstate: rejected\napplied: true\nrejected_reason: stale\n');
     });
     afterEach(() => {
       testApp.cleanup();
@@ -583,8 +593,8 @@ describe('[ac:ac-rodzina-brief-patch-list-briefs-read] the brief/patch family de
     it('[ac:ac-c4s-list-patches-brief-brief-path-zwr] --release <name> returns the same set as list_patches with release = <name>', async () => {
       await runListPatches(args('list-patches', '--release', 'v2'));
       const expected = operation({ release: 'v2' });
-      // Non-trivial: the two pinned to v2, nothing of the other release, the prefix-named one or the legacy one.
-      expect([...expected].sort()).toEqual(['x-early.md', 'x-late.md']);
+      // Non-trivial: the ones pinned to v2, nothing of the other release, the prefix-named one or the legacy one.
+      expect([...expected].sort()).toEqual(['x-early.md', 'x-late.md', 'x-overruled.md', 'x-rejected.md']);
       expect(paths()).toEqual(expected);
       expect(printed().total).toBe(expected.length);
 
@@ -595,31 +605,52 @@ describe('[ac:ac-rodzina-brief-patch-list-briefs-read] the brief/patch family de
       expect(printed()).toEqual({ items: [], total: 0, hasMore: false });
     });
 
-    it('[ac:ac-c4s-list-patches-status-pending-zwrac] --status pending returns the same set as list_patches with applied: false', async () => {
+    it('[ac:ac-c4s-list-patches-status-pending-zwrac] P-U3: --status pending returns only pending patches — the same set as list_patches with state: pending, no rejected and no applied one', async () => {
       await runListPatches(args('list-patches', '--status', 'pending'));
-      const expected = operation({ applied: false });
-      // A patch with no `applied` field is pending; the applied one is not in the set.
+      expect(new URL(seen[0]!.url, 'http://x').searchParams.get('state')).toBe('pending');
+      const expected = operation({ state: 'pending' });
+      // A patch with neither `state` nor `applied` is pending; the applied and the rejected ones are not in the set.
       expect([...expected].sort()).toEqual(['v2-undated.md', 'x-early.md', 'y-other.md', 'z-orphan.md']);
       expect(paths()).toEqual(expected);
       expect(printed().total).toBe(expected.length);
-      expect((printed().items as Array<{ frontmatter: { applied?: boolean } }>).every((i) => i.frontmatter.applied !== true)).toBe(true);
+      for (const item of printed().items as Array<{ path: string; frontmatter: Record<string, unknown> }>) {
+        expect(item.frontmatter.state, item.path).toBe('pending');
+        expect(item.frontmatter.rejected_reason, item.path).toBeUndefined();
+      }
+    });
+
+    it('[ac:ac-c4s-list-patches-status-rejected-zwra] P-L2: --status rejected returns only rejected patches, each with state and rejected_reason in frontmatter', async () => {
+      await runListPatches(args('list-patches', '--status', 'rejected'));
+      const q = new URL(seen[0]!.url, 'http://x').searchParams;
+      expect(q.get('state')).toBe('rejected');
+      expect(q.has('applied')).toBe(false);
+      const expected = operation({ state: 'rejected' });
+      // The overruled one reads applied, so only the truly rejected patch is listed.
+      expect(expected).toEqual(['x-rejected.md']);
+      expect(paths()).toEqual(expected);
+      expect(printed().total).toBe(1);
+      const [item] = printed().items as Array<{ frontmatter: Record<string, unknown> }>;
+      expect(item!.frontmatter.state).toBe('rejected');
+      expect(item!.frontmatter.rejected_reason).toBe('superseded by v3');
     });
 
     it('[ac:ac-sklejenie-stron-c4s-list-patches-offs] pages --offset 0 and --offset N at --limit N concatenate into the order of the full list', async () => {
       const page = async (offset: number) => {
         stdout = '';
         await runListPatches(args('list-patches', '--limit', '3', '--offset', String(offset)));
-        expect(printed().total).toBe(5);
+        expect(printed().total).toBe(7);
         return paths();
       };
       const first = await page(0);
       expect(printed().hasMore).toBe(true);
       const second = await page(3);
+      expect(printed().hasMore).toBe(true);
+      const third = await page(6);
       expect(printed().hasMore).toBe(false);
       const full = operation({});
       // The operation's order: created_at ascending, ties by path, undated last.
-      expect(full).toEqual(['z-orphan.md', 'x-early.md', 'y-other.md', 'x-late.md', 'v2-undated.md']);
-      expect([...first, ...second]).toEqual(full);
+      expect(full).toEqual(['z-orphan.md', 'x-early.md', 'y-other.md', 'x-rejected.md', 'x-late.md', 'x-overruled.md', 'v2-undated.md']);
+      expect([...first, ...second, ...third]).toEqual(full);
     });
   });
 
@@ -806,6 +837,32 @@ describe('[ac:ac-rodzina-brief-patch-list-briefs-read] the brief/patch family de
       // Nothing was written locally — that was the last dedicated write path
       // into the specification from this process.
       expect(fs.existsSync(path.join(projectDir, 'patches'))).toBe(false);
+    });
+
+    it('[ac:ac-c4s-create-patch-zapisuje-w-nowym-pli] [ac:ac-plik-patcha-frontmatter-type-patch-br] P-C1: c4s create-patch, answered by the real POST /api/patches, leaves a new patch with type, release, patch_kind and state: pending (applied: false derived) — written by the server, not by the CLI process', async () => {
+      const serverPatches = fs.mkdtempSync(path.join(os.tmpdir(), 'c4s-bp-server-patches-'));
+      try {
+        // The real route behind the CLI. The test server above already drained the
+        // request stream into `seen`, so the body is handed over from there.
+        forward = express()
+          .use((req, _res, next) => {
+            req.body = JSON.parse(seen[seen.length - 1]!.body || '{}');
+            next();
+          })
+          .use('/api/patches', patchesRouter({ patchesDirAbs: serverPatches, releaseExists: (n) => n === '2.2.47' })) as unknown as TestApp['app'];
+        await withStdin('the body', () =>
+          runCreatePatch(
+            args('create-patch', '--release', '2.2.47', '--desc', 'state drift', '--kind', 'missing', '--body-file', path.join(projectDir, 'body.md')),
+          ),
+        );
+        const { path: written } = printed() as { path: string };
+        expect(written).toMatch(/^2-2-47-state-drift-\d{8}t\d{6}z-[a-z0-9]{4}\.md$/);
+        const data = matter(fs.readFileSync(path.join(serverPatches, written), 'utf8')).data;
+        expect(data).toMatchObject({ type: 'patch', release: '2.2.47', patch_kind: 'missing', state: 'pending', applied: false });
+        expect(fs.existsSync(path.join(projectDir, 'patches'))).toBe(false);
+      } finally {
+        fs.rmSync(serverPatches, { recursive: true, force: true });
+      }
     });
 
     it('defaults the kind and carries an explicit one', async () => {

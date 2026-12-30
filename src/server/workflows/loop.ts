@@ -241,6 +241,11 @@ export interface WorkflowLoopDeps extends WorkflowStartDeps {
   /** Runs one check command in the project directory. Default: the M68 command executor. */
   runCheck?: (check: ImplementationCheck, opts: RunCheckOptions) => Promise<CheckRunResult>;
   /**
+   * 2.2.47 (M68 `0gigzc06`): whether POSIX `sh` is available, passed to the
+   * check runner; tests fake a platform without it. Default: the executor's probe.
+   */
+  shAvailable?: () => boolean;
+  /**
    * The description the run executes. Default: read by the run file's
    * `releaseSha` through the project's `workflowSource`, or the draft's copy
    * (M66 `1pt9rpzs`).
@@ -1660,7 +1665,8 @@ async function runOneCheck(ctx: RunCtx, at: WorkflowInstancePath, check: Impleme
   checkpoint(ctx);
   const result = await runKillable(ctx, check, signal);
   checkpoint(ctx);
-  if (!result.timedOut && result.exitCode === 0) ctx.checkLines.push(`Check ${check.name} (${at}): passed`);
+  if (result.refused) ctx.checkLines.push(`Check ${check.name} (${at}): refused before start, ${result.refused.code}: ${result.refused.message}`);
+  else if (!result.timedOut && result.exitCode === 0) ctx.checkLines.push(`Check ${check.name} (${at}): passed`);
   else if (!result.timedOut && result.exitCode === CHECK_COMMAND_NOT_FOUND) ctx.checkLines.push(`Check ${check.name} (${at}): exit code 127, program not found`);
   else ctx.checkLines.push(`Check ${check.name} (${at}): failed, ${result.timedOut ? `time limit (limit czasu) of ${check.timeoutSeconds} s` : `exit code ${result.exitCode ?? 'none'}`}`);
   return result;
@@ -1687,7 +1693,8 @@ async function runKillable(ctx: RunCtx, check: ImplementationCheck, signal: Abor
   watch?.unref?.();
   try {
     if (ctx.handle.stopRequested) abort();
-    return await run(check, { cwd: ctx.wctx.projectDir, signal: controller.signal });
+    // M73 `kd2voqf2`: no values, no deadline, no retention — the executor inserts the defaults and applies the full `timeoutSeconds`.
+    return await run(check, { cwd: ctx.wctx.projectDir, signal: controller.signal, ...(ctx.deps.shAvailable ? { shAvailable: ctx.deps.shAvailable } : {}) });
   } catch (err) {
     return { name: check.name, exitCode: null, timedOut: false, output: err instanceof Error ? err.message : String(err), truncated: false, durationMs: 0 };
   } finally {

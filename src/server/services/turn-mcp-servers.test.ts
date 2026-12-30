@@ -90,7 +90,7 @@ function hostPool(extra: ReadonlyArray<readonly [string, Array<string | [string,
 const HANDLERS: Record<string, string[]> = {
   'plan-tools': ['get_plan', 'update_plan'],
   'brief-tools': ['list_briefs', 'get_brief', 'update_brief', 'list_brief_versions', 'get_brief_version'],
-  'patch-tools': ['get_patch', 'mark_patch_applied'],
+  'patch-tools': ['get_patch', 'mark_patch_applied', 'mark_patch_rejected'],
   'c4s-tools': ['ask'],
   'transagent-tools': ['runTransagent', 'list_plans', 'list_patches'],
   'spec-skill-tools': ['update_skill_file'],
@@ -700,7 +700,7 @@ describe('plugin tools — the cell entities:<action> from mcpTool operationClas
 
 describe('step 2 — the row\'s except', () => {
   it('3.6-05: a tool whose operation is in the row\'s except is not in the turn, though its cell fits self', () => {
-    // chat passes *:read and *:write, yet leaves get_patch / mark_patch_applied out.
+    // chat passes *:read and *:write, yet leaves get_patch / mark_patch_applied / mark_patch_rejected out.
     expect(names(assemble(chat).out)).not.toContain('patch-tools');
     expect(names(assemble(CONTEXT_TYPE_REGISTRY.patch).out)).toContain('patch-tools');
     // brief_implementation passes briefs:write, yet leaves update_brief out.
@@ -721,7 +721,7 @@ describe('step 2 — the row\'s except', () => {
     excepted: readonly string[];
     server: string;
   }> = [
-    { row: chat, opts: {}, excepted: ['get_patch', 'mark_patch_applied'], server: 'patch-tools' },
+    { row: chat, opts: {}, excepted: ['get_patch', 'mark_patch_applied', 'mark_patch_rejected'], server: 'patch-tools' },
     { row: pagesReader, opts: {}, excepted: ['get_patch'], server: 'patch-tools' },
     {
       row: codebaseChat,
@@ -1075,7 +1075,28 @@ describe('execution-flag tools placed per row cells (M36 0p52z5yk)', () => {
         }
       }
     }
-    expect(tools(assemble(CONTEXT_TYPE_REGISTRY.patch).out, 'patch-tools')).toEqual(['get_patch', 'mark_patch_applied']);
+    expect(tools(assemble(CONTEXT_TYPE_REGISTRY.patch).out, 'patch-tools')).toEqual(['get_patch', 'mark_patch_applied', 'mark_patch_rejected']);
+  });
+
+  it('[ac:ac-watek-chat-nie-ma-narzedzia-mark-patc] [section:jbcb06l2] [section:3f5ej79s] P-CT1: a chat thread has no mark_patch_rejected; it is only in patch, and every other value whose cells would pass it excepts it', () => {
+    expect(hostOperationCells().mark_patch_rejected).toMatchObject({ przedmiot: 'patches', dzialanie: 'write' });
+    // chat passes patches:write through *:write: only its except keeps the tool out.
+    expect(chat.cells.except.map((e) => e.operation)).toContain('mark_patch_rejected');
+    const chatTurn: TurnMountContext = { parentThreadId: null, capabilities: SPEC_CAPS, others: OTHERS, projectId: 'p1' };
+    expect(turnOperationPresent(chat, chatTurn, 'mark_patch_rejected')).toBe(false);
+    const chatOpen: ContextTypeRow = { ...chat, cells: { ...chat.cells, except: chat.cells.except.filter((e) => e.operation !== 'mark_patch_rejected') } };
+    expect(turnOperationPresent(chatOpen, chatTurn, 'mark_patch_rejected')).toBe(true);
+    expect(names(assemble(chat).out)).not.toContain('patch-tools');
+    for (const p of pairs) {
+      const label = `${p.row.value}/${p.entry.slug}`;
+      expect(turnOperationPresent(p.row, turnFor(p), 'mark_patch_rejected'), label).toBe(p.row.value === 'patch');
+      if (p.row.value !== 'patch' && p.caps.has('patches')) {
+        const open: ContextTypeRow = { ...p.row, cells: { ...p.row.cells, except: [] } };
+        if (turnOperationPresent(open, turnFor(p), 'mark_patch_rejected')) {
+          expect(p.row.cells.except.map((e) => e.operation), label).toContain('mark_patch_rejected');
+        }
+      }
+    }
   });
 
   it('[section:01ytpznn] [section:m21ctxreg] [section:0p52z5yk] mark_brief_implemented is in brief_implementation and the CLI; codebase_chat excepts it', () => {

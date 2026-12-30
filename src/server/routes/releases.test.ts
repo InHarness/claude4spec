@@ -759,9 +759,9 @@ describe('POST /api/releases — commit-on-release (M28)', () => {
 
 /**
  * Dto `release` (M17) on the live payload — every required field with its type,
- * and the additive `gitSync` (an object or `null`). ASSUMPTION:m28k-dev-0001 —
- * the wire names stay camelCase (`createdBy`, `createdAt`, `countBreakdown`)
- * where the dto writes `created_by`, `created_at`, `count_breakdown`.
+ * and the additive `gitSync` (an object or `null`). 2.2.47: the dto names its
+ * fields camelCase (`createdBy`, `createdAt`, `countBreakdown`), as the wire
+ * always served them.
  */
 function expectReleasePayload(body: Record<string, unknown>): void {
   expect(typeof body.id).toBe('number');
@@ -1345,6 +1345,10 @@ describe('release routes — view=operation (2.1.11)', () => {
     // spec-snapshot: exactly the four fields — no envelope, no manifest/bundle field.
     expect(Object.keys(raw.body).sort()).toEqual(['entities', 'pages', 'release', 'serializer_versions']);
     expect(raw.body.release.name).toBe('v3');
+    // 2.2.47 dto `spec-snapshot`: release is `{ id, name, description, createdBy, createdAt, acceptedShadow }`.
+    expect(Object.keys(raw.body.release).sort()).toEqual(
+      ['acceptedShadow', 'createdAt', 'createdBy', 'description', 'id', 'name'],
+    );
     expect(raw.body).toEqual(JSON.parse(JSON.stringify(await releases.getReleaseSnapshot(releases.resolveReleaseId('v3')))));
     // The tree of v3's marker: the pages committed up to and including v3, none of the later ones.
     expect((raw.body.pages as Array<{ path: string }>).map((p) => p.path)).toEqual(['a.md', 'p1.md', 'p2.md', 'p3.md']);

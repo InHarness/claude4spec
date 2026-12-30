@@ -746,7 +746,7 @@ describe('release_diff — 2.1.11 `slugs` filter', () => {
  * SERVICE; `commitAll` commits the working tree (a release file committed is
  * the release's marker).
  */
-function liveHarness(opts: { commit?: unknown; repo?: boolean } = {}) {
+function liveHarness(opts: { commit?: unknown; push?: unknown; repo?: boolean } = {}) {
   const db = new Database(':memory:');
   runMigrations(db);
   const cwd = opts.repo ? fs.mkdtempSync(path.join(os.tmpdir(), 'c4s-release-tools-live-')) : null;
@@ -792,6 +792,13 @@ function liveHarness(opts: { commit?: unknown; repo?: boolean } = {}) {
     commitOnRelease: async (r: { id: number }) => {
       gitCalls.push({ kind: 'commitOnRelease', releaseId: r.id });
       return opts.commit === undefined ? { status: 'committed', branch: 'main' } : opts.commit;
+    },
+    // 2.2.47 (M17 xy3wxevh): release_create pushes after the commit. The gate
+    // of the real `pushOnRelease`: `null` unless the commit is `committed`.
+    pushOnRelease: async (commit: { status: string; branch?: string } | null) => {
+      gitCalls.push({ kind: 'pushOnRelease', releaseId: -1 });
+      if (!commit || commit.status !== 'committed') return null;
+      return opts.push === undefined ? { status: 'pushed', branch: commit.branch } : opts.push;
     },
   } as unknown as GitService;
   // The service reads release states through a real GitService when there is a repository.
@@ -872,6 +879,12 @@ describe('release_create — the consent rule in the description (M43 rp99fpc1)'
     expect(description()).toContain('`gitSync` when its status is not `committed`');
   });
 
+  it('[ac:ac-opis-release-create-mowi-ze-w-watku-z-4] in a dispatched thread the answer reports gitPush whose status is neither pushed nor nothing-to-push', () => {
+    expect(description()).toContain(
+      'In a dispatched thread, answer with the release name, the description, `countBreakdown`, `gitSync` when its status is not `committed`, `gitPush` when its status is neither `pushed` nor `nothing-to-push`, and in a project with pages the number of `check_consistency` issues of level `error`.',
+    );
+  });
+
   it('[ac:ac-opis-release-create-mowi-ze-w-watku-z-3] in a dispatched thread in a project with pages the answer gives the number of check_consistency errors', () => {
     expect(description()).toContain(
       'and in a project with pages the number of `check_consistency` issues of level `error`.',
@@ -918,7 +931,7 @@ describe('release_update — the consent rule in the description (M43 rp99fpc1)'
 });
 
 describe('release-tools — the 2.1.26 mcp-tool records', () => {
-  it('[entity:release-tools-release-create] release_create: name, description and both required parameters as the record states them, no hints; trims, refuses with VALIDATION / RELEASE_NAME_RESERVED / RELEASE_DESCRIPTION_REQUIRED / RELEASE_DESCRIPTION_TOO_LONG / RELEASE_NAME_CONFLICT / RELEASE_SLUG_CONFLICT, records actor agent, assigns every unreleased version and answers camelCase countBreakdown with gitSync', async () => {
+  it('[entity:release-tools-release-create] [ac:ac-utworzenie-wydania-z-commitem-committ] release_create: name, description and both required parameters as the record states them, no hints; trims, refuses with VALIDATION / RELEASE_NAME_RESERVED / RELEASE_DESCRIPTION_REQUIRED / RELEASE_DESCRIPTION_TOO_LONG / RELEASE_NAME_CONFLICT / RELEASE_SLUG_CONFLICT, records actor agent, assigns every unreleased version and answers camelCase countBreakdown with gitSync and gitPush (pushed after a committed commit)', async () => {
     expectToolMatchesToolRecord(toolOf('release_create'), RELEASE_TOOL_RECORDS['release-tools-release-create']!);
 
     const h = liveHarness();
@@ -931,16 +944,20 @@ describe('release-tools — the 2.1.26 mcp-tool records', () => {
       createdBy: 'agent',
       countBreakdown: { entities: { endpoint: 1 }, pages: 0, total: 1 },
       gitSync: { status: 'committed', branch: 'main' },
+      gitPush: { status: 'pushed', branch: 'main' },
     });
     expect(Object.keys(res.body).sort()).toEqual(
-      ['countBreakdown', 'createdAt', 'createdBy', 'description', 'gitSync', 'id', 'name'].sort(),
+      ['countBreakdown', 'createdAt', 'createdBy', 'description', 'gitPush', 'gitSync', 'id', 'name'].sort(),
     );
     expect(res.body).not.toHaveProperty('count_breakdown');
     // Every unreleased version went into the new release, in its transaction.
     expect(h.releaseIdOf('ep-a')).toBe(res.body.id);
-    // After the transaction: the broadcast, then the git commit of THIS release.
+    // After the transaction: the broadcast, then the git commit of THIS release, then the push.
     expect(h.broadcasts).toEqual([{ kind: 'release:created', releaseId: res.body.id, name: '0.2.33' }]);
-    expect(h.gitCalls).toEqual([{ kind: 'commitOnRelease', releaseId: res.body.id }]);
+    expect(h.gitCalls).toEqual([
+      { kind: 'commitOnRelease', releaseId: res.body.id },
+      { kind: 'pushOnRelease', releaseId: -1 },
+    ]);
 
     const refusals: Array<[Record<string, unknown>, string]> = [
       [{ name: '   ', description: 'x' }, 'VALIDATION'],
@@ -967,6 +984,8 @@ describe('release-tools — the 2.1.26 mcp-tool records', () => {
       const res = await h.call('release_create', { name: 'v1', description: 'first' });
       expect(res.isError).toBe(false);
       expect(res.body.gitSync).toBeNull();
+      // The push gate lets nothing through without a committed commit.
+      expect(res.body.gitPush).toBeNull();
       expect(res.body.countBreakdown).toEqual({ entities: {}, pages: 0, total: 0 });
       expect(JSON.parse(fs.readFileSync(path.join(h.cwd!, '.claude4spec', 'releases', 'v1.json'), 'utf8'))).toMatchObject({
         name: 'v1',
@@ -1628,8 +1647,8 @@ describe('release-tools — the 2.1.26 spec-operation records of M17', () => {
   });
 });
 
-describe('release_create — the commit-on-release hook is the channel\'s (2.1.49)', () => {
-  it('[section:w6cocvik] [section:spdg8mon] release_create calls commitOnRelease once createRelease has returned, also when the metadata file write failed — the release stands and the answer carries gitSync', async () => {
+describe('release_create — the release sequence commits and pushes (2.2.47, M17 xy3wxevh)', () => {
+  it('[section:xy3wxevh] [section:spdg8mon] release_create calls commitOnRelease once createRelease has returned, also when the metadata file write failed, then pushOnRelease — the release stands and the answer carries gitSync and gitPush', async () => {
     const h = liveHarness();
     const store = new ReleaseFileStore('/nonexistent-c4s-project', '.claude4spec/releases', { suppress: () => {} });
     store.write = () => {
@@ -1645,8 +1664,12 @@ describe('release_create — the commit-on-release hook is the channel\'s (2.1.4
       // The release is in the cache, and the hook was called with it.
       const row = h.db.prepare(`SELECT id FROM spec_release WHERE name = 'v1'`).get() as { id: number };
       expect(res.body.id).toBe(row.id);
-      expect(h.gitCalls).toEqual([{ kind: 'commitOnRelease', releaseId: row.id }]);
+      expect(h.gitCalls).toEqual([
+        { kind: 'commitOnRelease', releaseId: row.id },
+        { kind: 'pushOnRelease', releaseId: -1 },
+      ]);
       expect(res.body.gitSync).toEqual({ status: 'committed', branch: 'main' });
+      expect(res.body.gitPush).toEqual({ status: 'pushed', branch: 'main' });
     } finally {
       error.mockRestore();
     }

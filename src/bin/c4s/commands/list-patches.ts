@@ -7,30 +7,36 @@ import type { ArtifactListItem } from '../../../shared/entities.js';
 import { SERVER_DELEGATING_CODES, type CliCommandContribution } from '../registry.js';
 
 /**
- *   c4s list-patches [--limit N] [--offset M] [--status <applied|pending>] [--release <name>]
+ *   c4s list-patches [--limit N] [--offset M] [--status <pending|applied|rejected>] [--release <name>]
  *
  * 2.1.74 (M23 `h0njz264`) — the `cli` rendering of the catalog operation
  * `list_patches`, `server-delegating` over `GET /api/artifacts/patch`. Zero patch
  * logic in the bin: that route's patch adapter calls `PatchService.listPatches`,
  * the same function the `transagent-tools · list_patches` tool calls, so the
  * filter semantics (2.1.121: the `release` field matched by name among the
- * project's releases, a missing `applied` counted as `false`) and the ORDER (`created_at` ascending,
+ * project's releases; 2.2.47: `state` compared RESOLVED by the `patches` kind
+ * contract, the predecessor `applied` included) and the ORDER (`created_at` ascending,
  * ties by `path`, undated last by `path`) are the server's. This command must
  * not filter or sort.
  *
  * - `--release <name>` (a release name, as in `create-patch`) → `?release=`; a
  *   release that does not exist is an empty list, not a refusal.
- * - `--status applied` → `?applied=true`, `--status pending` → `?applied=false`.
- *   Any other value is refused here, before addressing the server, with the
- *   same `VALIDATION` code the server would answer — but in the flag's terms
- *   (`--status` and `applied|pending`), not the route's `?applied=true|false`.
+ * - 2.2.47 (brief §1.6, breaking): `--status <pending|applied|rejected>` →
+ *   `?state=<value>` (before: `?applied=true|false`), the patch's resolved
+ *   state; the flag's parameter is `state`, type enum. `pending` means only
+ *   pending — a rejected patch does not meet it. Any other value is refused
+ *   here, before addressing the server, with the same `VALIDATION` code the
+ *   server would answer — in the flag's terms (`--status`), listing all three
+ *   values. Example: `c4s list-patches --status rejected` (rejected patches,
+ *   with the reason in `frontmatter`).
  *
  * The window is the operation's (M39 implicit matrix: default `limit` 50,
  * ceiling 1000, `offset` 0). The route answers the whole filtered, sorted set,
  * so the window lands here on that list: `total` counts it before the window and
  * `hasMore` says whether rows remain after it — pages concatenate into the full
  * order. Each row is the route's `ArtifactListItem` untouched (`path` relative
- * to the patches root, `applied` inside `frontmatter`).
+ * to the patches root; `state`, and `rejected_reason` when rejected, inside
+ * `frontmatter`).
  */
 /**
  * The operation's window — `DEFAULT_LIMITS.listPatches` and `MAX_LIMIT` of the
@@ -55,15 +61,14 @@ export async function runListPatches(args: ParsedArgs): Promise<void> {
   const limit = Math.min(rawLimit ?? LIST_PATCHES_DEFAULT_LIMIT, LIST_PATCHES_MAX_LIMIT);
 
   const status = optionalString(args, 'status');
-  if (status !== undefined && status !== 'applied' && status !== 'pending') {
-    throw new CliError('VALIDATION', `--status must be 'applied' or 'pending', got '${status}'`);
+  if (status !== undefined && status !== 'pending' && status !== 'applied' && status !== 'rejected') {
+    throw new CliError('VALIDATION', `--status must be 'pending', 'applied' or 'rejected', got '${status}'`);
   }
-  const applied = status === undefined ? undefined : status === 'applied' ? 'true' : 'false';
   const release = optionalString(args, 'release');
 
   const rows = (await delegateGet(args, '/artifacts/patch', {
     ...(release === undefined ? {} : { release }),
-    ...(applied === undefined ? {} : { applied }),
+    ...(status === undefined ? {} : { state: status }),
   })) as ArtifactListItem[];
 
   const items = rows.slice(offset, offset + limit);

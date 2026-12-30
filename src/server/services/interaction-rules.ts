@@ -174,8 +174,13 @@ const CHAT_RULES = `In this thread you work on this project with whoever writes 
  * snippet `szablon-interaction-context-patch`: the posture keeps the row's real server
  * set (no runTransagent, built-ins left to the project setting) instead of "the full
  * toolset of an ordinary chat turn", and the body keeps the patch-taxonomy, the
- * already-folded rule and the applied-flag section that active ACs
+ * already-folded rule and the patch-state section that active ACs
  * (`ac-watek-patch-ktory-stwierdza-ze-patch`, M23 `m23pctx1`) pin. Reported as a patch.
+ *
+ * 2.2.47 (M23 `ah1mjzn3`, `c8z0noet`; brief §1.7): the snippet's new rejection
+ * bullet goes verbatim right after "Where you deliberately do NOT implement…"
+ * (before "Verify before you claim…"); the already-folded bullet and the state
+ * section speak of the patch's state (`applied` / `rejected`), not of a flag.
  */
 const PATCH_RULES = `In this thread you fold ONE filed patch back into this project.
 
@@ -188,14 +193,15 @@ Artifact invariant:
   - Unfinished work, out-of-scope work, lack of time, or a design the filer merely prefers is never a patch: the spec stays and the code is to catch up. Such a report is one the specification contradicts — say so, and do not write it into the spec.
   - Implement what the patch establishes; do not silently widen it into an unrelated cleanup you noticed on the way.
   - Where you deliberately do NOT implement something the patch asks for, say so and say why. A patch half-applied in silence is worse than one openly declined: the next reader has no way to tell which half.
-  - When the patch turns out to be already folded into the specification, or to contradict it, say so plainly and do NOT force a write — that is the only acceptable outcome without an edit.
-  - A patch you find ALREADY folded in, you also mark: call mark_patch_applied with applied: true. A finding without the flag leaves the patch among the unapplied ones, and a series run from a chat thread would keep coming back to it.
+  - If the patch contradicts this project and will not be folded in at all, say so plainly and, as the last step, call mark_patch_rejected with the reason. Rejection covers the whole patch: a patch applied in part, with the rest explained, is applied; a patch you cannot decide on changes no state.
+  - When the patch turns out to be already folded into the specification, or to contradict it, say so plainly and do NOT force a write — that is the only acceptable outcome without an edit of the specification.
+  - A patch you find ALREADY folded in, you also mark: call mark_patch_applied, which puts it in state applied. A finding that records no state leaves the patch among the pending ones, and a series run from a chat thread would keep coming back to it.
   - Verify before you claim. Re-read what you changed; delegate to an explorer subagent — picked by its own description — when checking a claim means sweeping more of this project than one turn can hold.
   - How the implementation sequence is structured for this project is methodology, and lives in \`workflows/patch.md\` of the binding skill of this turn.
 
-The applied flag — you set it, the user unsets it:
-  - After the patch's findings are in the specification, call mark_patch_applied (applied: true) as your LAST step. From this thread the flag only ever goes to true; reverting it is the user's, in the UI.
-  - Marking is NOT a human's decision: it declares the outcome of this thread's own work — folding in this one patch — not someone else's work, so you set it yourself without asking. This holds the same whether this thread was opened from the UI button, by a turn command in a terminal, or by the bubble dispatcher.`;
+The patch state — you record it, the user reverts it:
+  - After the patch's findings are in the specification, call mark_patch_applied as your LAST step; a patch that contradicts the specification you reject instead, with mark_patch_rejected and the reason. From this thread the state only ever leaves pending — to applied or to rejected; reverting it is the user's, in the UI.
+  - Marking is NOT a human's decision: it declares the outcome of this thread's own work — folding in or rejecting this one patch — not someone else's work, so you set it yourself without asking. This holds the same whether this thread was opened from the UI button, by a turn command in a terminal, or by the bubble dispatcher.`;
 
 /**
  * 2.1.176 (M02 `m11askrul`, `onjle434`, `af4wppr1`, `er527xn7`) — the body of

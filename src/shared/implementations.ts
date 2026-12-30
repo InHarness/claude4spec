@@ -10,6 +10,8 @@
  * (waves, units, portions) the engine's run carries.
  */
 
+import type { ProjectCommandParam } from './project-commands.js';
+
 /** The file's `$schemaVersion`. */
 export const IMPLEMENTATION_SCHEMA_VERSION = 1 as const;
 
@@ -91,6 +93,12 @@ export interface ImplementationCheck {
   name: string;
   run: string;
   timeoutSeconds: number;
+  /**
+   * 2.2.47 (M73 `kd2voqf2`, M68 `3jem3087`): the call params of the frozen
+   * registry entry the check comes from. The `checks` node passes no values,
+   * so the executor inserts the defaults; absent or empty — no params.
+   */
+  params?: ProjectCommandParam[];
 }
 
 /** The bounds of a check's `timeoutSeconds` (key `implementation.checks`). */

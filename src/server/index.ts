@@ -23,6 +23,7 @@ import type { ProjectRecord, WorkspaceRecord } from './workspace/types.js';
 import { resolveSpaRoute, spaDocument, type SpaResolution } from './workspace/spa-route.js';
 import { PluginRegistryImpl } from './core/plugin-host/registry.js';
 import { hostCapabilityRegistry, hostSubjectRegistry } from './project-types/capabilities.js';
+import { cleanOrphanedOutputDirs } from './project-commands/output-store.js';
 import { assertHostRootKindSubjects } from './roots/kind-subjects.js';
 import { hostProjectTypeRegistry, type ProjectTypeRegistry } from './project-types/registry.js';
 import { DEFAULT_PROJECT_TYPE } from './config.js';
@@ -300,6 +301,9 @@ export async function startServer(opts: StartOptions): Promise<ServerHandle> {
   // migrated the registry, selected the workspace and opened its view before
   // calling here — nothing of it is read again.
   const { registry, workspace } = opts;
+  // 2.2.47 (M68 `edzces61`): the retained command outputs left by server
+  // processes that no longer run are removed at process start.
+  cleanOrphanedOutputDirs();
   // 2.2.8 (M77 `5vfx9tqw`, `v7127atc`): the subject registry is built and
   // validated first, before the root, switch, project-type and context-type
   // registries and before anything listens; a faulty subject throws

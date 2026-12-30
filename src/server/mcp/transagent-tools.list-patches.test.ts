@@ -14,8 +14,8 @@ import { expectToolMatchesToolRecord } from '../../../tests/helpers/write-tool-r
 /**
  * 2.1.18 (M23 `m23brsv01` / `m23mcp01` / `m23edg01`, M44 `3f5ej79s`) —
  * `list_patches`, rendered in `transagent-tools` for the top-level chat
- * orchestrator. A REAL `PatchService.listPatches` (filters, `applied` read as
- * `fm.applied === true`, the domain order) over an in-memory frontmatter index
+ * orchestrator. A REAL `PatchService.listPatches` (filters, 2.2.47: the RESOLVED
+ * `state` — `state`, else the older `applied`, else pending —, the domain order) over an in-memory frontmatter index
  * whose records are parsed from raw patch files by gray-matter — the same parse
  * the real indexer does, so an unquoted `created_at` arrives as a `Date`.
  *
@@ -74,11 +74,11 @@ async function list(service: PatchService, args: Record<string, unknown> = {}) {
 const paths = (body: Record<string, any>) => (body.patches as Array<{ path: string }>).map((p) => p.path);
 
 describe('transagent-tools · list_patches (2.1.18)', () => {
-  it('[section:m23mcp01] is registered on transagent-tools beside runTransagent, read-only, with optional release / applied / limit / offset', () => {
+  it('[section:m23mcp01] is registered on transagent-tools beside runTransagent, read-only, with optional release / state / limit / offset', () => {
     const { server, tool } = listTool(serviceOver({}));
     expect(server.tools.map((t) => t.name)).toEqual([...TRANSAGENT_TOOL_NAMES]);
     const shape = tool.inputSchema as Record<string, { isOptional(): boolean }>;
-    expect(Object.keys(shape).sort()).toEqual(['applied', 'limit', 'offset', 'release']);
+    expect(Object.keys(shape).sort()).toEqual(['limit', 'offset', 'release', 'state']);
     for (const k of Object.keys(shape)) expect(shape[k]!.isOptional(), k).toBe(true);
     expect(tool.annotations?.readOnlyHint).toBe(true);
   });
@@ -102,18 +102,49 @@ describe('transagent-tools · list_patches (2.1.18)', () => {
     expect(service.listPatches().map((p) => p.path)).toEqual(paths(body));
   });
 
-  it('[ac:ac-list-patches-z-applied-false-zwraca-w] with applied: false returns only patches without applied: true', async () => {
+  // 2.2.47: `ac-list-patches-z-applied-false-zwraca-w` is retired with the `applied`
+  // parameter (breaking) — its successor is the `state: pending` filter below.
+  it('[ac:ac-list-patches-z-state-pending-zwraca-w] [ac:ac-patch-w-stanie-rejected-nie-wraca-w-w] P-L1: with state: pending returns only pending patches — a rejected patch is not in it, nor an applied one', async () => {
     const service = serviceOver({
-      'p1.md': patchFile({ release: 'r1', patch_kind: 'drift', applied: true, created_at: '2026-10-01T00:00:00.000Z' }),
-      'p2.md': patchFile({ release: 'r1', patch_kind: 'drift', applied: false, created_at: '2026-10-02T00:00:00.000Z' }),
-      'p3.md': patchFile({ release: 'r1', patch_kind: 'missing', created_at: '2026-10-03T00:00:00.000Z' }),
+      'p1.md': patchFile({ release: 'r1', patch_kind: 'drift', state: 'applied', applied: true, created_at: '2026-10-01T00:00:00.000Z' }),
+      'p2.md': patchFile({ release: 'r1', patch_kind: 'drift', state: 'pending', applied: false, created_at: '2026-10-02T00:00:00.000Z' }),
+      'p3.md': patchFile({ release: 'r1', patch_kind: 'missing', state: 'rejected', applied: false, rejected_reason: 'contradicts M10', created_at: '2026-10-03T00:00:00.000Z' }),
+      // No `state`: resolved from the older `applied`, else as pending.
+      'p4.md': patchFile({ release: 'r1', patch_kind: 'drift', applied: true, created_at: '2026-10-04T00:00:00.000Z' }),
+      'p5.md': patchFile({ release: 'r1', patch_kind: 'drift', created_at: '2026-10-05T00:00:00.000Z' }),
     });
-    const { body } = await list(service, { applied: false });
-    expect(paths(body)).toEqual(['p2.md', 'p3.md']);
-    expect((body.patches as Array<{ applied: boolean }>).every((p) => p.applied === false)).toBe(true);
+    const { isError, body } = await list(service, { state: 'pending' });
+    expect(isError).toBe(false);
+    expect(paths(body)).toEqual(['p2.md', 'p5.md']);
+    expect(paths(body)).not.toContain('p3.md');
+    expect((body.patches as Array<{ state: string }>).every((p) => p.state === 'pending')).toBe(true);
     expect(body.total).toBe(2);
-    // And the mirror filter returns exactly the applied one.
-    expect(paths((await list(service, { applied: true })).body)).toEqual(['p1.md']);
+    // The rows carry the resolved state, never an `applied` field.
+    expect(body.patches.every((p: Record<string, unknown>) => !('applied' in p))).toBe(true);
+    // The other two states, and no filter at all.
+    expect(paths((await list(service, { state: 'applied' })).body)).toEqual(['p1.md', 'p4.md']);
+    expect(paths((await list(service, { state: 'rejected' })).body)).toEqual(['p3.md']);
+    const all = (await list(service)).body.patches as Array<{ path: string; state: string }>;
+    expect(all.map((p) => [p.path, p.state])).toEqual([
+      ['p1.md', 'applied'],
+      ['p2.md', 'pending'],
+      ['p3.md', 'rejected'],
+      ['p4.md', 'applied'],
+      ['p5.md', 'pending'],
+    ]);
+  });
+
+  it('[entity:list-patches] a state outside pending / applied / rejected is refused with VALIDATION, and the retired `applied` parameter is not part of the input', async () => {
+    const service = serviceOver({
+      'p1.md': patchFile({ release: 'r1', patch_kind: 'drift', created_at: '2026-10-01T00:00:00.000Z' }),
+    });
+    for (const state of ['done', 'Pending', '', 'completed']) {
+      const res = await list(service, { state });
+      expect(res.isError, state).toBe(true);
+      expect(JSON.stringify(res.body), state).toContain('VALIDATION');
+    }
+    const { tool } = listTool(service);
+    expect(Object.keys(tool.inputSchema as Record<string, unknown>)).not.toContain('applied');
   });
 
   it('[ac:ac-list-patches-z-filtrem-brief-zwraca-w] with the release filter returns only the patches pinned to that release; no fallback by file-name prefix; a name with no release is an empty list', async () => {
@@ -153,14 +184,14 @@ describe('transagent-tools · list_patches (2.1.18)', () => {
     expect(paths((await list(service, { release: 'deleted' })).body)).toEqual([]);
   });
 
-  it('[ac:ac-patch-legacy-ze-status-completed-i-be] a legacy patch with status: completed and no applied field is in list_patches({ applied: false })', async () => {
+  it('[ac:ac-patch-legacy-ze-status-completed-i-be] P-U1: a legacy patch with status: completed and neither state nor applied is in list_patches({ state: "pending" })', async () => {
     const service = serviceOver({
       'legacy.md': patchFile({ release: 'r1', patch_kind: 'drift', status: 'completed', created_at: '2026-01-02T00:00:00.000Z' }),
       'done.md': patchFile({ release: 'r1', patch_kind: 'drift', applied: true, created_at: '2026-01-03T00:00:00.000Z' }),
     });
-    const { body } = await list(service, { applied: false });
+    const { body } = await list(service, { state: 'pending' });
     expect(paths(body)).toEqual(['legacy.md']);
-    expect(body.patches[0].applied).toBe(false);
+    expect(body.patches[0].state).toBe('pending');
   });
 
   it('[section:m23brsv01] windows the list per the M39 implicit matrix: limit / offset, total before the slice, hasMore, finite default', async () => {
@@ -186,7 +217,7 @@ describe('transagent-tools · list_patches (2.1.18)', () => {
     expect(tail.hasMore).toBe(false);
   });
 
-  it('[entity:transagent-tools-list-patches] transagent-tools · list_patches: the record\'s name, description, `release` (string) + `applied` (boolean) + `limit` / `offset` (integers), all optional, readOnlyHint — `{ patches, total, hasMore }` rows of { path, title, release, patchKind, applied, createdAt } without content, total after the filters and before the window, default limit 50 and maximum 1000, default offset 0, an empty createdAt answered as null', async () => {
+  it('[entity:transagent-tools-list-patches] transagent-tools · list_patches: the record\'s name, description, `release` (string) + `state` (string) + `limit` / `offset` (integers), all optional, readOnlyHint — `{ patches, total, hasMore }` rows of { path, title, release, patchKind, state, createdAt } without content, total after the filters and before the window, default limit 50 and maximum 1000, default offset 0, an empty createdAt answered as null', async () => {
     const record = PATCH_TOOL_RECORDS['transagent-tools-list-patches'];
     expect(record).toBeDefined();
     const { server, tool } = listTool(serviceOver({}));
@@ -216,13 +247,13 @@ describe('transagent-tools · list_patches (2.1.18)', () => {
     expect(first.hasMore).toBe(true);
     expect(paths(first)).toEqual(paths((await list(service, { release: 'r1', offset: 0, limit: 50 })).body));
     expect(paths(first)[0]).toBe('p-000.md');
-    // A row: the address, the release, the kind, the flag and the creation time — no content.
+    // A row: the address, the release, the kind, the resolved state and the creation time — no content.
     expect(first.patches[0]).toEqual({
       path: 'p-000.md',
       title: expect.any(String),
       release: 'r1',
       patchKind: 'drift',
-      applied: false,
+      state: 'pending',
       createdAt: '2026-01-01T00:00:00.000Z',
     });
     expect(JSON.stringify(first)).not.toContain('# Patch');

@@ -13,6 +13,7 @@ import {
   CommandsList,
   PROJECT_COMMANDS_SETTINGS,
   commandsOf,
+  paramDefaultText,
 } from './projectCommandsSettings.js';
 
 describe('#commands card (M68, 2.1.117)', () => {
@@ -27,9 +28,9 @@ describe('#commands card (M68, 2.1.117)', () => {
     expect(assembled[0]!.elements.map((e) => e.id)).toEqual(['commands']);
   });
 
-  it('[section:ftz4ykjs] the note says where commands are edited and keeps secrets out of run', () => {
+  it('[section:ftz4ykjs] the note says where commands are edited, that params need version 7, and keeps secrets out of run and param defaults (2.2.47)', () => {
     expect(COMMANDS_CARD_NOTE).toBe(
-      'Commands are edited in .claude4spec/config.json (commands). Changes apply after the server restarts. Keep secrets out of run: it is copied into workflow run files committed to git; pass secrets through environment variables.',
+      'Commands are edited in .claude4spec/config.json (commands). Changes apply after the server restarts. A command with params requires "$schemaVersion": 7. Keep secrets out of run and of param defaults: they are copied into workflow run files committed to git; pass secrets through environment variables.',
     );
     expect(PROJECT_COMMANDS_SETTINGS.cards![0]!.description).toBe(COMMANDS_CARD_NOTE);
   });
@@ -57,5 +58,50 @@ describe('#commands card (M68, 2.1.117)', () => {
     expect(COMMANDS_EMPTY).toBe('No commands');
     expect(commandsOf({})).toEqual([]);
     expect(commandsOf({ commands })).toBe(commands);
+  });
+
+  it('[section:911nai3t] a row shows the params: per param its name, required, multiple and default (2.2.47)', () => {
+    const commands = [
+      {
+        id: 'test-files',
+        kind: 'other' as const,
+        run: 'npx vitest run {{files}} --reporter {{reporter}}',
+        timeoutSeconds: 600,
+        params: [
+          { name: 'files', description: 'Test files to run', required: true, multiple: true },
+          { name: 'reporter', description: 'Vitest reporter', required: false, default: 'dot' },
+        ],
+      },
+      { id: 'typecheck', kind: 'check' as const, run: 'tsc --noEmit', timeoutSeconds: 300, params: [] },
+    ];
+    const html = renderToStaticMarkup(createElement(CommandsList, { commands }));
+    expect(html).toContain('npx vitest run {{files}} --reporter {{reporter}}');
+    expect(html).toContain('data-param="files"');
+    expect(html).toContain('data-param="reporter"');
+    expect(html.indexOf('data-param="files"')).toBeLessThan(html.indexOf('data-param="reporter"'));
+
+    const files = html.slice(html.indexOf('data-param="files"'), html.indexOf('data-param="reporter"'));
+    expect(files).toContain('data-required="true"');
+    expect(files).toContain('data-multiple="true"');
+    expect(files).toContain('>files<');
+    expect(files).toContain('required');
+    expect(files).toContain('multiple');
+    expect(files).not.toContain('default:');
+
+    const reporter = html.slice(html.indexOf('data-param="reporter"'));
+    expect(reporter).toContain('data-required="false"');
+    expect(reporter).toContain('data-multiple="false"');
+    expect(reporter).toContain('optional');
+    expect(reporter).toContain('default: <code');
+    expect(reporter).toContain('>dot<');
+
+    // A command without params has no params list.
+    const typecheck = html.slice(html.indexOf('data-command="typecheck"'));
+    expect(typecheck).not.toContain('data-param=');
+    expect(html).not.toContain('<button');
+
+    // A list default reads as its values joined by spaces.
+    expect(paramDefaultText({ name: 'f', description: 'd', required: false, multiple: true, default: ['a.ts', 'b.ts'] })).toBe('a.ts b.ts');
+    expect(paramDefaultText({ name: 'f', description: 'd', required: true })).toBeNull();
   });
 });

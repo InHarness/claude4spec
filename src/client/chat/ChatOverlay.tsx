@@ -1214,8 +1214,8 @@ export function ChatOverlay() {
                 </div>
               )}
               {/* 0.2.107: the hold's terminal state. A quiet close shows nothing;
-                  the four failure endings (user abort, turn went silent, backstop,
-                  hold cap) each say which one it was. */}
+                  the four failure endings (user abort, idle clock interrupted the
+                  turn, backstop, hold cap) each say which one it was. */}
               {heldBackgroundTaskCount === 0 && holdEnding && (
                 <div className="msg-enter mb-3 flex">
                   <div

@@ -85,7 +85,8 @@ export const OWNER_THREAD_ISOLATION: Readonly<Partial<Record<ArtifactKind, strin
   /**
    * 2.1.193 — M23 `m23mcp01`: „Izolacja wątku: tak”. A `patch` thread is by
    * construction closed on one patch, so neither `get_patch` nor
-   * `mark_patch_applied` takes `path` in `internal`: the address is closed over
+   * `mark_patch_applied` nor (2.2.47) `mark_patch_rejected` takes `path` in
+   * `internal`: the address is closed over
    * from `chat_thread.patch_path`, and no patch operation there can point at a
    * patch other than the pinned one. `rest` has no thread and keeps `path`.
    */

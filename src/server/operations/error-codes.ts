@@ -227,10 +227,26 @@ export const STATUS_FOR_CODE: Record<string, number> = {
   // M23 Patches
   PATCH_CONFLICT: 409,
   PATCH_INVALID_FRONTMATTER: 400,
+  /**
+   * 2.2.47 (M23 `z0xgexf6`, spec-operations `mark-patch-applied` /
+   * `mark-patch-rejected`) — a state transition the agent channel may not make
+   * from the state found under the per-path lock: apply on `rejected`, reject on
+   * `applied`, or the loser of two parallel transitions out of `pending`. A
+   * state of the file, hence 409; the hint says the state is changed in the UI.
+   */
+  PATCH_TRANSITION_DENIED: 409,
   /** Same story as BRIEF_NOT_FOUND — the write now happens server-side. */
   PATCH_WRITE_FAILED: 500,
   // M36 chat artifacts (brief/patch/plan, shared)
   IMMUTABLE_FIELD: 400,
+  /**
+   * 2.2.47 (M36 `7kzxldee`) — the family's shared refusal of a mutable field's
+   * VALUE: outside the field's domain in the kind's header contract, a value
+   * requiring a companion field without it (or with it empty after trim), or a
+   * companion sent with a value that does not require it. Which field and which
+   * value travel in the message, never in a per-kind code.
+   */
+  INVALID_FIELD_VALUE: 400,
   UNKNOWN_ARTIFACT_KIND: 404,
   /**
    * 2.2.10 (M36 `7ssg1zgg`, endpoint `get-api-artifacts-kind-path`) — the
@@ -297,6 +313,24 @@ export const STATUS_FOR_CODE: Record<string, number> = {
    * it over HTTP today; 404 is the unknown id in the granted set.
    */
   COMMAND_NOT_AVAILABLE: 404,
+  /**
+   * 2.2.47 (spec-operation `get-command-output`, M68 `nr8w64oi`) —
+   * `get_command_output` with an `executionId` the calling thread does not
+   * keep: never retained, evicted beyond the per-thread limit, from before a
+   * server restart, or another thread's. Shaped like
+   * {@link COMMAND_NOT_AVAILABLE}; another thread's id reads exactly like an
+   * unknown one, so the refusal does not reveal that its output exists. The
+   * operation is rendered only in `internal`; 404 is the unknown id.
+   */
+  COMMAND_OUTPUT_NOT_AVAILABLE: 404,
+  /**
+   * 2.2.47 (M68 `0gigzc06`) — a command with non-empty `params` called on a
+   * platform without POSIX `sh` (win32, or no `sh` on the PATH): refused
+   * before start, even with no values, because values (defaults included) are
+   * inserted by `sh` single-quoting. A command without params still runs there.
+   * The platform cannot serve this request, hence 422.
+   */
+  COMMAND_SHELL_UNAVAILABLE: 422,
   /**
    * 2.1.88 (M05 `6vum1iqz`) — `POST /api/threads` with `entry: "consultation"`
    * on a project whose context-type registry has no value with `Wejście:

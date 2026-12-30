@@ -58,6 +58,7 @@ let app: express.Express;
 let host: HTMLDivElement;
 let root: Root;
 let qc: QueryClient;
+let patches: PatchService;
 
 /** A file seeded on disk with its first history row, as the disk watcher records it. */
 async function seed(
@@ -124,6 +125,7 @@ beforeEach(async () => {
     chatService,
     frontmatterIndexer,
   });
+  patches = patch;
   const plan = new PlanService({
     plansPages,
     plansWatcher: boundWriter(scoped, artifactSource('plan')),
@@ -257,17 +259,30 @@ describe('the version history panel of the brief and patch pages (2.1.102)', () 
     await refetch('patch', PATCH);
     expect(entries()).toEqual(['v2 update user', 'v1 create filesystem']);
 
-    // The Settings popover's `applied` toggle (`{ frontmatter: { applied } }`): no entry, either way.
-    await patchesApi.updateFrontmatter(PATCH, { applied: true });
+    // `applied` is the predecessor of `state` in the patch kind contract (M36
+    // `7kzxldee`): the generic frontmatter route refuses it with 400
+    // IMMUTABLE_FIELD and writes nothing. The state flip is driven through the
+    // service's state operation (`setPatchState`, 2.2.47), the same
+    // header-only write under the same per-path lock.
+    await expect(patchesApi.updateFrontmatter(PATCH, { applied: true })).rejects.toMatchObject({ code: 'IMMUTABLE_FIELD' });
+    const refused = await request(app)
+      .patch(`/api/artifacts/patch/${PATCH}/frontmatter`)
+      .send({ frontmatter: { applied: true } });
+    expect(refused.status).toBe(400);
+    expect(refused.body.error.code).toBe('IMMUTABLE_FIELD');
+    expect((await patchesApi.get(PATCH)).frontmatter.applied).toBe(false);
+
+    // The header-only flag flip: no entry, either way.
+    await patches.setPatchState({ path: PATCH, state: 'applied', changedBy: 'user' });
     await refetch('patch', PATCH);
     expect((await patchesApi.get(PATCH)).frontmatter.applied).toBe(true);
     expect(entries()).toEqual(['v2 update user', 'v1 create filesystem']);
-    await patchesApi.updateFrontmatter(PATCH, { applied: false });
+    await patches.setPatchState({ path: PATCH, state: 'pending', changedBy: 'user' });
     await refetch('patch', PATCH);
     expect((await patchesApi.get(PATCH)).frontmatter.applied).toBe(false);
     expect(entries()).toEqual(['v2 update user', 'v1 create filesystem']);
 
-    await patchesApi.updateFrontmatter(PATCH, { applied: true });
+    await patches.setPatchState({ path: PATCH, state: 'applied', changedBy: 'user' });
     const v2 = await request(app).get(`/api/artifacts/patch/${PATCH}/versions/2`);
     expect(v2.status).toBe(200);
     expect(v2.body.data.data.frontmatter.applied).toBe(false);

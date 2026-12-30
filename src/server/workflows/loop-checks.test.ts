@@ -195,7 +195,7 @@ function stubRunner(byName: Record<string, Array<Omit<CheckRunResult, 'name'>>>)
 }
 
 /** The deps: an agent turn submits `finished` for its pinned instance; `runCheck` absent means the real executor. */
-function deps(runCheck?: WorkflowLoopDeps['runCheck']): WorkflowLoopDeps {
+function deps(runCheck?: WorkflowLoopDeps['runCheck'], extra: Partial<WorkflowLoopDeps> = {}): WorkflowLoopDeps {
   const results = new PendingWorkflowResults();
   return {
     registry: new Map([[DECL.workflow.name, DECL]]),
@@ -210,8 +210,26 @@ function deps(runCheck?: WorkflowLoopDeps['runCheck']): WorkflowLoopDeps {
       return { threadId, outcome: { status: 'completed' } };
     },
     ...(runCheck ? { runCheck } : {}),
+    ...extra,
   };
 }
+
+/** The real check runner, noting every check it was asked to run. */
+const recordingRunner: NonNullable<WorkflowLoopDeps['runCheck']> = async (check, opts) => {
+  ran.push({ name: check.name, run: check.run, cwd: opts.cwd });
+  return runCheck(check, opts);
+};
+
+/** The checks of kind `other`, then the commit and the end; `fail` has no edge. */
+const OTHER_GATE = testWorkflowDescription(DECL, {
+  entry: 'verify',
+  nodes: { verify: { type: 'checks', kind: 'other' }, save: SAVE, done: { type: 'end', reason: 'green' } },
+  edges: [
+    { from: 'verify', port: 'pass', to: 'save' },
+    { from: 'save', port: 'next', to: 'done' },
+    { from: 'save', port: 'empty', to: 'done' },
+  ],
+});
 
 const start = (description: Record<string, unknown>, commands: unknown[], d: WorkflowLoopDeps) =>
   startWorkflowRun(project(description, commands), { kind: 'new', workflowProject: DECL.workflow.name, input: INPUT }, d);
@@ -326,6 +344,73 @@ describe('a red check (M66 rj12047l)', () => {
     expect(file.waiting).toMatchObject({ at: 'verify', reason: 'unclear-state' });
     expect(file.waiting!.question).toContain('127');
     expect(file.nodes.verify?.findings).toBeUndefined();
+  });
+});
+
+describe('a command with params in a `checks` node (M73 kd2voqf2, M68 3jem3087, 0gigzc06)', () => {
+  const posix = process.platform !== 'win32';
+  const node = JSON.stringify(process.execPath);
+  /** Writes `<name>.ran` when it runs; exits `5` when it got any argument. */
+  const marking = (name: string) => `${node} -e "require('node:fs').writeFileSync('${name}.ran', JSON.stringify(process.argv.slice(1))); process.exit(process.argv.length > 1 ? 5 : 0)"`;
+  const optional = { name: 'marker', description: 'An optional narrowing.', required: false };
+  const required = { name: 'file', description: 'A file to check.', required: true };
+
+  it('[ac:ac-komenda-checka-z-parametrami-na-platf] a check command with params on a platform without `sh` gives `waiting: unclear-state`; the later checks do not run, no `fail`, no finding', async () => {
+    const scoped = { id: 'scoped', kind: 'check', run: `${marking('scoped')} {{marker}}`, timeoutSeconds: 60, params: [optional] };
+    const plain = { id: 'plain', kind: 'check', run: marking('plain'), timeoutSeconds: 60 };
+    const started = await start(GATE, [scoped, plain], deps(recordingRunner, { shAvailable: () => false }));
+    await expect(started.run).resolves.toEqual({ state: 'waiting', reason: 'unclear-state' });
+    expect(ran.map((r) => r.name)).toEqual(['scoped']);
+    expect(fs.existsSync(path.join(dir, 'scoped.ran'))).toBe(false);
+    expect(fs.existsSync(path.join(dir, 'plain.ran'))).toBe(false);
+    const file = runFile();
+    expect(file.waiting).toMatchObject({ at: 'verify', reason: 'unclear-state' });
+    expect(file.waiting!.question).toContain('scoped');
+    expect(file.waiting!.question).toContain('COMMAND_SHELL_UNAVAILABLE');
+    expect(file.nodes.verify?.findings).toBeUndefined();
+  });
+
+  it.runIf(posix)('[ac:ac-komenda-checka-z-parametrem-wymaganym] a command of the node\'s `kind` (`other`) with a required param without `default` gives `waiting: unclear-state`; the later commands do not run', async () => {
+    const one = { id: 'one', kind: 'other', run: `${marking('one')} {{file}}`, timeoutSeconds: 60, params: [required] };
+    const two = { id: 'two', kind: 'other', run: marking('two'), timeoutSeconds: 60 };
+    const started = await start(OTHER_GATE, [one, two], deps(recordingRunner));
+    await expect(started.run).resolves.toEqual({ state: 'waiting', reason: 'unclear-state' });
+    expect(ran.map((r) => r.name)).toEqual(['one']);
+    expect(fs.existsSync(path.join(dir, 'one.ran'))).toBe(false);
+    expect(fs.existsSync(path.join(dir, 'two.ran'))).toBe(false);
+    const file = runFile();
+    expect(file.waiting).toMatchObject({ at: 'verify', reason: 'unclear-state' });
+    expect(file.waiting!.question).toContain('one');
+    expect(file.waiting!.question).toContain('INVALID_ARGUMENT');
+    expect(file.nodes.verify?.findings).toBeUndefined();
+  });
+
+  it.runIf(posix)('[ac:ac-wezel-checks-uruchamia-komende-z-opcj] a command with an optional param and no value runs, with the word omitted', async () => {
+    // Exits `5` — a red check — when it got any argument; leaves nothing in the tree.
+    const base = `${node} -e "process.exit(process.argv.length > 1 ? 5 : 0)"`;
+    const scoped = { id: 'scoped', kind: 'check', run: `${base} {{marker}}`, timeoutSeconds: 60, params: [optional] };
+    const results: CheckRunResult[] = [];
+    const noting: NonNullable<WorkflowLoopDeps['runCheck']> = async (check, opts) => {
+      const result = await recordingRunner(check, opts);
+      results.push(result);
+      return result;
+    };
+    const started = await start(GATE, [scoped], deps(noting));
+    await expect(started.run).resolves.toEqual({ state: 'done' });
+    expect(ran.map((r) => r.name)).toEqual(['scoped']);
+    // The command ran with no argument: the marker's word was omitted.
+    expect(results[0]).toMatchObject({ exitCode: 0, timedOut: false });
+    expect(results[0]!.refused).toBeUndefined();
+    expect(results[0]!.run!.trim()).toBe(base);
+    expect(runFile().nodes.verify).toEqual({ status: 'done', findings: [] });
+  });
+
+  it('the checks carry the params of the frozen entry', () => {
+    const scoped = { id: 'scoped', kind: 'check', run: 'npm test {{marker}}', timeoutSeconds: 60, params: [optional] };
+    expect(checkCommandsOf({ commands: [scoped, LINT] }, 'check')).toEqual([
+      { name: 'scoped', run: scoped.run, timeoutSeconds: 60, params: [optional] },
+      { name: 'lint', run: LINT.run, timeoutSeconds: 60 },
+    ]);
   });
 });
 

@@ -252,7 +252,7 @@ import { projectPluginsFrontendRouter } from '../routes/plugins-project.js';
 import type { FrontendBaseTier } from '../core/plugin-host/frontend-assets.js';
 import type { PluginLoadRecord } from '../core/plugin-host/loader.js';
 import type { ActiveAdapter, AgentTurnDeps, PendingInput } from '../routes/agent-turn.js';
-import { abortAllTurns, abortChildTurns } from '../routes/agent-turn.js';
+import { abortAllTurns, abortChildTurns, turnRemainingMs } from '../routes/agent-turn.js';
 import { ProjectWsEmitter } from '../ws/project-emitter.js';
 import { writeStarterContent, ProjectNeedsActivationError, settleProjectType } from './bootstrap.js';
 import { BRIEFS, ENTITIES, PAGES, multiRootViolation, userRootsFor } from '../project-types/resolve.js';
@@ -2496,6 +2496,8 @@ async function buildInner(
                 pin,
                 // 2.1.122: the turn's abort kills a running `run_command`'s process tree.
                 ...(signal ? { signal } : {}),
+                // 2.2.47 (M68 → M05): `run_command` reads the turn deadline of the thread from the active-turn registry.
+                turnRemainingMs: () => turnRemainingMs(activeAdapters, threadId),
                 codeRoot,
                 codeRoots: codeWriteRoots,
                 projectDir: cwd,

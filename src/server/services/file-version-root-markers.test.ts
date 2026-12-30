@@ -107,10 +107,10 @@ describe('file_version.rootId written by the brief and patch services', () => {
     const body = ['---', 'type: patch', 'brief: b.md', 'patch_kind: drift', 'applied: false', '---', '', '# Patch', ''].join('\n');
     await fs.writeFile(path.join(patchesPages.root, 'p.md'), body, 'utf-8');
 
-    await service.updateFrontmatter({ path: 'p.md', applied: true });
+    await service.setPatchState({ path: 'p.md', state: 'applied', changedBy: 'user' });
 
     expect(rowRootIds(db, 'p.md')).toEqual(['patches']);
     expect(pageVersions.listVersions('p.md', systemRootId('patches')).map((v) => v.version)).toEqual([1]);
-    expect(pageVersions.getLatestForPath('p.md', undefined, systemRootId('patches'))?.changeSummary).toBe('set applied=true');
+    expect(pageVersions.getLatestForPath('p.md', undefined, systemRootId('patches'))?.changeSummary).toBe('set state=applied');
   });
 });

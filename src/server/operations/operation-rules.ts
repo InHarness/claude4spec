@@ -158,6 +158,8 @@ export const OPERATION_RULES: Readonly<Record<string, readonly RuleCitation[]>> 
   load_skill_file: [{ id: 'error-code-once' }, { id: 'reachable-error-code' }, { id: 'error-navigation' }, { id: 'echo-free', exclusion: 'nie mutuje' }],
   mark_brief_implemented: [{ id: 'echo-free' }, { id: 'error-code-once' }, { id: 'reachable-error-code' }, { id: 'error-navigation' }, { id: 'explicit-addressing' }, { id: 'operation-only-write' }],
   mark_patch_applied: [{ id: 'echo-free' }, { id: 'error-code-once' }, { id: 'reachable-error-code' }, { id: 'error-navigation' }, { id: 'explicit-addressing' }, { id: 'operation-only-write' }],
+  // 2.2.47 — the `mark-patch-rejected` record's `reguly`.
+  mark_patch_rejected: [{ id: 'echo-free' }, { id: 'error-code-once' }, { id: 'reachable-error-code' }, { id: 'error-navigation' }, { id: 'explicit-addressing' }, { id: 'operation-only-write' }],
   mark_plan_applied: [{ id: 'echo-free' }, { id: 'error-code-once' }, { id: 'reachable-error-code' }, { id: 'error-navigation' }, { id: 'explicit-addressing' }, { id: 'operation-only-write' }],
   move_page: [{ id: 'echo-free' }, { id: 'error-code-once' }, { id: 'reachable-error-code' }, { id: 'error-navigation' }, { id: 'destructive-declared' }, { id: 'operation-only-write' }],
   overview: [{ id: 'error-code-once' }, { id: 'reachable-error-code' }, { id: 'error-navigation' }, { id: 'echo-free', exclusion: 'nie mutuje' }, { id: 'project-addressing' }],
@@ -251,7 +253,19 @@ export const OPERATION_RULES: Readonly<Record<string, readonly RuleCitation[]>> 
   // the implementation tools of a brief_implementation node.
   get_dependencies: [{ id: 'error-code-once' }, { id: 'reachable-error-code' }, { id: 'error-navigation' }, { id: 'echo-free', exclusion: 'nie mutuje' }],
   list_commands: [{ id: 'error-code-once' }, { id: 'reachable-error-code' }, { id: 'error-navigation' }, { id: 'echo-free', exclusion: 'nie mutuje' }],
-  run_command: [{ id: 'error-code-once' }, { id: 'reachable-error-code' }, { id: 'error-navigation' }, { id: 'echo-free' }],
+  // 2.2.47 (spec-operation `run-command`): `run` is the only echo of input.
+  run_command: [
+    { id: 'error-code-once' },
+    { id: 'reachable-error-code' },
+    { id: 'error-navigation' },
+    {
+      id: 'echo-free',
+      exclusion:
+        '`run` jest jedynym echem wejścia: tylko z niego agent wyczyta, jakie słowa faktycznie biegły po cytowaniu i pominięciu parametrów bez wartości',
+    },
+  ],
+  // 2.2.47 (spec-operation `get-command-output`): the read of run_command's retained output.
+  get_command_output: [{ id: 'echo-free' }, { id: 'error-code-once' }, { id: 'reachable-error-code' }, { id: 'error-navigation' }],
   run_turn: [{ id: 'echo-free' }, { id: 'error-code-once' }, { id: 'reachable-error-code' }, { id: 'error-navigation' }, { id: 'explicit-addressing' }],
   search_entities: [{ id: 'error-code-once' }, { id: 'reachable-error-code' }, { id: 'error-navigation' }, { id: 'echo-free', exclusion: 'nie mutuje' }, { id: 'project-addressing' }],
   search_link_targets: [{ id: 'echo-free' }, { id: 'error-code-once' }, { id: 'reachable-error-code' }, { id: 'error-navigation' }, { id: 'explicit-addressing' }],

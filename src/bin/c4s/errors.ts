@@ -107,6 +107,13 @@ export type CliErrorCode =
   // kind's fields it is rejecting, so a per-kind code was a distinction it could
   // not actually draw. Which key was refused travels in the MESSAGE.
   | 'IMMUTABLE_FIELD'
+  // 2.2.47 (M36 `7kzxldee`) — the family's shared refusal of a field value
+  // (outside the field's domain, or a companion-field violation); passed
+  // through 1:1 from the server, the field and value in the MESSAGE.
+  | 'INVALID_FIELD_VALUE'
+  // 2.2.47 (M23 `z0xgexf6`) — a patch state transition refused from the state
+  // found under the per-path lock; passed through 1:1 from the server.
+  | 'PATCH_TRANSITION_DENIED'
   // 0.1.104 M22 — `c4s install-skills`.
   | 'SKILLS_WRITE_FAILED'
   // `c4s create-brief` (--spec / window) error propagation, passed through 1:1

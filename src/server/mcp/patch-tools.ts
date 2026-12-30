@@ -2,6 +2,7 @@ import { z } from 'zod';
 import { createMcpServer, mcpTool, type CapturedMcpServer } from '../plugin-runtime/index.js';
 import { toolFailure, toolSuccess } from '../operations/envelope.js';
 import type { PatchService } from '../services/patch.js';
+import { DomainError } from '../services/tags.js';
 import type { ArtifactReadArgs } from '../services/artifact-read.js';
 import { addressingParam, artifactAddressingShape } from '../operations/addressing.js';
 
@@ -21,7 +22,8 @@ import { addressingParam, artifactAddressingShape } from '../operations/addressi
  * point at a patch other than the one pinned to the thread.
  *
  * Invariant (catalog): every patch operation with `internal = direct` has a tool
- * here, and nothing else does — today `get_patch` and `mark_patch_applied`.
+ * here, and nothing else does — today `get_patch`, `mark_patch_applied` and
+ * (2.2.47) `mark_patch_rejected`.
  * `create_patch` is NOT one of them: a patch is filed by the implementing agent
  * in its terminal (`cli`), over REST, or (2.1.121) by the builder of a brief
  * implementation through `implementation-tools`; the patch thread applies a
@@ -34,7 +36,7 @@ export interface PatchThreadToolsContext {
 }
 
 /** Tool names this server mounts — read by the catalog invariant test. */
-export const PATCH_THREAD_TOOL_NAMES = ['get_patch', 'mark_patch_applied'] as const;
+export const PATCH_THREAD_TOOL_NAMES = ['get_patch', 'mark_patch_applied', 'mark_patch_rejected'] as const;
 
 /** `{}` under the isolation exception — the shape stays the rule's decision. */
 const PATH_ARG = addressingParam(
@@ -90,6 +92,18 @@ const PATCH_READ_ARGS = {
 const GET_PATCH_DESCRIPTION =
   "Read the patch this thread is anchored in. This is the ONLY way to the patch's content: the system prompt carries the patch's path and frontmatter, never its body. There is no `path` parameter: the tool is scoped to the patch of this thread and cannot reach another one. Work in this order: call it with no parameters first — a short patch comes back whole. When the response is truncated it also carries `outline` (headings with line ranges and sizes, one entry per finding): read only the sections you need by passing their ranges in `range`, several windows in one call. Use `stat: true` for the outline alone, and `regex` (or `query`) to find where something is — every hit carries the `section` range to read next. On truncation, call again with the arguments `truncationHint` gives.";
 
+/** `patch-tools-mark-patch-applied`'s description, verbatim (2.2.47). */
+const MARK_PATCH_APPLIED_DESCRIPTION =
+  'Mark this thread\'s patch as applied to the specification. Call it as the LAST step, after the patch\'s findings are in the spec — it declares "what this patch reported is now folded into the spec". It is a declaration, not a computed fact: nothing verifies it against the pages or the version history. There is no `path` parameter: the tool is scoped to the patch of this thread and cannot reach another one. It works only on a pending patch; a rejected patch is refused — do not apply it. For the agent, the applied state is final: changing it back is a user action in the UI.';
+
+/** `patch-tools-mark-patch-rejected`'s description, verbatim (2.2.47, brief §1.5). */
+const MARK_PATCH_REJECTED_DESCRIPTION =
+  "Mark this thread's patch as rejected, with the reason. Call it as the LAST step when the patch contradicts the specification and will not be folded in — say so in your reply first. Rejection covers the whole patch: if you applied part of it and explained the rest, mark it applied instead; if the patch is merely undecided, change nothing. There is no `path` parameter: the tool is scoped to the patch of this thread and cannot reach another one. It works only on a pending patch. Calling it again on a patch already rejected writes nothing and keeps the earlier reason — the answer shows it. Reverting a rejection is a user action in the UI.";
+
+/** The `reason` parameter's description, verbatim. */
+const REJECT_REASON_DESCRIPTION =
+  'Why the patch will not be folded into the specification — one or two sentences a human can judge. Must not be empty after trimming.';
+
 export function buildPatchToolsServer(
   ctx: PatchThreadToolsContext,
   projectId: string | null = null,
@@ -113,7 +127,8 @@ export function buildPatchToolsServer(
       try {
         // 2.2.10 (spec-operation `get-patch`) — the answer is the service's
         // payload of the artifact read contract as is: the header (`path`,
-        // `hash`, `frontmatter` with `patch_kind` / `applied` / `brief`, `lines`,
+        // `hash`, `frontmatter` with `patch_kind`, the resolved `state`,
+        // `rejected_reason` only under `rejected` (2.2.47) and `brief`, `lines`,
         // `chars`), one view and `truncated` — no `body`, no `content`.
         // 2.2.10 (mcp-tool `patch-tools-get-patch`) — the seven contract
         // parameters go to the service as given, with the `tool` channel, so
@@ -127,7 +142,14 @@ export function buildPatchToolsServer(
         if (typeof args.offset === 'number') readArgs.offset = args.offset;
         if (typeof args.hash === 'string') readArgs.hash = args.hash;
         const patch = await patchService.getPatch(resolvePath(), { ...readArgs, channel: 'tool' });
-        return ok(patch, 'get_patch');
+        // 2.2.47 (brief §1.5 "Changed get_patch", breaking) — the agent
+        // rendering no longer lists the predecessor key `applied`: the resolved
+        // `state` replaces it. The projection is here, not in
+        // `resolvePatchHeader`, because `<current_patch>`, the list and the UI
+        // still read the full resolved header.
+        const { applied: _applied, ...frontmatter } = patch.frontmatter;
+        void _applied;
+        return ok({ ...patch, frontmatter }, 'get_patch');
       } catch (err) {
         return fail(err);
       }
@@ -137,7 +159,7 @@ export function buildPatchToolsServer(
 
   const markPatchApplied = mcpTool(
     'mark_patch_applied',
-    'Mark this thread\'s patch as applied to the specification. Call it as the LAST step, after the patch\'s findings are in the spec — it declares "what this patch reported is now folded into the spec". It is a declaration, not a computed fact: nothing verifies it against the pages or the version history. There is no `path` parameter: the tool is scoped to the patch of this thread and cannot reach another one. Reverting the flag is a user action in the UI; from here the value is always true.',
+    MARK_PATCH_APPLIED_DESCRIPTION,
     {
       applied: z
         .boolean()
@@ -146,12 +168,67 @@ export function buildPatchToolsServer(
     },
     async (args) => {
       try {
-        return ok(await patchService.markApplied({ path: resolvePath(), applied: args.applied }), 'mark_patch_applied');
+        // 2.2.47 (brief §1.4, §1.5) — the write is the state operation on the
+        // agent channel: `pending → applied`, a repeat on `applied` is a no-op,
+        // `rejected` is PATCH_TRANSITION_DENIED (from the service, under the
+        // per-path lock). The answer is `{ path, state }`.
+        const applied = args.applied as unknown;
+        if (typeof applied !== 'boolean') {
+          throw new DomainError('INVALID_ARGUMENT', 'applied is required and must be a boolean');
+        }
+        if (applied === false) {
+          throw new DomainError(
+            'INVALID_ARGUMENT',
+            'this tool only marks a patch applied; it cannot unmark one',
+            'unset it in the UI — the settings popover on the patch page',
+          );
+        }
+        const path = resolvePath();
+        const res = await patchService.setPatchState({ path, state: 'applied', changedBy: 'agent' });
+        return ok({ path, state: res.state }, 'mark_patch_applied');
       } catch (err) {
         return fail(err);
       }
     },
   );
 
-  return createMcpServer({ name: 'patch-tools', tools: [getPatch, markPatchApplied] });
+  /**
+   * 2.2.47 (spec-operation `mark-patch-rejected`, mcp-tool
+   * `patch-tools-mark-patch-rejected`) — bound to the thread's patch, no
+   * `path`. `pending → rejected` writes; a repeat on `rejected` writes nothing
+   * and answers the existing reason; `applied` is PATCH_TRANSITION_DENIED; a
+   * reason empty after trim is INVALID_ARGUMENT. The answer is `{ path,
+   * changed }` (+ `rejected_reason` with `changed: false`) — no echo of the
+   * given reason, no content.
+   */
+  const markPatchRejected = mcpTool(
+    'mark_patch_rejected',
+    MARK_PATCH_REJECTED_DESCRIPTION,
+    {
+      reason: z.string().describe(REJECT_REASON_DESCRIPTION),
+      ...PATH_ARG,
+    },
+    async (args) => {
+      try {
+        const reason = args.reason as unknown;
+        if (typeof reason !== 'string' || reason.trim() === '') {
+          throw new DomainError(
+            'INVALID_ARGUMENT',
+            'reason is required to reject a patch and must not be empty after trimming',
+            'say in one or two sentences why the patch will not be folded into the specification',
+          );
+        }
+        const path = resolvePath();
+        const res = await patchService.markRejected({ path, reason });
+        return ok(
+          res.changed ? { path, changed: true } : { path, changed: false, rejected_reason: res.rejectedReason ?? '' },
+          'mark_patch_rejected',
+        );
+      } catch (err) {
+        return fail(err);
+      }
+    },
+  );
+
+  return createMcpServer({ name: 'patch-tools', tools: [getPatch, markPatchApplied, markPatchRejected] });
 }

@@ -18,18 +18,28 @@ describe('turn endings (0.2.107)', () => {
   // error — is pinned in src/server/routes/agent-turn.test.ts. This is the client half.
   it('maps each terminal code to its own hold ending', () => {
     const kinds = ['ABORTED', 'IDLE_TIMEOUT', 'TIMEOUT', 'BACKGROUND_HOLD_EXPIRED'].map(holdEndingKindFor);
-    expect(kinds).toEqual(['user-abort', 'went-silent', 'backstop-expired', 'hold-expired']);
+    expect(kinds).toEqual(['user-abort', 'idle-clock', 'backstop-expired', 'hold-expired']);
     expect(new Set(kinds.map((kind) => holdEndingLabel({ kind, abandoned: 2 }))).size).toBe(4);
   });
 
-  it('labels the fourth hold state — the turn went silent', () => {
-    expect(holdEndingLabel({ kind: 'went-silent', abandoned: 1 })).toMatch(/went idle.*1 background task abandoned/);
+  it('labels the fourth hold state — the idle clock interrupted the turn', () => {
+    const label = holdEndingLabel({ kind: 'idle-clock', abandoned: 1 });
+    expect(label.startsWith('Idle clock interrupted the turn')).toBe(true);
+    expect(label).toContain('1 background task abandoned');
+    expect(label).not.toMatch(/went silent|went idle/);
   });
 
-  it('[ac:ac-przekroczenie-czasu-odpowiedzi-agenta] reports a backstop TIMEOUT as an idle-clock failure, not a slow agent', () => {
+  // The retired criterion "backstop expiry is only a symptom of a failed silence
+  // watchdog" (ac-przekroczenie-czasu-odpowiedzi-agenta, deprecated in 2.2.47) is
+  // gone: a backstop TIMEOUT now names its three possible causes (M05 `y3k4hcxg`).
+  it('reports a backstop TIMEOUT as one of three causes, not only an idle-clock failure', () => {
     const t = terminalErrorToast('TIMEOUT', 'Agent took too long to respond');
     expect(t?.level).toBe('error');
-    expect(t?.message).toMatch(/idle clock failed/);
+    expect(t?.message).not.toMatch(/idle clock failed/);
+    expect(t?.message).toMatch(/server clock failed/);
+    expect(t?.message).toMatch(/tool call never returned/);
+    expect(t?.message).toMatch(/turn limit caught up/);
+    expect(holdEndingLabel({ kind: 'backstop-expired', abandoned: 1 })).not.toMatch(/idle clock/);
   });
 
   it('keeps a user Stop silent and an idle stop a warning', () => {

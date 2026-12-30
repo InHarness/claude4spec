@@ -16,29 +16,42 @@
  * (briefs, patches, plans) NEVER enter `section_index` — their kinds do not
  * select `m06-section-indexer` — so `range` is their only resume path: it is
  * always allowed and `truncationHint` always points at it.
+ *
+ * 2.2.47 (M36 `0htz88vj`, coupling M36 → M39) — the read contract is the
+ * windowed text-read CORE of M39 (`../discovery/text-read.ts`, `scvc574d`)
+ * plus the artifact OVERLAY kept here: `path` and `frontmatter` in the header,
+ * the default window after the frontmatter, the outline view (`stat: true`,
+ * refused together with a pattern), `headingPath` and `section` in hits, the
+ * outline attached to a cut content view ahead of the windows, and the version
+ * guard with the family's `CONTENT_CHANGED`. Range, views, budget order and
+ * truncation are the core's; this module does not repeat them.
  */
 
 import matter from 'gray-matter';
-import {
-  DEFAULT_BUDGET_CHARS,
-  HUNK_WINDOW_CHARS,
-  MAX_ANCHORS_PER_CALL,
-  MAX_PATTERN_CHARS,
-  truncateText,
-} from '../discovery/budget.js';
+import { DEFAULT_BUDGET_CHARS, MAX_ANCHORS_PER_CALL, truncateText } from '../discovery/budget.js';
 import { isDiscoveryError } from '../discovery/errors.js';
-import { MAX_LIMIT, resolvePageRequest } from '../discovery/pagination.js';
-import { lineQueryLocator, lineRegexLocator, type LineLocator } from '../discovery/search/line-pattern.js';
+import {
+  largestFitting,
+  normalizeTextRange,
+  querySpelling,
+  readText,
+  textReadBudget,
+  textResponseChars,
+  toolSpelling,
+  windowText,
+  type TextRange,
+  type TextReadOverlayItems,
+  type TextReadSpelling,
+  type TextVersionGuard,
+  type TextWindowArg,
+} from '../discovery/text-read.js';
 import { hashContent } from './artifact-content.js';
 import { ARTIFACT_READ_FAMILY, type ArtifactKind, type ArtifactReadFamily } from './chat-artifacts.js';
 import { DomainError } from './tags.js';
 import { headingPathOf, parseSections, type SectionParseResult } from '../../shared/section-parser.js';
 
 /** A 1-based inclusive line window, 1-based and inclusive at both ends. */
-export interface ArtifactRange {
-  start: number;
-  end: number;
-}
+export type ArtifactRange = TextRange;
 
 /**
  * 2.1.48 (M36 `r2nekhf5`) — which rendering of `get_<kind>` a hint is written
@@ -76,33 +89,18 @@ export interface ArtifactReadContext {
   budgetChars?: number;
 }
 
-/** The window `{ start, end }` written the way the caller's channel passes it. */
-function rangeSpelling(channel: ArtifactReadChannel | undefined, start: number, end: number): string {
-  return channel === 'rest'
-    ? `?view=operation&range=${start}-${end}`
-    : `range: { start: ${start}, end: ${end} }`;
+/**
+ * The core's spelling of the caller's channel: tool `range: { start, end }`,
+ * rest `?view=operation&range=a-b,c:o-d`. A hint is a ready argument, so it
+ * must be one the caller's channel can send back unchanged.
+ */
+function artifactSpelling(channel: ArtifactReadChannel | undefined): TextReadSpelling {
+  return channel === 'rest' ? querySpelling('?view=operation') : toolSpelling;
 }
 
-/**
- * 2.2.10 (M36 `9ughe5kw`) — a LIST of contract windows written the way the
- * caller's channel passes it: tool `range: [{ start, end, offset? }, …]`, rest
- * `?view=operation&range=a-b,c-d` with an offset window spelled
- * `<start>:<offset>-<end>`. A refusal's hint is a ready argument, so it must be
- * one the caller's channel can send back unchanged.
- */
-function rangeListSpelling(channel: ArtifactReadChannel | undefined, windows: ArtifactReadWindowArg[]): string {
-  if (channel === 'rest') {
-    const parts = windows.map((w) =>
-      w.offset !== undefined ? `${w.start}:${w.offset}-${w.end}` : `${w.start}-${w.end}`,
-    );
-    return `?view=operation&range=${parts.join(',')}`;
-  }
-  const parts = windows.map((w) =>
-    w.offset !== undefined
-      ? `{ start: ${w.start}, end: ${w.end}, offset: ${w.offset} }`
-      : `{ start: ${w.start}, end: ${w.end} }`,
-  );
-  return windows.length === 1 ? `range: ${parts[0]}` : `range: [${parts.join(', ')}]`;
+/** The artifact as the core names it in refusals and hints. */
+function artifactSubject(ctx: ArtifactReadContext): string {
+  return `${ctx.kind} '${ctx.path}'`;
 }
 
 export interface ArtifactWindowResult {
@@ -122,12 +120,35 @@ export interface ArtifactWindowResult {
  *
  * 2.2.10 (M36 `7ssg1zgg`) — `CONTENT_CHANGED` is the read contract's version
  * guard: a `hash` that no longer matches the whole file is refused with the
- * current hash. It is a family code, not a kind's.
+ * current hash. It is a family code, not a kind's — and not the core's: the
+ * M39 core owns no guard code, the guarded consumer declares it (`s54pp947`).
  */
 export const ARTIFACT_FAMILY_ERROR_CODES = ['IMMUTABLE_FIELD', 'INVALID_ARGUMENT', 'CONTENT_CHANGED'] as const;
 
+/** The core's refusals re-thrown as the family's `DomainError`, code, message and hint kept. */
+function asFamilyError<T>(fn: () => T): T {
+  try {
+    return fn();
+  } catch (err) {
+    if (isDiscoveryError(err)) throw new DomainError(err.code, err.message, err.hint);
+    throw err;
+  }
+}
+
+/** `range` normalised by the core (M39 `9snoh9da`), its refusals as family errors. */
+function artifactWindows(
+  range: ArtifactReadWindowArg | ArtifactReadWindowArg[],
+  lines: string[],
+  ctx: ArtifactReadContext,
+): ArtifactReadWindowArg[] {
+  return asFamilyError(() =>
+    normalizeTextRange(range, lines, { subject: artifactSubject(ctx), spelling: artifactSpelling(ctx.channel) }),
+  );
+}
+
 /**
- * Apply a line window to an artifact's raw content.
+ * Apply a line window to an artifact's raw content — a thin delegation to the
+ * core's range normalisation (M39 `9snoh9da`).
  *
  * A range past the end of the file is REFUSED, and the refusal states the file's
  * size. `Array.prototype.slice` would clamp it to an empty string and answer 200
@@ -142,23 +163,9 @@ export function applyArtifactRange(
   ctx: ArtifactReadContext,
 ): string {
   if (!range) return content;
-  const { start, end } = range;
   const lines = content.split('\n');
-  if (!Number.isInteger(start) || !Number.isInteger(end) || start < 1 || end < start) {
-    throw new DomainError(
-      'INVALID_ARGUMENT',
-      `invalid range { start: ${String(start)}, end: ${String(end)} } for ${ctx.kind} '${ctx.path}'`,
-      `the window is 1-based and inclusive: ${rangeSpelling(ctx.channel, 1, 200)}`,
-    );
-  }
-  if (start > lines.length) {
-    throw new DomainError(
-      'INVALID_ARGUMENT',
-      `range starts at line ${start} but ${ctx.kind} '${ctx.path}' has ${lines.length} lines`,
-      `read the tail with ${rangeSpelling(ctx.channel, Math.max(lines.length - 199, 1), lines.length)}`,
-    );
-  }
-  return lines.slice(start - 1, end).join('\n');
+  const [window] = artifactWindows({ start: range.start, end: range.end }, lines, ctx);
+  return windowText(lines, window!);
 }
 
 /**
@@ -176,8 +183,8 @@ export function budgetArtifactContent(
   const lineCount = content.split('\n').length;
   const budgeted = truncateText(
     content,
-    `${ctx.kind} '${ctx.path}' was truncated by the response budget — read it in windows with ` +
-      `${rangeSpelling(ctx.channel, 1, 400)} and advance (the file has ${lineCount} lines).`,
+    `${artifactSubject(ctx)} was truncated by the response budget — read it in windows with ` +
+      `${artifactSpelling(ctx.channel).call([{ range: [{ start: 1, end: 400 }] }])} and advance (the file has ${lineCount} lines).`,
     budgetChars,
   );
   if (!budgeted.truncated) return { content: budgeted.text };
@@ -229,32 +236,12 @@ export function windowBody(whole: string, windowed: string, startLine: number): 
 
 /**
  * 2.2.10 (M36 `0htz88vj`) — the artifact read CONTRACT: range × view × version
- * guard, one for every kind and every channel. It lives next to the older
- * window helpers above, which the kind services still use until they move
- * onto this function.
+ * guard, one for every kind and every channel. Since 2.2.47 it is the M39
+ * windowed text-read core plus the artifact overlay below.
  */
 
-/** One window of the contract: 1-based, inclusive, counted over the whole file. */
-export interface ArtifactReadWindowArg {
-  start: number;
-  end: number;
-  /** Character position on the window's first line; taken only from a `truncationHint`. */
-  offset?: number;
-}
-
-/** A normalised window of the contract: merged, in line order, `offset` only when above 0. */
-type ContractWindow = ArtifactReadWindowArg;
-
-/**
- * The text of the first `count` lines of window `w`, its first line from the
- * window's `offset` (M36 `9ughe5kw`) — a window with an offset starts its
- * content at that character of its first line.
- */
-function windowText(lines: string[], w: ContractWindow, count: number = w.end - w.start + 1): string {
-  const taken = lines.slice(w.start - 1, w.start - 1 + count);
-  if (taken.length > 0 && w.offset) taken[0] = taken[0]!.slice(w.offset);
-  return taken.join('\n');
-}
+/** One window of the contract: 1-based, inclusive, counted over the whole file; `offset` from a hint only. */
+export type ArtifactReadWindowArg = TextWindowArg;
 
 /** The contract's input — every parameter optional (M36 `9ughe5kw`). */
 export interface ArtifactReadArgs {
@@ -323,10 +310,15 @@ export interface ArtifactReadResult {
   truncationHint?: string;
 }
 
-function readHeader(content: string, ctx: ArtifactReadContext): ArtifactReadHeader {
+/** The overlay's header fields; `hash` sits here only to keep its place in the header. */
+type ArtifactHeaderFields = Pick<ArtifactReadHeader, 'path' | 'hash' | 'frontmatter'>;
+/** The overlay's fields of a hit. */
+type ArtifactHitFields = Pick<ArtifactReadHit, 'headingPath' | 'section'>;
+
+function readHeader(content: string, hash: string, ctx: ArtifactReadContext): ArtifactReadHeader {
   return {
     path: ctx.path,
-    hash: hashContent(content),
+    hash,
     frontmatter: { ...(matter(content).data as Record<string, unknown>) },
     lines: content.split('\n').length,
     chars: content.length,
@@ -340,49 +332,96 @@ function readHeader(content: string, ctx: ArtifactReadContext): ArtifactReadHead
  * frontmatter to the end of the file: the frontmatter is already in the header
  * (echo-free). Line numbers are the whole file's, as in the editor, so the
  * window's `range` is directly reusable in the next call.
+ *
+ * The content and hits views are the M39 core (`readText`) with the artifact
+ * overlay; the outline view (`stat: true`) is the overlay's own third view.
  */
 export function readArtifact(content: string, args: ArtifactReadArgs, ctx: ArtifactReadContext): ArtifactReadResult {
   assertSingleView(args, ctx);
-  assertArtifactVersion(content, args.hash, ctx);
-  const header = readHeader(content, ctx);
+  const hash = hashContent(content);
+  const guard = artifactVersionGuard(content, hash, ctx);
+  // M36 `7ssg1zgg`: the guard comes before any view is built, the outline view
+  // included — and before the frontmatter is parsed.
+  if (args.hash !== undefined && args.hash !== hash) throw guard.changed(args.hash, hash);
   const lines = content.split('\n');
-  if (args.query !== undefined || args.regex !== undefined) {
-    // The pattern is checked before the range: a refused pattern is refused
-    // whatever the scope it would have run over.
-    const locate = artifactLocator(args, ctx);
-    const scope = args.range !== undefined ? contractWindows(args.range, ctx, lines) : undefined;
-    return artifactHits(content, lines, header, locate, scope, args, ctx);
-  }
-  if (args.stat) {
+  if (args.stat && args.query === undefined && args.regex === undefined) {
+    const header = readHeader(content, hash, ctx);
     // M36 `9ughe5kw`: `range` is a scope, not only a content window — it
     // narrows every view, the outline included, so an outline larger than the
     // budget can be read on without a second parameter.
-    const scope = args.range !== undefined ? contractWindows(args.range, ctx, lines) : undefined;
+    const scope = args.range !== undefined ? artifactWindows(args.range, lines, ctx) : undefined;
     // M36 `1qphdsdz`: the outline view is the header plus `outline[]`, and no
     // windows — `stat` asks for the map, not the content.
     return degradeOutlineView(header, artifactOutline(content, scope), scope, lines.length, ctx);
   }
-  let ranges: ContractWindow[];
-  const scoped = args.range !== undefined;
-  if (args.range !== undefined) {
-    ranges = contractWindows(args.range, ctx, lines);
-  } else {
-    const start = frontmatterLineCount(content) + 1;
-    ranges = start > lines.length ? [] : [{ start, end: lines.length }];
-  }
-  const windows: ArtifactReadWindow[] = ranges.map((range) => ({
-    range,
-    content: windowText(lines, range),
-  }));
-  const whole: ArtifactReadResult = { header, windows, truncated: false };
-  // M36 `1qphdsdz`: a read without parameters that fits the budget is the
-  // header plus the whole body, and NO outline — a short artifact does not pay
-  // for a map it does not need. The outline comes only with a cut.
-  if (artifactResponseChars(whole) <= artifactReadBudget(ctx)) return whole;
-  // M36 `wdrh3hm0`: over the budget the ladder is header → outline → windows.
-  // The outline follows the scope, as in the outline view.
-  const outline = artifactOutline(content, scoped ? ranges : undefined);
-  return degradeContentView(header, outline, ranges, lines, scoped ? ranges : undefined, ctx);
+  let parsed: SectionParseResult | undefined;
+  const sections = (): SectionParseResult => (parsed ??= parseSections(content, { frontmatter: true }));
+  const frontmatter = { ...(matter(content).data as Record<string, unknown>) };
+  const rest = ctx.channel === 'rest';
+  const result = asFamilyError(() =>
+    readText<ArtifactHeaderFields, ArtifactHitFields>(
+      content,
+      {
+        range: args.range,
+        query: args.query,
+        regex: args.regex,
+        limit: args.limit,
+        offset: args.offset,
+        hash: args.hash,
+      },
+      {
+        subject: artifactSubject(ctx),
+        operation: readOperationName(ctx),
+        spelling: artifactSpelling(ctx.channel),
+        budgetChars: artifactReadBudget(ctx),
+        guard,
+        overlay: {
+          header: { path: ctx.path, hash, frontmatter },
+          defaultWindowStart: frontmatterLineCount(content) + 1,
+          // M36 `1qphdsdz`, `wdrh3hm0`: no outline while the read fits; over
+          // the budget the outline follows the scope and is cut ahead of the
+          // windows (header → outline → windows).
+          contentItems: (scope) => outlineItems(content, scope, lines.length, ctx),
+          enrichHit: (line) => hitSection(sections(), content, lines, line),
+          describeContentCut: (calls) =>
+            calls.length === 0
+              ? "read its sections by the outline's ranges"
+              : `the outline maps it; read on with ${calls.join(', then with ')}`,
+          acrossHint: rest
+            ? "search for one line alone, then read the hit's section with ?view=operation&range=<section.range> to read across the boundary"
+            : "search for one line alone, then read the hit's section with range: section.range to read across the boundary",
+        },
+      },
+    ),
+  );
+  return result as unknown as ArtifactReadResult;
+}
+
+/**
+ * The outline as the core's overlay items of a cut content view: the whole
+ * outline, or — when even the outline with every window emptied is over the
+ * budget — a prefix of its tree with the `stat` read-on from the first omitted
+ * heading (M36 `wdrh3hm0`).
+ */
+function outlineItems(
+  content: string,
+  scope: ArtifactRange[] | undefined,
+  lineCount: number,
+  ctx: ArtifactReadContext,
+): TextReadOverlayItems {
+  const outline = artifactOutline(content, scope);
+  const total = outlineCount(outline);
+  return {
+    field: 'outline',
+    total,
+    prefix(keep) {
+      if (keep >= total) return { value: outline };
+      const cut = outlinePrefix(outline, keep);
+      return cut.omitted
+        ? { value: cut.outline, readOn: outlineReadOn(cut.omitted, scope, lineCount, ctx) }
+        : { value: cut.outline };
+    },
+  };
 }
 
 /** How many entries an outline tree holds, at every depth. */
@@ -419,25 +458,6 @@ function outlinePrefix(
 }
 
 /**
- * The largest `k` in `0…max` for which `fits(k)` holds, `0` when none does.
- * Cost grows with `k` (more entries or lines never cost less), so the search
- * is a bisection; the numbers inside a hint can shift the cost by a few
- * characters, so the result is settled downwards exactly.
- */
-function largestFitting(max: number, fits: (k: number) => boolean): number {
-  if (max <= 0) return 0;
-  let lo = 0;
-  let hi = max;
-  while (lo < hi) {
-    const mid = Math.ceil((lo + hi) / 2);
-    if (fits(mid)) lo = mid;
-    else hi = mid - 1;
-  }
-  while (lo > 0 && !fits(lo)) lo--;
-  return lo;
-}
-
-/**
  * The read-on of a cut outline (M36 `wdrh3hm0`): the outline view (`stat`)
  * from the first omitted heading to the end of the scope — the windows of
  * `range` clipped to start at that heading, or the rest of the file. Sections
@@ -455,10 +475,7 @@ function outlineReadOn(
     .map((w) => ({ start: Math.max(w.start, from), end: w.end }));
   const first = windows.slice(0, MAX_ANCHORS_PER_CALL);
   const more = windows.length > first.length ? `, then the remaining ${windows.length - first.length} windows` : '';
-  const spelled =
-    ctx.channel === 'rest'
-      ? `?view=operation&stat=true&${rangeListSpelling('rest', first).replace(/^\?view=operation&/, '')}`
-      : `stat: true, ${rangeListSpelling('tool', first)}`;
+  const spelled = artifactSpelling(ctx.channel).call([{ name: 'stat', value: true }, { range: first }]);
   return `the outline was cut at the heading '${omitted.heading}' (line ${from}) — read the rest of it with ${spelled}${more}`;
 }
 
@@ -484,160 +501,10 @@ function degradeOutlineView(
       header,
       outline: cut.outline,
       truncated: true,
-      truncationHint: `${ctx.kind} '${ctx.path}' was cut by the response budget — ${outlineReadOn(cut.omitted!, scope, lineCount, ctx)}`,
+      truncationHint: `${artifactSubject(ctx)} was cut by the response budget — ${outlineReadOn(cut.omitted!, scope, lineCount, ctx)}`,
     };
   };
   return build(largestFitting(outlineCount(outline) - 1, (k) => artifactResponseChars(build(k)) <= budget));
-}
-
-/**
- * The degradation of the content view (M36 `wdrh3hm0`, `1qphdsdz`): the header
- * first and whole, then the outline, then the windows in line order. Windows
- * that fit are returned whole; the first one that does not is cut TEXTUALLY on
- * a full line and marked `truncated`; every later window keeps its `range`,
- * loses its content and is marked `truncated` — no window disappears. The
- * `truncationHint` lists the windows whose content was not returned (the rest
- * of the cut window included) as ready arguments in the caller's channel.
- */
-function degradeContentView(
-  header: ArtifactReadHeader,
-  outline: ArtifactOutlineEntry[],
-  ranges: ContractWindow[],
-  lines: string[],
-  scope: ArtifactRange[] | undefined,
-  ctx: ArtifactReadContext,
-): ArtifactReadResult {
-  const budget = artifactReadBudget(ctx);
-  const size = (r: ArtifactRange): number => r.end - r.start + 1;
-  /**
-   * Windows before `cut` whole, window `cut` with its first `kept` lines — or,
-   * when no full line is kept, with the first `chars` characters of its first
-   * line (from the window's own `offset`) — the rest empty; `shown` is the
-   * outline returned and `omitted` its first entry left out when the outline
-   * itself was cut.
-   */
-  const build = (
-    cut: number,
-    kept: number,
-    shown: ArtifactOutlineEntry[] = outline,
-    omitted?: ArtifactOutlineEntry,
-    chars = 0,
-  ): ArtifactReadResult => {
-    const windows: ArtifactReadWindow[] = [];
-    const pending: ArtifactReadWindowArg[] = [];
-    ranges.forEach((range, i) => {
-      if (i < cut) {
-        windows.push({ range, content: windowText(lines, range) });
-      } else if (i === cut && kept === 0 && chars > 0) {
-        // M36 `9ughe5kw`: a line longer than the budget is returned as a
-        // character prefix, and the read goes on from the next character of
-        // the SAME line with `offset`.
-        const from = range.offset ?? 0;
-        windows.push({ range, content: (lines[range.start - 1] ?? '').slice(from, from + chars), truncated: true });
-        pending.push({ start: range.start, end: range.end, offset: from + chars });
-      } else if (i === cut) {
-        windows.push({ range, content: windowText(lines, range, kept), truncated: true });
-        pending.push(
-          kept === 0 && range.offset
-            ? { start: range.start, end: range.end, offset: range.offset }
-            : { start: range.start + kept, end: range.end },
-        );
-      } else {
-        windows.push({ range, content: '', truncated: true });
-        pending.push({ ...range });
-      }
-    });
-    const outlineHint = omitted ? `; ${outlineReadOn(omitted, scope, lines.length, ctx)}` : '';
-    return {
-      header,
-      outline: shown,
-      windows,
-      truncated: true,
-      truncationHint: contentHint(packBySize(pending, header, lines, budget), ctx) + outlineHint,
-    };
-  };
-  // The whole set of windows is over the budget (that is why we are here), so
-  // some window is cut: find the first one that does not fit whole.
-  if (ranges.length === 0) return { header, outline, windows: [], truncated: true, truncationHint: contentHint([], ctx) };
-  // K19: the outline comes before the windows, but it is under the budget too.
-  // When even the whole outline with every window emptied (each keeping its
-  // range — no window disappears) is over the budget, the outline is cut to a
-  // prefix of its tree and no window carries content.
-  if (artifactResponseChars(build(0, 0)) > budget) {
-    const withOutline = (keep: number): ArtifactReadResult => {
-      const cutOutline = outlinePrefix(outline, keep);
-      return build(0, 0, cutOutline.outline, cutOutline.omitted);
-    };
-    return withOutline(largestFitting(outlineCount(outline) - 1, (k) => artifactResponseChars(withOutline(k)) <= budget));
-  }
-  let cut = 0;
-  while (cut < ranges.length - 1 && artifactResponseChars(build(cut + 1, 0)) <= budget) cut++;
-  // The most full lines of the cut window that still fit; fewer lines never
-  // cost more, so the search is monotone.
-  let lo = 0;
-  let hi = size(ranges[cut]!) - 1;
-  while (lo < hi) {
-    const mid = Math.ceil((lo + hi) / 2);
-    if (artifactResponseChars(build(cut, mid)) <= budget) lo = mid;
-    else hi = mid - 1;
-  }
-  // M36 `wdrh3hm0`: the first window is cut on a full line or through
-  // `offset`. When nothing at all was returned because the window's first line
-  // alone is over the budget, a cut on a full line would return nothing and
-  // the reading could never go on: the line comes back as a character prefix.
-  if (cut === 0 && lo === 0) {
-    const first = ranges[0]!;
-    const rest = (lines[first.start - 1] ?? '').length - (first.offset ?? 0);
-    const chars = largestFitting(rest - 1, (c) => artifactResponseChars(build(0, 0, outline, undefined, c)) <= budget);
-    if (chars > 0) return build(0, 0, outline, undefined, chars);
-  }
-  return build(cut, lo);
-}
-
-/**
- * The windows whose content was not returned, packed by size into the next
- * calls (M36 `1qphdsdz`, K21), in line order, the way `get_run_overview` packs
- * its truncated instances: a window costs its serialized `{ range, content }`,
- * the room of a call is the budget less the header, so each call answers with
- * its packed windows whole when they fit. Every call takes at least one window
- * (it must progress) and at most `MAX_ANCHORS_PER_CALL`. Together the calls
- * cover every unreturned window, so following them reads the content to its
- * end.
- */
-function packBySize(
-  pending: ArtifactReadWindowArg[],
-  header: ArtifactReadHeader,
-  lines: string[],
-  budget: number,
-): ArtifactReadWindowArg[][] {
-  const room = budget - artifactResponseChars({ header, windows: [], truncated: false });
-  const calls: ArtifactReadWindowArg[][] = [];
-  let packed: ArtifactReadWindowArg[] = [];
-  let spent = 0;
-  for (const w of pending) {
-    const window: ArtifactReadWindow = { range: w, content: windowText(lines, w) };
-    const cost = JSON.stringify(window).length + 1;
-    if (packed.length > 0 && (packed.length === MAX_ANCHORS_PER_CALL || spent + cost > room)) {
-      calls.push(packed);
-      packed = [];
-      spent = 0;
-    }
-    packed.push(w);
-    spent += cost;
-  }
-  if (packed.length > 0) calls.push(packed);
-  return calls;
-}
-
-/**
- * The hint of a cut content view: the windows whose content was not returned,
- * as the ready arguments of the calls they are `packed` into, in order.
- */
-function contentHint(packed: ArtifactReadWindowArg[][], ctx: ArtifactReadContext): string {
-  const cut = `${ctx.kind} '${ctx.path}' was cut by the response budget`;
-  if (packed.length === 0) return `${cut} — read its sections by the outline's ranges`;
-  const calls = packed.map((windows) => rangeListSpelling(ctx.channel, windows));
-  return `${cut} — the outline maps it; read on with ${calls.join(', then with ')}`;
 }
 
 /**
@@ -683,200 +550,20 @@ function readOperationName(ctx: ArtifactReadContext): `get_${string}` {
   return ctx.operation ?? `get_${ctx.kind}`;
 }
 
-/** The core's refusals re-thrown as the family's `DomainError`, code, message and hint kept. */
-function asFamilyError<T>(fn: () => T): T {
-  try {
-    return fn();
-  } catch (err) {
-    if (isDiscoveryError(err)) throw new DomainError(err.code, err.message, err.hint);
-    throw err;
-  }
-}
-
-/**
- * The length ceiling of the hits view's pattern, checked here rather than by
- * the core's `assertPatternWithinLimit`: the refusal names the PARAMETER the
- * caller passed (`query` or `regex`) and its hint is a ready argument in the
- * caller's channel spelling (`n9qp5ja7`), like every other refusal of
- * `readArtifact`. It runs before any probe or compilation.
- */
-function assertArtifactPatternWithinLimit(
-  param: 'query' | 'regex',
-  pattern: string,
-  operation: `get_${string}`,
-  ctx: ArtifactReadContext,
-): void {
-  if (pattern.length <= MAX_PATTERN_CHARS) return;
-  const example = param === 'query' ? 'TODO' : '^(GET|POST) /v1/';
-  const spelled =
-    ctx.channel === 'rest'
-      ? `?view=operation&${param}=${encodeURIComponent(example)}`
-      : `${param}: ${JSON.stringify(example)}`;
-  throw new DomainError(
-    'INVALID_ARGUMENT',
-    `${param} is ${pattern.length} characters; ${operation} accepts at most ${MAX_PATTERN_CHARS}`,
-    `shorten the ${param} — a long alternation is almost always several narrower calls, e.g. ${spelled}`,
-  );
-}
-
-/**
- * The pattern of the hits view, compiled in the LINE dialect of M39
- * (`dd1hre2r`, `natn4nos`) by the compiler `search_pages` uses — not a third
- * version of it. `query` is a case-insensitive substring; `regex` is matched
- * with the `i` flag. A pattern longer than `MAX_PATTERN_CHARS` and one that can
- * only match across a line boundary are `INVALID_ARGUMENT`: the artifact is
- * matched line by line, so such a pattern would silently find nothing.
- */
-function artifactLocator(args: ArtifactReadArgs, ctx: ArtifactReadContext): LineLocator {
-  const operation = readOperationName(ctx);
-  const rest = ctx.channel === 'rest';
-  const acrossHint = rest
-    ? 'search for one line alone, then read the hit\'s section with ?view=operation&range=<section.range> to read across the boundary'
-    : 'search for one line alone, then read the hit\'s section with range: section.range to read across the boundary';
-  return asFamilyError(() => {
-    if (args.regex !== undefined) {
-      if (args.regex.length === 0) {
-        throw new DomainError(
-          'INVALID_ARGUMENT',
-          `the read of ${ctx.kind} '${ctx.path}' got an empty regex`,
-          rest ? 'pass ?view=operation&regex=pattern, or omit it to read the content' : 'pass regex: "pattern", or omit it to read the content',
-        );
-      }
-      assertArtifactPatternWithinLimit('regex', args.regex, operation, ctx);
-      return lineRegexLocator(args.regex, { operation, acrossHint });
-    }
-    const query = (args.query ?? '').trim();
-    if (query.length === 0) {
-      throw new DomainError(
-        'INVALID_ARGUMENT',
-        `the read of ${ctx.kind} '${ctx.path}' got an empty query`,
-        rest ? 'pass ?view=operation&query=text, or omit it to read the content' : 'pass query: "text", or omit it to read the content',
-      );
-    }
-    assertArtifactPatternWithinLimit('query', query, operation, ctx);
-    if (query.includes('\n')) {
-      throw new DomainError(
-        'INVALID_ARGUMENT',
-        `query contains a newline, which cannot match: ${operation} matches one LINE at a time`,
-        acrossHint,
-      );
-    }
-    return lineQueryLocator(query);
-  });
-}
-
-/**
- * The hits view (M36 `1qphdsdz`): every line of the scope (the merged windows
- * of `range`, or the whole file) matched by the pattern, in line order, paged
- * by `limit`/`offset`. Each hit carries its 1-based line in the whole file,
- * the heading path and the `section` of the nearest outline section containing
- * the line (M39 `ssyq5zir`: a child's heading line belongs to the child).
- */
-function artifactHits(
-  content: string,
-  lines: string[],
-  header: ArtifactReadHeader,
-  locate: LineLocator,
-  scope: ArtifactRange[] | undefined,
-  args: ArtifactReadArgs,
-  ctx: ArtifactReadContext,
-): ArtifactReadResult {
-  const { limit, offset } = asFamilyError(() =>
-    resolvePageRequest({ limit: args.limit, offset: args.offset }, MAX_LIMIT),
-  );
-  const parsed = parseSections(content, { frontmatter: true });
-  const windows = scope ?? [{ start: 1, end: lines.length }];
-  const all: ArtifactReadHit[] = [];
-  for (const w of windows) {
-    for (let line = w.start; line <= w.end; line++) {
-      const text = lines[line - 1] ?? '';
-      const m = locate(text);
-      if (!m) continue;
-      const from = Math.max(0, m.index - HUNK_WINDOW_CHARS);
-      const to = Math.min(text.length, m.index + m.length + HUNK_WINDOW_CHARS);
-      all.push({ line, ...hitSection(parsed, content, lines, line), fragment: text.slice(from, to) });
-    }
-  }
-  const page = all.slice(offset, offset + limit);
-  const budget = artifactReadBudget(ctx);
-  const build = (kept: number): ArtifactReadResult => {
-    const hits = page.slice(0, kept);
-    const next = offset + hits.length;
-    if (next >= all.length) return { header, hits, truncated: false };
-    const cutByBudget = kept < page.length;
-    return {
-      header,
-      hits,
-      truncated: true,
-      truncationHint:
-        `${all.length - next} more hits after offset ${next} (${all.length} in total)` +
-        (cutByBudget ? ', the list was cut by the response budget' : '') +
-        ` — read on with ${hitsReadOnSpelling(ctx.channel, args, scope, next)}`,
-    };
-  };
-  // M36 `wdrh3hm0`: the header comes first and whole; the hit list is cut from
-  // its tail while the response is over the budget (K19). A hit is a few
-  // hundred characters at most (`HUNK_WINDOW_CHARS` each side), so at least
-  // one hit fits whenever the header leaves room for it and the next offset
-  // moves forward; only a header filling the budget on its own leaves none.
-  let kept = page.length;
-  let out = build(kept);
-  if (artifactResponseChars(out) <= budget) return out;
-  let spent = artifactResponseChars(out);
-  while (kept > 1 && spent > budget) {
-    kept--;
-    spent -= JSON.stringify(page[kept]).length + 1;
-  }
-  out = build(kept);
-  // The estimate ignores the hint's own length change; settle it exactly.
-  while (kept > 0 && artifactResponseChars(out) > budget) {
-    kept--;
-    out = build(kept);
-  }
-  return out;
-}
-
-/**
- * 2.2.10 (M36 `1qphdsdz`, K18) — the ready arguments of the next call of the
- * hits view, in the caller's channel spelling: the same pattern, the same
- * scope (the merged windows of `range`, which select the same lines), the same
- * `limit` when the caller passed one, and the next `offset` of the list.
- */
-function hitsReadOnSpelling(
-  channel: ArtifactReadChannel | undefined,
-  args: ArtifactReadArgs,
-  scope: ArtifactRange[] | undefined,
-  nextOffset: number,
-): string {
-  const param: 'query' | 'regex' = args.regex !== undefined ? 'regex' : 'query';
-  const pattern = (param === 'regex' ? args.regex : args.query) ?? '';
-  if (channel === 'rest') {
-    const parts = [`${param}=${encodeURIComponent(pattern)}`];
-    if (scope) parts.push(rangeListSpelling('rest', scope).replace(/^\?view=operation&/, ''));
-    if (args.limit !== undefined) parts.push(`limit=${args.limit}`);
-    parts.push(`offset=${nextOffset}`);
-    return `?view=operation&${parts.join('&')}`;
-  }
-  const parts = [`${param}: ${JSON.stringify(pattern)}`];
-  if (scope) parts.push(rangeListSpelling('tool', scope));
-  if (args.limit !== undefined) parts.push(`limit: ${args.limit}`);
-  parts.push(`offset: ${nextOffset}`);
-  return parts.join(', ');
-}
-
 /**
  * The section a hit lies in: the DEEPEST outline section whose subtree contains
- * the line, so the heading line of a child belongs to the child. Sections come
- * in document order, so the last one containing the line is the deepest. A line
- * outside every section — in the frontmatter or the preamble — gets that block's
- * own range, without an anchor and with an empty heading path.
+ * the line, so the heading line of a child belongs to the child (M39
+ * `ssyq5zir`). Sections come in document order, so the last one containing the
+ * line is the deepest. A line outside every section — in the frontmatter or the
+ * preamble — gets that block's own range, without an anchor and with an empty
+ * heading path.
  */
 function hitSection(
   parsed: SectionParseResult,
   content: string,
   lines: string[],
   line: number,
-): Pick<ArtifactReadHit, 'headingPath' | 'section'> {
+): ArtifactHitFields {
   let found: SectionParseResult['sections'][number] | undefined;
   for (const s of parsed.sections) {
     if (s.headingLine > line) break;
@@ -928,119 +615,36 @@ function assertSingleView(args: ArtifactReadArgs, ctx: ArtifactReadContext): voi
 }
 
 /**
- * The version guard (M36 `7ssg1zgg`): a `hash` that differs from the sha256 of
- * the whole file is REFUSED with `CONTENT_CHANGED`, before any view is built —
+ * The version guard the artifact hands the core (M36 `7ssg1zgg`, M39
+ * `s54pp947`): a `hash` that differs from the sha256 of the whole file is
+ * REFUSED with the family's `CONTENT_CHANGED`, before any view is built —
  * never answered with a change flag. Line numbers taken from an outline go
  * stale when another thread edits the same artifact, and a window over other
  * content than the one planned is a silent mistake worse than a refusal. The
  * message carries the current hash; the hint sends the caller back to `stat`.
+ * `hash` is the already computed hash of `content`, so the core does not hash
+ * the file a second time.
  */
-function assertArtifactVersion(content: string, hash: string | undefined, ctx: ArtifactReadContext): void {
-  if (hash === undefined) return;
-  const current = hashContent(content);
-  if (hash === current) return;
-  throw new DomainError(
-    'CONTENT_CHANGED',
-    `${ctx.kind} '${ctx.path}' changed since it was read: hash ${hash} does not match the current hash ${current}`,
-    `start again with ${ctx.channel === 'rest' ? '?view=operation&stat=true' : 'stat: true'} — the outline's line numbers are stale`,
-  );
-}
-
-/**
- * Normalise the contract's `range` (M36 `9ughe5kw`): one window or a list of
- * 1…`MAX_ANCHORS_PER_CALL` windows, 1-based and inclusive over the whole file
- * with its frontmatter. A window starting past the end is refused with the
- * file's size; an end past the end is clamped to the last line. Windows come
- * back in line order, each with its own range; overlapping and adjacent
- * windows (`end + 1 === next.start`) are merged into one, so no line is
- * returned twice. A window's `offset` (a character position on its first
- * line, from a `truncationHint`) is kept when it is above 0 and the window is
- * not merged into an earlier one.
- */
-function contractWindows(
-  range: ArtifactReadWindowArg | ArtifactReadWindowArg[],
-  ctx: ArtifactReadContext,
-  lines: string[],
-): ContractWindow[] {
-  const list = Array.isArray(range) ? range : [range];
-  if (list.length < 1) {
-    throw new DomainError(
-      'INVALID_ARGUMENT',
-      `range for ${ctx.kind} '${ctx.path}' is an empty list; it takes 1 to ${MAX_ANCHORS_PER_CALL} windows`,
-      `pass at least one window, e.g. ${rangeListSpelling(ctx.channel, [{ start: 1, end: Math.min(200, lines.length) }])}, or omit range to read the whole file`,
-    );
-  }
-  if (list.length > MAX_ANCHORS_PER_CALL) {
-    throw new DomainError(
-      'INVALID_ARGUMENT',
-      `range for ${ctx.kind} '${ctx.path}' has ${list.length} windows; it takes 1 to ${MAX_ANCHORS_PER_CALL}`,
-      `pass at most ${MAX_ANCHORS_PER_CALL} windows per call — read the first ${MAX_ANCHORS_PER_CALL} with ` +
-        `${rangeListSpelling(ctx.channel, list.slice(0, MAX_ANCHORS_PER_CALL))} and the rest in the next call`,
-    );
-  }
-  const lineCount = lines.length;
-  const windows: ContractWindow[] = [];
-  for (const w of list) {
-    const { start, end, offset } = w;
-    if (!Number.isInteger(start) || !Number.isInteger(end) || start < 1 || end < start) {
-      throw new DomainError(
-        'INVALID_ARGUMENT',
-        `invalid range { start: ${String(start)}, end: ${String(end)} } for ${ctx.kind} '${ctx.path}' ` +
-          `(${lineCount} lines): start and end are integers with 1 <= start <= end`,
-        `the window is 1-based and inclusive: ${rangeSpelling(ctx.channel, 1, Math.min(200, lineCount))}`,
-      );
-    }
-    if (start > lineCount) {
-      throw new DomainError(
-        'INVALID_ARGUMENT',
-        `range starts at line ${start} but ${ctx.kind} '${ctx.path}' has ${lineCount} lines`,
-        `read the tail with ${rangeSpelling(ctx.channel, Math.max(lineCount - 199, 1), lineCount)}`,
-      );
-    }
-    if (offset !== undefined) {
-      // M36 `9ughe5kw`: the offset is a character position on the window's
-      // FIRST line; one outside that line points at nothing.
-      const lineChars = (lines[start - 1] ?? '').length;
-      if (!Number.isInteger(offset) || offset < 0 || (offset > 0 && offset >= lineChars)) {
-        throw new DomainError(
-          'INVALID_ARGUMENT',
-          `offset ${String(offset)} is outside line ${start} of ${ctx.kind} '${ctx.path}', which has ${lineChars} characters`,
-          `take the offset only from a truncationHint; read the window from the line start with ` +
-            `${rangeListSpelling(ctx.channel, [{ start, end, offset: 0 }])}`,
-        );
-      }
-    }
-    // Offset 0 is the line start: the window is a plain one.
-    windows.push(
-      offset !== undefined && offset > 0
-        ? { start, end: Math.min(end, lineCount), offset }
-        : { start, end: Math.min(end, lineCount) },
-    );
-  }
-  windows.sort((a, b) => a.start - b.start || (a.offset ?? 0) - (b.offset ?? 0) || a.end - b.end);
-  const merged: ContractWindow[] = [];
-  for (const w of windows) {
-    const last = merged[merged.length - 1];
-    if (last && w.start <= last.end + 1) {
-      // A window merged into an earlier one keeps the earlier start: when both
-      // start on the same line, the sort put the smaller offset (or the line
-      // start) first, so no character of that line is lost.
-      last.end = Math.max(last.end, w.end);
-    } else {
-      merged.push({ ...w });
-    }
-  }
-  return merged;
+function artifactVersionGuard(content: string, hash: string, ctx: ArtifactReadContext): TextVersionGuard {
+  return {
+    hashOf: (text) => (text === content ? hash : hashContent(text)),
+    changed: (given, current) =>
+      new DomainError(
+        'CONTENT_CHANGED',
+        `${ctx.kind} '${ctx.path}' changed since it was read: hash ${given} does not match the current hash ${current}`,
+        `start again with ${ctx.channel === 'rest' ? '?view=operation&stat=true' : 'stat: true'} — the outline's line numbers are stale`,
+      ),
+  };
 }
 
 /** The budget a `readArtifact` call measures against (M36 `wdrh3hm0`). */
 export function artifactReadBudget(ctx: ArtifactReadContext): number {
-  return ctx.budgetChars ?? DEFAULT_BUDGET_CHARS;
+  return textReadBudget(ctx);
 }
 
 /** A response's cost: characters of its serialized JSON, as the core budget counts (M39). */
 export function artifactResponseChars(result: ArtifactReadResult): number {
-  return JSON.stringify(result).length;
+  return textResponseChars(result);
 }
 
 /**

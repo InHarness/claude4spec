@@ -698,6 +698,31 @@ const patchRenderers: Record<string, ToolRenderer> = {
       return 'Mark patch applied';
     },
   },
+  // 2.2.47 (M23 `bvnwdrba`, mcp-tool `patch-tools-mark-patch-rejected`): the
+  // reason the agent gave, and the answer — `changed: true` (now rejected) or
+  // `changed: false` (already rejected, with the reason already stored).
+  mark_patch_rejected: {
+    summary(i, r) {
+      const { result } = cx2(i, r);
+      if (result?.changed === false) return 'Patch already rejected';
+      if (result?.changed === true) return 'Mark patch rejected';
+      return 'Reject patch';
+    },
+    renderInput(i, r) {
+      const { reason } = cx(i).input;
+      const { result } = cx2(i, r);
+      const already = result?.changed === false;
+      const stored = typeof result?.rejected_reason === 'string' ? (result.rejected_reason as string) : null;
+      return (
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+          {typeof reason === 'string' && reason !== '' ? kv('Reason', reason) : null}
+          {result?.changed === true ? kv('Result', 'rejected') : null}
+          {already ? kv('Result', 'already rejected — nothing changed') : null}
+          {already && stored ? kv('Stored', stored) : null}
+        </div>
+      );
+    },
+  },
 };
 
 // --- Built-in tools ---

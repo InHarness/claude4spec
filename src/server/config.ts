@@ -22,6 +22,9 @@ import { CELL_ACTIONS, cellModeOf, type CellAction, type CellMode } from '../sha
 import { hostSubjectRegistry } from './project-types/capabilities.js';
 import { implementationChecksError, type ImplementationCheck } from '../shared/implementations.js';
 import {
+  commandParamsVersionError,
+  commandsNeedParamsVersion,
+  COMMAND_PARAMS_MIN_SCHEMA_VERSION,
   copyProjectCommands,
   moveChecksToCommands,
   projectCommandsError,
@@ -402,8 +405,48 @@ export type NormalizedConfig = Config & {
  * relation `access`; `code.specProjects` and `skill.uses` move into it and
  * leave the file together with `skill.contextTypes`. Migrated by
  * `migrateConfigToV6` at project activation.
+ * v7 (2.2.47, M26 `hozcm4w5`, M68 `v38b9gxj`): a `commands` entry may carry
+ * non-empty `params`. No migration step `6 → 7`: a write stamps the version its
+ * content requires ({@link contentSchemaVersion}) — `7` while some entry has
+ * non-empty `params`, otherwise `6`.
  */
-export const CURRENT_SCHEMA_VERSION = 6;
+export const CURRENT_SCHEMA_VERSION = 7;
+
+/**
+ * 2.2.47 (M26 `hozcm4w5`): the version the last migration step reaches and the
+ * stamp of a file whose content any reader of version 6 understands.
+ */
+export const BASE_SCHEMA_VERSION = 6;
+
+/**
+ * 2.2.47 (M26 `hozcm4w5`, M68 `v38b9gxj`): the lowest `$schemaVersion` whose
+ * reader understands the whole content — `7` while some `commands` entry has
+ * non-empty `params`, otherwise {@link BASE_SCHEMA_VERSION}, also after the
+ * last `params` is removed.
+ */
+export function contentSchemaVersion(content: { commands?: unknown }): number {
+  return commandsNeedParamsVersion(content.commands) ? COMMAND_PARAMS_MIN_SCHEMA_VERSION : BASE_SCHEMA_VERSION;
+}
+
+/**
+ * 2.2.47 (M26 `hozcm4w5`): the refusal of a file from a newer claude4spec —
+ * it names the file version and advises an update. The file is not loaded,
+ * migrated or written; the project's build fails (`PROJECT_BUILD_FAILED`).
+ */
+function schemaVersionTooHighMessage(version: number): string {
+  return `config.json: schema version ${version} not supported by this claude4spec version (newest known: ${CURRENT_SCHEMA_VERSION}) — update claude4spec to open this project`;
+}
+
+/**
+ * 2.2.47 (M68 `v38b9gxj`): the version gate of `params` on the file's own
+ * version — a file below 7 with non-empty `params` does not load. A file with
+ * no `$schemaVersion` is below every version.
+ */
+function paramsVersionGateError(commands: unknown, version: unknown): string | null {
+  if (typeof version === 'number') return commandParamsVersionError(commands, version);
+  const error = commandParamsVersionError(commands, 0);
+  return error === null ? null : error.replace(/file has 0$/, 'file has no "$schemaVersion"');
+}
 
 /** 2.1.77 (M57 `y47yl4xt`): the `projectType` default — the Specification entry's slug (M58). */
 export const DEFAULT_PROJECT_TYPE = 'spec';
@@ -525,7 +568,8 @@ export function defaults(cwd: string): NormalizedConfig {
  */
 export function bootstrapDefaults(cwd: string): Config {
   return {
-    $schemaVersion: CURRENT_SCHEMA_VERSION,
+    // 2.2.47: a fresh file carries no `params` — the version its content requires.
+    $schemaVersion: contentSchemaVersion({}),
     name: path.basename(cwd),
     roots: [builtinPagesRoot()],
     writingStyle: null,
@@ -1323,7 +1367,7 @@ export function capabilitiesOfConfigType(projectType: string | undefined): Reado
  * when `raw` itself carries none (a partial write); by default the type `raw`
  * declares, `spec` without the key.
  */
-function validate(raw: unknown, opts: { projectType?: string } = {}): Partial<Config> {
+function validate(raw: unknown, opts: { projectType?: string; partial?: boolean } = {}): Partial<Config> {
   if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) {
     throw new Error(`config.json: expected JSON object at root, got ${Array.isArray(raw) ? 'array' : raw === null ? 'null' : typeof raw}`);
   }
@@ -1333,7 +1377,7 @@ function validate(raw: unknown, opts: { projectType?: string } = {}): Partial<Co
   if ('$schemaVersion' in r) {
     if (typeof r.$schemaVersion !== 'number') throw typeError('$schemaVersion', 'number', r.$schemaVersion);
     if (r.$schemaVersion > CURRENT_SCHEMA_VERSION) {
-      throw new Error(`config.json: schema version ${r.$schemaVersion} not supported by this claude4spec version`);
+      throw new Error(schemaVersionTooHighMessage(r.$schemaVersion));
     }
     // Starsze wersje (<CURRENT) obsługiwane tu w przyszłości (migracje). V1: tylko 1 istnieje.
     out.$schemaVersion = r.$schemaVersion;
@@ -1535,6 +1579,14 @@ function validate(raw: unknown, opts: { projectType?: string } = {}): Partial<Co
   if ('commands' in r) {
     const error = projectCommandsError(r.commands);
     if (error) throw new Error(`config.json: field ${error}`);
+    // 2.2.47 (M68 `v38b9gxj`): non-empty `params` requires `$schemaVersion` 7 —
+    // a file below it stops loading. A partial write carries no version: the
+    // write stamps the version of the merged content instead.
+    if (!opts.partial) {
+      const versionError = paramsVersionGateError(r.commands, r.$schemaVersion);
+      if (versionError) throw new Error(versionError);
+    }
+    // `params` is copied with the entry, so writing another key keeps it.
     out.commands = copyProjectCommands(r.commands as ProjectCommand[]);
   }
   // 2.2.8 (M77 `m5rt1n64`): `access` — the shape, then the rules that need no
@@ -1785,8 +1837,11 @@ function readValidatedFile(cwd: string): Partial<Config> | null {
   // only by the physical step). Physical rewrite happens in
   // migrateConfigToV3/V4/V5/V6 (activation hook) or on the next PATCH
   // /api/config.
-  if (loaded.$schemaVersion != null && loaded.$schemaVersion < CURRENT_SCHEMA_VERSION) {
-    loaded.$schemaVersion = CURRENT_SCHEMA_VERSION;
+  // 2.2.47: up to the version the content requires (6 — a file with `params`
+  // below 7 was refused above), never to the newest one.
+  if (loaded.$schemaVersion != null) {
+    const required = contentSchemaVersion(loaded);
+    if (loaded.$schemaVersion < required) loaded.$schemaVersion = required;
   }
   if (!loaded.roots) {
     const legacy = legacyRootsFromRaw(parsed as Record<string, unknown>);
@@ -1916,6 +1971,16 @@ function readRawConfigObject(cwd: string): Record<string, unknown> | null {
   }
   const raw = parsed as Record<string, unknown>;
   assertSchemaVersionType(raw);
+  // 2.2.47 (M26 `hozcm4w5`): a file from a newer claude4spec is refused before
+  // any migration decides on it — never migrated nor written.
+  if (typeof raw.$schemaVersion === 'number' && raw.$schemaVersion > CURRENT_SCHEMA_VERSION) {
+    throw new Error(schemaVersionTooHighMessage(raw.$schemaVersion));
+  }
+  // 2.2.47 (M68 `v38b9gxj`): the `params` gate on the version the file has,
+  // before a migration step restamps it.
+  const active = withoutInactiveKeys(raw) as Record<string, unknown>;
+  const versionError = paramsVersionGateError(active.commands, raw.$schemaVersion);
+  if (versionError) throw new Error(versionError);
   return raw;
 }
 
@@ -2356,7 +2421,7 @@ export function writeConfig(cwd: string, partial: Partial<Config>, remove: reado
             ['access'],
           ) as unknown as AccessConfig,
         };
-  const { access: nextAccess, ...validated } = validate(toValidate, { projectType: current.projectType });
+  const { access: nextAccess, ...validated } = validate(toValidate, { projectType: current.projectType, partial: true });
   // 2.2.8 (M26 `hozcm4w5`): one merge for every key — objects deeply (patching
   // `agent.conversationalLanguage` alone keeps `claudeUsePreset`, `skill.entry`
   // alone keeps the other exposure fields), arrays whole, the file's key order kept.
@@ -2390,6 +2455,12 @@ export function writeConfig(cwd: string, partial: Partial<Config>, remove: reado
   if (isPlainObject(raw) && Object.prototype.hasOwnProperty.call(raw, 'entities')) {
     setOwn(merged as Record<string, unknown>, 'entities', structuredClone(raw.entities));
   }
+  // 2.2.47 (M26 `hozcm4w5`): the write stamps the lowest version whose reader
+  // understands the whole content as it will be written — 7 while some
+  // `commands` entry has non-empty `params` (an inactive `commands` copied back
+  // above included), otherwise 6 (also after the last `params` is removed).
+  // The pending-migration cases below keep the file's own version.
+  if (merged.$schemaVersion != null) merged.$schemaVersion = contentSchemaVersion(merged);
   // 2.1.117: a write before the activation's step `4 → 5` keeps the file's own
   // version while it still holds `implementation.checks` — stamping 5 there
   // would make the activation skip the move and strand the checks.

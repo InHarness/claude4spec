@@ -127,3 +127,47 @@ describe('runCheck (M65 ao0op0lo)', () => {
     20_000,
   );
 });
+
+describe('runCheck — a command with params (M73 kd2voqf2, M68 3jem3087, 0gigzc06)', () => {
+  const optional = { name: 'marker', description: 'An optional narrowing.', required: false };
+  const required = { name: 'file', description: 'A file to check.', required: true };
+
+  it.runIf(posix)('[ac:ac-wezel-checks-uruchamia-komende-z-opcj] an optional param without a value runs the command with its word omitted', async () => {
+    const base = script('args.js', 'console.log(JSON.stringify(process.argv.slice(2))); process.exit(process.argv.length > 2 ? 5 : 0);');
+    const r = await runCheck({ name: 'scoped', run: `${base} {{marker}}`, timeoutSeconds: 30, params: [optional] }, { cwd: dir });
+    expect(r.refused).toBeUndefined();
+    expect(r).toMatchObject({ name: 'scoped', exitCode: 0, timedOut: false });
+    expect(r.output).toContain('[]');
+    expect(r.run).toBeDefined();
+    expect(r.run).not.toContain('{{marker}}');
+    expect(r.run!.trim()).toBe(base);
+  });
+
+  it('[ac:ac-komenda-checka-z-parametrami-na-platf] a command with params on a platform without `sh` is refused before start — a result, never a throw', async () => {
+    const r = await runCheck(
+      { name: 'scoped', run: `${script('never.js', 'require("node:fs").writeFileSync("ran.txt", "x");')} {{marker}}`, timeoutSeconds: 30, params: [optional] },
+      { cwd: dir, shAvailable: () => false },
+    );
+    expect(r.refused).toMatchObject({ code: 'COMMAND_SHELL_UNAVAILABLE' });
+    expect(r.refused!.message).toContain('sh');
+    expect(r.exitCode).toBeNull();
+    expect(r.timedOut).toBe(false);
+    expect(fs.existsSync(path.join(dir, 'ran.txt'))).toBe(false);
+  });
+
+  it.runIf(posix)('[ac:ac-komenda-checka-z-parametrem-wymaganym] a required param without a default and no value is refused before start with INVALID_ARGUMENT', async () => {
+    const r = await runCheck(
+      { name: 'one', run: `${script('never.js', 'require("node:fs").writeFileSync("ran.txt", "x");')} {{file}}`, timeoutSeconds: 30, params: [required] },
+      { cwd: dir },
+    );
+    expect(r.refused).toMatchObject({ code: 'INVALID_ARGUMENT' });
+    expect(r.exitCode).toBeNull();
+    expect(fs.existsSync(path.join(dir, 'ran.txt'))).toBe(false);
+  });
+
+  it('a command without params ignores the `sh` probe and runs as before', async () => {
+    const r = await runCheck({ name: 'plain', run: script('ok.js', 'process.exit(0);'), timeoutSeconds: 30 }, { cwd: dir, shAvailable: () => false });
+    expect(r.refused).toBeUndefined();
+    expect(r.exitCode).toBe(0);
+  });
+});

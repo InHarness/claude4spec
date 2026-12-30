@@ -25,7 +25,8 @@
  * 2.1.18 (M44 `3f5ej79s`, M23 `m23mcp01`) — the same server also carries the
  * orchestrator's list of the patch set, `list_patches` (owned by M23, grouped
  * here only because the top-level chat thread is its sole consumer: it builds a
- * series queue from it and re-checks the `applied` flag after every banka). The
+ * series queue from it — 2.2.47 (M46 `9w7zk9as`): the `pending` patches — and
+ * re-lists them after every banka to read each patch's state). The
  * patch thread, closed on one `patch_path`, never sees it — it has no
  * `transagent-tools` at all.
  *
@@ -58,6 +59,7 @@ import { AccessDeniedError } from '../access/access-denied.js';
 import { DomainError } from '../services/tags.js';
 import { AgentTurnError } from '../../shared/agent-turn.js';
 import { REASONING_LEVELS, type ReasoningLevel } from '../../core/agent/models.js';
+import { PATCH_STATES, type PatchState } from '../../shared/root-kinds.js';
 
 /**
  * 2.1.199 (M46, rule `plan-mode-delegation`) — the `planMode` parameter text of
@@ -153,10 +155,12 @@ export function buildTransagentToolsServer(ctx: TransagentToolsContext): Capture
       'When THIS turn runs in plan mode, only a delegated thread in plan mode can be continued.',
       'Depth is capped at one — a delegated thread never receives this tool — and only one delegation is',
       'in flight at a time, because the call blocks; further calls in the same turn are allowed once',
-      'the previous one has returned. A series — for example every unapplied patch of one release — is',
-      'that loop on your side: fix the queue once with a list tool (list_patches / list_plans, paged to',
-      '`hasMore: false`), make one call per item, and re-list after each return to report what was',
-      'done. A delegation that ends `isError` does not end your turn; you decide whether the series goes on.',
+      'the previous one has returned. A series — for example every pending patch of one release — is',
+      'that loop on your side: fix the queue once with a list tool (list_patches with `state: pending` /',
+      'list_plans, paged to `hasMore: false`), make one call per item, and re-list after each return to',
+      'report what was done — the return carries no artifact state. A patch a human moved back from',
+      'rejected to pending is queued again by the next series, by design.',
+      'A delegation that ends `isError` does not end your turn; you decide whether the series goes on.',
       '`planMode: true` opens a NEW delegated thread in plan mode — a top-level field, NOT a payload key,',
       'never inherited from this thread. When THIS turn runs in plan mode, a new delegated thread requires',
       '`planMode: true` (unless the chosen value is pinned to plan mode) — to consult a project, use `ask`.',
@@ -307,17 +311,23 @@ export function buildTransagentToolsServer(ctx: TransagentToolsContext): Capture
 
 /**
  * 2.1.18 (M23 `m23brsv01` / `m23mcp01`) — `list_patches`, the patch set as the
- * orchestrator reads it. Filters `release` (2.1.121, was `brief`) and `applied` (a patch without the
- * `applied` key — a legacy `status: completed` one included — counts as
- * `false`); the ORDER is `patchService.listPatches`' own (`created_at`
+ * orchestrator reads it. Filters `release` (2.1.121, was `brief`) and — 2.2.47,
+ * breaking: `applied: boolean` is gone — `state` (`pending` | `applied` |
+ * `rejected`), compared with the RESOLVED state of the kind contract (a patch
+ * without `state` is read from its older `applied`, else as pending — a legacy
+ * `status: completed` one included); `pending` means only pending, so a
+ * rejected patch never re-enters a series queue. A value outside the domain is
+ * VALIDATION. The ORDER is `patchService.listPatches`' own (`created_at`
  * ascending, tie by `path`, undated last); the WINDOW follows M39's implicit
  * matrix (`limit` / `offset` with a finite default, `total` before the slice,
- * `hasMore`). `echo-free`: rows carry the address and the flag, no content.
+ * `hasMore`). `echo-free`: rows carry the address and the resolved state, no
+ * content.
  *
  * 2.1.26 — the `internal` rendering of the `list_patches` catalog row (M23's
  * read-family list, `transagent-tools-list-patches`): its input is the row's
- * (`release?`, `applied?`, `limit?`, `offset?`); default `limit` 50, maximum
- * 1000, default `offset` 0, as the record states; an empty `createdAt`
+ * (`release?`, `state?`, `limit?`, `offset?`); rows are
+ * `{ path, title, release, patchKind, state, createdAt }`; default `limit` 50,
+ * maximum 1000, default `offset` 0, as the record states; an empty `createdAt`
  * answers `null`.
  */
 function buildListPatchesTool(patches: Pick<PatchService, 'listPatches'>, projectId: string | null) {
@@ -327,35 +337,46 @@ function buildListPatchesTool(patches: Pick<PatchService, 'listPatches'>, projec
       'List the patches of this specification — the set a patch series is planned from.',
       'Ordered by `created_at` ascending (ties by `path`; a patch without `created_at` comes last).',
       'Filter with `release` (a release name of this specification — only the patches filed against it)',
-      'and `applied` (`false` = not yet applied; a patch with no `applied` field counts as false).',
-      'Each row: { path, title, release, patchKind, applied, createdAt }; `release` is null for a patch',
+      'and `state` (`pending` = waiting to be applied — the queue of a series; `applied`; `rejected`).',
+      'A patch with no `state` field is read from its older `applied` field, else as pending.',
+      'Each row: { path, title, release, patchKind, state, createdAt }; `release` is null for a patch',
       'whose release is unknown. `path` is what',
       "runTransagent({ contextType: 'patch', payload: { patchPath } }) takes. Paged: `limit` / `offset`,",
-      'answered with `total` and `hasMore`. Re-list with `applied: false` after each banka — a patch the',
-      'banka found already applied is flagged by it and drops out of that list.',
+      'answered with `total` and `hasMore`. Re-list with `state: pending` after each banka — a patch the',
+      'banka applied, found already applied or rejected drops out of that list. A patch a human moved',
+      'back from rejected to pending is in the queue again, by design.',
     ].join('\n'),
     {
       release: z
         .string()
         .optional()
         .describe('Release name of this specification. Omit for every release; a name with no release returns an empty list.'),
-      applied: z.boolean().optional().describe('Narrow to applied (true) or not yet applied (false). Omit for all.'),
+      state: z.string().optional().describe('Narrow to one state: `pending`, `applied` or `rejected`. Omit for all.'),
       limit: z.number().int().positive().optional(),
       offset: z.number().int().nonnegative().optional(),
     },
     async (args) => {
+      // 2.2.47 (spec-operation `list-patches`): a state outside the domain is VALIDATION.
+      const state = args.state === undefined ? undefined : String(args.state);
+      if (state !== undefined && !(PATCH_STATES as readonly string[]).includes(state)) {
+        return toolError(
+          'VALIDATION',
+          `state must be one of ${PATCH_STATES.join(', ')}; got '${state}'`,
+          'pass `pending`, `applied` or `rejected`, or omit `state` for all',
+        );
+      }
       try {
         const rows = patches
           .listPatches({
             ...(typeof args.release === 'string' ? { release: args.release } : {}),
-            ...(typeof args.applied === 'boolean' ? { applied: args.applied } : {}),
+            ...(state !== undefined ? { state: state as PatchState } : {}),
           })
           .map((p) => ({
             path: p.path,
             title: p.title,
             release: p.release,
             patchKind: p.patchKind,
-            applied: p.applied,
+            state: p.state,
             createdAt: p.createdAt === '' ? null : p.createdAt,
           }));
         const page = paginate(

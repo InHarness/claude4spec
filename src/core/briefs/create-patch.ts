@@ -92,8 +92,12 @@ export async function writePatchFs(opts: WritePatchOpts): Promise<WritePatchResu
     patch_kind: opts.kind,
     created_at: at.toISOString(),
     created_by: opts.createdBy,
-    // 0.2.14: was `status: 'awaiting'`. Same question, same answer shape as the
-    // plan's flag — "is this already applied to the specification".
+    // 2.2.47 (M23 `m23fmt01`) — the execution state: every new patch starts
+    // `pending`, whoever files it (`c4s create-patch`, `POST /api/patches`,
+    // `create_patch` on the `internal` channel — all land here, in the server
+    // process). `applied` follows as the derived predecessor for older readers:
+    // `applied == (state == 'applied')`.
+    state: 'pending' as const,
     applied: false,
   };
   const content = matter.stringify(`# Patch — ${opts.desc}\n\n${opts.body}\n`, frontmatter);

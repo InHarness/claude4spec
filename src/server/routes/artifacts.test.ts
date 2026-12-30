@@ -19,10 +19,20 @@ import { ChatService } from '../services/chat.js';
 import { BriefService } from '../services/brief.js';
 import { PatchService } from '../services/patch.js';
 import { PlanService } from '../services/plan.js';
-import { artifactsRouter } from './artifacts.js';
+import {
+  artifactsRouter,
+  assertFrontmatterCompanions,
+  assertFrontmatterKeysAndValues,
+} from './artifacts.js';
 import { chatArtifactDescriptors } from '../services/chat-artifacts.js';
 import { errorHandler } from './errors.js';
-import { headerContractOf, systemRootId, type HeaderContract } from '../../shared/root-kinds.js';
+import {
+  fieldDomainValues,
+  headerContractOf,
+  predecessorFieldsOf,
+  systemRootId,
+  type HeaderContract,
+} from '../../shared/root-kinds.js';
 import type { ReleaseService } from '../services/release.js';
 import type { WsEmitter } from '../ws/project-emitter.js';
 import type { ArtifactFrontmatterUpdateRequest, ArtifactListItem } from '../../shared/entities.js';
@@ -881,24 +891,31 @@ describe('artifactsRouter — /api/artifacts/:kind/*', () => {
       );
     });
 
-    it('GET /api/artifacts/patch lists, filterable by ?applied=', async () => {
+    it('GET /api/artifacts/patch lists, filterable by ?state= (2.2.47; ?applied= is undeclared)', async () => {
       const all = await request(app).get('/api/artifacts/patch');
       expect(all.status).toBe(200);
       expect(all.body.data).toHaveLength(1);
       expect(all.body.data[0].frontmatter.patch_kind).toBe('drift');
+      // The resolved state rides in `frontmatter` (the file carries only `applied: false`).
+      expect(all.body.data[0].frontmatter.state).toBe('pending');
 
-      const appliedOnly = await request(app).get('/api/artifacts/patch?applied=true');
+      const appliedOnly = await request(app).get('/api/artifacts/patch?state=applied');
       expect(appliedOnly.body.data).toHaveLength(0);
 
-      const pendingOnly = await request(app).get('/api/artifacts/patch?applied=false');
+      const pendingOnly = await request(app).get('/api/artifacts/patch?state=pending');
       expect(pendingOnly.body.data).toHaveLength(1);
 
-      const bogus = await request(app).get('/api/artifacts/patch?applied=any');
+      const bogus = await request(app).get('/api/artifacts/patch?state=any');
       expect(bogus.status).toBe(400);
       expect(bogus.body.error.code).toBe('VALIDATION');
+
+      const breaking = await request(app).get('/api/artifacts/patch?applied=false');
+      expect(breaking.status).toBe(400);
+      expect(breaking.body.error.code).toBe('VALIDATION');
+      expect(breaking.body.error.message).toContain('?applied');
     });
 
-    it('[entity:list-patches] [ac:ac-list-patches-z-filtrem-brief-zwraca-w] list_patches as its record declares it: project, direct, internal/cli/rest direct (cli rendered by c4s list-patches), mcp n/a with the record\'s reason, no effects, idempotent, filters `release` / `applied` + window, code VALIDATION, rendered by transagent-tools · list_patches (internal) — created_at ascending with ties by path and undated last, the `release` filter only the patches pinned to that release, a release that does not exist an empty list rather than a refusal, an invalid applied filter VALIDATION', async () => {
+    it('[entity:list-patches] [ac:ac-list-patches-z-filtrem-brief-zwraca-w] list_patches as its record declares it: project, direct, internal/cli/rest direct (cli rendered by c4s list-patches), mcp n/a with the record\'s reason, no effects, idempotent, filters `release` / `state` + window, code VALIDATION, rendered by transagent-tools · list_patches (internal) — created_at ascending with ties by path and undated last, the `release` filter only the patches pinned to that release, a release that does not exist an empty list rather than a refusal, an invalid state filter VALIDATION', async () => {
       const op = expectPatchOperationRecord({
         nazwa: 'list_patches',
         channels: {
@@ -914,7 +931,7 @@ describe('artifactsRouter — /api/artifacts/:kind/*', () => {
         narzedzia: { internal: ['transagent-tools-list-patches'] },
       });
       expect(operationClassOf(op)).toBe('read');
-      expect(Object.keys(op.inputSchema).sort()).toEqual(['applied', 'limit', 'offset', 'release']);
+      expect(Object.keys(op.inputSchema).sort()).toEqual(['limit', 'offset', 'release', 'state']);
 
       // The order: created_at ascending, ties by path, a patch without created_at last.
       const fm = (created_at?: string) => ({
@@ -962,7 +979,7 @@ describe('artifactsRouter — /api/artifacts/:kind/*', () => {
       expect(legacyBrief.status).toBe(400);
       expect(legacyBrief.body.error.code).toBe('VALIDATION');
 
-      const bogus = await request(app).get('/api/artifacts/patch?applied=maybe');
+      const bogus = await request(app).get('/api/artifacts/patch?state=maybe');
       expect(bogus.status).toBe(400);
       expect(bogus.body.error.code).toBe('VALIDATION');
     });
@@ -974,18 +991,20 @@ describe('artifactsRouter — /api/artifacts/:kind/*', () => {
       expect(res.body.data.title).toBeUndefined();
     });
 
-    it('PATCH .../frontmatter accepts `applied` and rejects a non-boolean', async () => {
-      const ok = await request(app)
+    it('[section:7kzxldee] PATCH .../frontmatter refuses `applied` (the predecessor of `state`) with IMMUTABLE_FIELD and a `state` outside its domain with INVALID_FIELD_VALUE', async () => {
+      const predecessor = await request(app)
         .patch('/api/artifacts/patch/v1-to-v2-drift.md/frontmatter')
         .send({ frontmatter: { applied: true } });
-      expect(ok.status).toBe(200);
-      expect(ok.body.data.frontmatter.applied).toBe(true);
+      expect(predecessor.status).toBe(400);
+      expect(predecessor.body.error.code).toBe('IMMUTABLE_FIELD');
+      expect(predecessor.body.error.message).toContain('applied');
 
       const badValue = await request(app)
         .patch('/api/artifacts/patch/v1-to-v2-drift.md/frontmatter')
-        .send({ frontmatter: { applied: 'completed' } });
+        .send({ frontmatter: { state: 'completed' } });
       expect(badValue.status).toBe(400);
-      expect(badValue.body.error.code).toBe('VALIDATION');
+      expect(badValue.body.error.code).toBe('INVALID_FIELD_VALUE');
+      expect(badValue.body.error.message).toContain('"completed"');
     });
 
     // 0.2.14: `status` is an UNKNOWN field now — a pre-0.2.14 patch reads as
@@ -1005,16 +1024,16 @@ describe('artifactsRouter — /api/artifacts/:kind/*', () => {
         '# Patch — legacy\n',
       );
 
-      const pending = await request(app).get('/api/artifacts/patch?applied=false');
+      const pending = await request(app).get('/api/artifacts/patch?state=pending');
       expect(pending.body.data.map((d: { path: string }) => d.path)).toContain('legacy.md');
 
-      const flipped = await request(app)
-        .patch('/api/artifacts/patch/legacy.md/frontmatter')
-        .send({ frontmatter: { applied: true } });
-      expect(flipped.status).toBe(200);
+      // 2.2.47: `applied` is the predecessor of `state`, no longer mutable
+      // through the route; the state operation writes it, derived, and merges.
+      await patches.setPatchState({ path: 'legacy.md', state: 'applied', changedBy: 'user' });
+      const flipped = await patches.getPatch('legacy.md', { full: true });
       // gray-matter pass-through: the unknown key is not migrated away.
-      expect(flipped.body.data.frontmatter.status).toBe('completed');
-      expect(flipped.body.data.frontmatter.applied).toBe(true);
+      expect(flipped.frontmatter.status).toBe('completed');
+      expect(flipped.frontmatter.applied).toBe(true);
     });
 
     it('[0.2.86] PUT .../content cannot flip `applied` — only PATCH .../frontmatter may', async () => {
@@ -1076,6 +1095,82 @@ describe('artifactsRouter — /api/artifacts/:kind/*', () => {
       // The literal `all` of a flag toggle is a validation error, not "all".
       expect((await request(app).get('/api/artifacts/plan?applied=all')).status).toBe(400);
       expect((await request(app).get('/api/artifacts/brief?implemented=all')).status).toBe(400);
+    });
+
+    /**
+     * 2.2.47 (brief §1.3, endpoint `GET /api/artifacts/:kind`) — the filter's
+     * parameter is named after the field the kind's header contract marks as
+     * the execution state, takes that field's domain and compares the RESOLVED
+     * value; the rows carry it in `frontmatter` with the file and `hash` as they
+     * are. A parameter the kind does not declare is a 400 — `?applied=` on patch
+     * included.
+     */
+    it('[ac:ac-lista-artefaktow-filtruje-po-polu-ozn] the list filters on the execution-state field with a parameter of that field\'s name: ?implemented (brief), ?applied (plan), ?state (patch); an undeclared one is 400', async () => {
+      const paths = (res: request.Response) => (res.body.data as ArtifactListItem[]).map((r) => r.path).sort();
+
+      // brief — `implemented`, boolean, default false: a file without the key resolves to false.
+      await writeArtifact('brief', 'b-done.md', { type: 'brief', from_release: 'v1', to_release: 'v2', implemented: true }, '# Brief\n');
+      await writeArtifact('brief', 'b-bare.md', { type: 'brief', from_release: 'v2', to_release: 'v3' }, '# Brief\n');
+      const briefDone = await request(app).get('/api/artifacts/brief?implemented=true');
+      expect(briefDone.status).toBe(200);
+      expect(paths(briefDone)).toEqual(['b-done.md']);
+      const briefPending = await request(app).get('/api/artifacts/brief?implemented=false');
+      expect(paths(briefPending)).toEqual(['b-bare.md']);
+      expect((briefPending.body.data as ArtifactListItem[])[0]!.frontmatter.implemented).toBe(false);
+      expect((await request(app).get('/api/artifacts/brief?implemented=yes')).status).toBe(400);
+
+      // plan — `applied`, boolean, default false.
+      const appliedPlan = (await plans.create({ title: 'Applied', content: '## Step\n\nx\n', changedBy: 'agent' })).planPath;
+      const openPlan = (await plans.create({ title: 'Open', content: '## Step\n\nx\n', changedBy: 'agent' })).planPath;
+      await plans.updateFrontmatter({ path: appliedPlan, patch: { applied: true }, changedBy: 'user', threadId: null });
+      const planApplied = await request(app).get('/api/artifacts/plan?applied=true');
+      expect(planApplied.status).toBe(200);
+      expect(paths(planApplied)).toEqual([appliedPlan]);
+      expect(planApplied.body.total).toBe(1);
+      const planOpen = await request(app).get('/api/artifacts/plan?applied=false');
+      expect(paths(planOpen)).toEqual([openPlan]);
+      expect((planOpen.body.data as ArtifactListItem[])[0]!.frontmatter.applied).toBe(false);
+
+      // patch — `state`, compared RESOLVED: the predecessor `applied` counts
+      // when `state` is absent, and wins when it disagrees with it.
+      const pfm = (extra: Record<string, unknown>) => ({
+        type: 'patch',
+        release: 'v2',
+        patch_kind: 'drift',
+        created_at: '2026-01-02T00:00:00.000Z',
+        ...extra,
+      });
+      await writeArtifact('patch', 'p-bare.md', pfm({}), '# Patch\n');
+      await writeArtifact('patch', 'p-legacy-applied.md', pfm({ applied: true }), '# Patch\n');
+      await writeArtifact('patch', 'p-applied.md', pfm({ state: 'applied', applied: true }), '# Patch\n');
+      await writeArtifact('patch', 'p-disagree.md', pfm({ state: 'pending', applied: true }), '# Patch\n');
+      await writeArtifact('patch', 'p-rejected.md', pfm({ state: 'rejected', applied: false, rejected_reason: 'no' }), '# Patch\n');
+      await writeArtifact('patch', 'p-out-of-domain.md', pfm({ state: 'completed' }), '# Patch\n');
+      const patchApplied = await request(app).get('/api/artifacts/patch?state=applied');
+      expect(patchApplied.status).toBe(200);
+      expect(paths(patchApplied)).toEqual(['p-applied.md', 'p-disagree.md', 'p-legacy-applied.md']);
+      for (const row of patchApplied.body.data as ArtifactListItem[]) expect(row.frontmatter.state, row.path).toBe('applied');
+      expect(paths(await request(app).get('/api/artifacts/patch?state=pending'))).toEqual(['p-bare.md', 'p-out-of-domain.md']);
+      expect(paths(await request(app).get('/api/artifacts/patch?state=rejected'))).toEqual(['p-rejected.md']);
+      // The file itself is untouched: the resolved value lives only in the answer.
+      const onDisk = matter(await fs.readFile(path.join(cwd, patchesDir, 'p-legacy-applied.md'), 'utf-8')).data;
+      expect(onDisk.state).toBeUndefined();
+      // The detail route carries the resolved state too.
+      expect((await request(app).get('/api/artifacts/patch/p-disagree.md')).body.data.frontmatter.state).toBe('applied');
+
+      // An undeclared parameter for the kind: 400, `?applied=` on patch included (breaking).
+      for (const url of [
+        '/api/artifacts/patch?applied=true',
+        '/api/artifacts/brief?applied=true',
+        '/api/artifacts/brief?state=pending',
+        '/api/artifacts/plan?implemented=true',
+        '/api/artifacts/plan?state=applied',
+        '/api/artifacts/patch?implemented=false',
+      ]) {
+        const res = await request(app).get(url);
+        expect(res.status, url).toBe(400);
+        expect(res.body.error.code, url).toBe('VALIDATION');
+      }
     });
 
     it('[ac:ac-trasa-listy-artefaktow-odrzuca-kodem-2] rejects with 400 `search` for a kind that does not declare it', async () => {
@@ -1342,8 +1437,8 @@ describe('artifactsRouter — /api/artifacts/:kind/*', () => {
 
     type Row = { context_type: string; patch_path: string | null };
     const row = (id: string): Row => db.prepare('SELECT context_type, patch_path FROM chat_thread WHERE id = ?').get(id) as Row;
-    const writePatch = (p: string, applied: boolean) =>
-      writeArtifact('patch', p, { type: 'patch', release: 'v2', patch_kind: 'drift', created_at: '2026-01-02T00:00:00.000Z', created_by: 'agent', applied }, '# Patch — drift\n');
+    const writePatch = (p: string, applied: boolean, extra: Record<string, unknown> = {}) =>
+      writeArtifact('patch', p, { type: 'patch', release: 'v2', patch_kind: 'drift', created_at: '2026-01-02T00:00:00.000Z', created_by: 'agent', applied, ...extra }, '# Patch — drift\n');
     const agentPatch = (patchPath: string) => runAgent({ ...PEER, message: 'Wdroz patch', contextType: 'patch', patchPath });
 
     it('[ac:ac-c4s-agent-msg-ct-patch-patch-path-zwr] returns the threadId of a thread that appears on the patch\'s thread list', async () => {
@@ -1358,10 +1453,18 @@ describe('artifactsRouter — /api/artifacts/:kind/*', () => {
       expect(asks).toEqual([result.threadId]);
     });
 
-    it('[ac:ac-patch-na-patchu-z-applied-true-zaklad] founds a thread on a patch with applied: true — no refusal', async () => {
-      await writePatch('done.md', true);
+    it('[ac:ac-patch-na-patchu-z-applied-true-zaklad] P-U7: founds a thread on a patch in state applied — no refusal', async () => {
+      await writePatch('done.md', true, { state: 'applied' });
       const result = await agentPatch('done.md');
       expect(row(result.threadId)).toEqual({ context_type: 'patch', patch_path: 'done.md' });
+      expect(asks).toEqual([result.threadId]);
+    });
+
+    it('[ac:ac-agent-patch-na-patchu-w-stanie-reject] P-AG1: founds a thread on a patch in state rejected — no refusal', async () => {
+      await writePatch('refused.md', false, { state: 'rejected', rejected_reason: 'contradicts M10' });
+      const result = await agentPatch('refused.md');
+      expect(result.threadId).toEqual(expect.any(String));
+      expect(row(result.threadId)).toEqual({ context_type: 'patch', patch_path: 'refused.md' });
       expect(asks).toEqual([result.threadId]);
     });
 
@@ -1438,10 +1541,13 @@ describe('artifactsRouter — /api/artifacts/:kind/*', () => {
       planPath = (await plans.create({ title: 'Merge Plan', content: '## Step\n\noriginal\n', changedBy: 'agent' })).planPath;
     });
 
-    it('[entity:patch-api-artifacts-kind-path-frontmatter] [ac:ac-patch-api-artifacts-kind-path-frontma] PATCH /api/artifacts/:kind/:path/frontmatter — the mutable keys of the kind (brief: implemented; plan: title, applied; patch: applied) answer 200 with the write payload, any other key 400 IMMUTABLE_FIELD naming it, an unknown path 404; the route takes no expectedHash; for every kind the write adds no file_version row and leaves the body bytes as they were', async () => {
+    it('[entity:patch-api-artifacts-kind-path-frontmatter] [ac:ac-patch-api-artifacts-kind-path-frontma] PATCH /api/artifacts/:kind/:path/frontmatter — the mutable keys of the kind (brief: implemented; plan: title, applied) answer 200 with the write payload, any other key 400 IMMUTABLE_FIELD naming it (patch: the predecessor `applied` too), an unknown path 404; the route takes no expectedHash; for every kind the write adds no file_version row and leaves the body bytes as they were', async () => {
       const cases = [
         { kind: 'brief', dir: briefsDir, file: BRIEF_FILE, ok: { implemented: true }, bad: 'from_release' },
-        { kind: 'patch', dir: patchesDir, file: PATCH_FILE, ok: { applied: true }, bad: 'created_by' },
+        // 2.2.47: patch `applied` is the predecessor of `state` — not mutable.
+        // (The accepted patch `state` write, with its derived predecessor, is
+        // the write path's: K7/K8.)
+        { kind: 'patch', dir: patchesDir, file: PATCH_FILE, ok: null, bad: 'applied' },
         { kind: 'plan', dir: plansDir, file: () => planPath, ok: { title: 'Renamed', applied: true }, bad: 'created_at' },
       ] as const;
       for (const c of cases) {
@@ -1452,20 +1558,23 @@ describe('artifactsRouter — /api/artifacts/:kind/*', () => {
         const rootId = systemRootId(c.kind === 'brief' ? 'briefs' : c.kind === 'patch' ? 'patches' : 'plans');
         const versionsBefore = pageVersions.listVersions(file, rootId);
 
-        // A stale `expectedHash` beside the frontmatter is not a guard of this route.
-        const ok = await request(app).patch(url).send({ frontmatter: c.ok, expectedHash: 'stale' });
-        expect(ok.status, c.kind).toBe(200);
-        const after = await read(c.dir, file);
-        expect(ok.body.data, c.kind).toEqual({
-          path: file,
-          frontmatter: { ...before.data, ...c.ok },
-          hash: sha256(after),
-        });
-        // Only the sent keys changed; the body is the file's, byte for byte.
-        expect(matter(after).data, c.kind).toEqual({ ...before.data, ...c.ok });
-        expect(fileBodyOf(after), c.kind).toBe(fileBodyOf(beforeBytes));
-        // 2.1.102 (M36 `w0gma02l`) — no entry in the artifact's version history, for every kind.
-        expect(pageVersions.listVersions(file, rootId), c.kind).toEqual(versionsBefore);
+        let after = beforeBytes;
+        if (c.ok) {
+          // A stale `expectedHash` beside the frontmatter is not a guard of this route.
+          const ok = await request(app).patch(url).send({ frontmatter: c.ok, expectedHash: 'stale' });
+          expect(ok.status, c.kind).toBe(200);
+          after = await read(c.dir, file);
+          expect(ok.body.data, c.kind).toEqual({
+            path: file,
+            frontmatter: { ...before.data, ...c.ok },
+            hash: sha256(after),
+          });
+          // Only the sent keys changed; the body is the file's, byte for byte.
+          expect(matter(after).data, c.kind).toEqual({ ...before.data, ...c.ok });
+          expect(fileBodyOf(after), c.kind).toBe(fileBodyOf(beforeBytes));
+          // 2.1.102 (M36 `w0gma02l`) — no entry in the artifact's version history, for every kind.
+          expect(pageVersions.listVersions(file, rootId), c.kind).toEqual(versionsBefore);
+        }
 
         const refused = await request(app).patch(url).send({ frontmatter: { [c.bad]: 'x' } });
         expect(refused.status, c.kind).toBe(400);
@@ -1475,7 +1584,10 @@ describe('artifactsRouter — /api/artifacts/:kind/*', () => {
         expect(await read(c.dir, file), c.kind).toBe(after);
         expect(pageVersions.listVersions(file, rootId), c.kind).toEqual(versionsBefore);
 
-        const missing = await request(app).patch(`/api/artifacts/${c.kind}/no-such.md/frontmatter`).send({ frontmatter: c.ok });
+        // An unknown path is 404 — for patch, with a write the guard admits
+        // and whose companion check reads the (missing) file.
+        const missingBody = c.ok ?? { state: 'rejected', rejected_reason: 'superseded' };
+        const missing = await request(app).patch(`/api/artifacts/${c.kind}/no-such.md/frontmatter`).send({ frontmatter: missingBody });
         expect(missing.status, c.kind).toBe(404);
         expect(missing.body.error.code, c.kind).toMatch(/_NOT_FOUND$/);
       }
@@ -1520,12 +1632,14 @@ describe('artifactsRouter — /api/artifacts/:kind/*', () => {
       // Patch: the save is queued first, the flag reads the file the save left.
       const p = await patches.getPatch(PATCH_FILE, { full: true });
       await Promise.all([
-        patches.updateContent({ path: PATCH_FILE, content: matter.stringify('# Patch — edited by the user\n', p.frontmatter), expectedHash: p.hash }),
-        patches.updateFrontmatter({ path: PATCH_FILE, applied: true }),
+        // 2.2.47: the detail's `frontmatter` carries the RESOLVED state; a save
+        // recomposes the file from the header as stored, i.e. from `content`.
+        patches.updateContent({ path: PATCH_FILE, content: matter.stringify('# Patch — edited by the user\n', matter(p.content).data), expectedHash: p.hash }),
+        patches.setPatchState({ path: PATCH_FILE, state: 'applied', changedBy: 'user' }),
       ]);
       let onDisk = matter(await read(patchesDir, PATCH_FILE));
       expect(onDisk.content).toContain('edited by the user');
-      expect(onDisk.data).toEqual({ ...PATCH_FM, applied: true });
+      expect(onDisk.data).toEqual({ ...PATCH_FM, state: 'applied', applied: true });
 
       // Brief: the same race.
       const b = await briefs.getBrief(BRIEF_FILE, { full: true });
@@ -1551,8 +1665,8 @@ describe('artifactsRouter — /api/artifacts/:kind/*', () => {
       // before it — refused (409), and the flag stays written.
       const stale = await patches.getPatch(PATCH_FILE, { full: true });
       const results = await Promise.allSettled([
-        patches.updateFrontmatter({ path: PATCH_FILE, applied: false }),
-        patches.updateContent({ path: PATCH_FILE, content: matter.stringify('# Patch — late save\n', stale.frontmatter), expectedHash: stale.hash }),
+        patches.setPatchState({ path: PATCH_FILE, state: 'pending', changedBy: 'user' }),
+        patches.updateContent({ path: PATCH_FILE, content: matter.stringify('# Patch — late save\n', matter(stale.content).data), expectedHash: stale.hash }),
       ]);
       expect(results[0].status).toBe('fulfilled');
       expect(results[1]).toMatchObject({ status: 'rejected', reason: { code: 'PATCH_CONFLICT' } });
@@ -1568,23 +1682,27 @@ describe('artifactsRouter — /api/artifacts/:kind/*', () => {
       ]);
       expect(matter(await read(plansDir, planPath)).data).toMatchObject({ title: 'Both survive', applied: true });
 
-      await Promise.all([
-        request(app).patch(`/api/artifacts/patch/${PATCH_FILE}/frontmatter`).send({ frontmatter: { applied: true } }),
-        request(app).patch(`/api/artifacts/patch/${PATCH_FILE}/frontmatter`).send({ frontmatter: { applied: true } }),
+      // 2.2.47: patch `applied` is no longer mutable through the route (it is
+      // the predecessor of `state`); the state operation keeps the lock, and the
+      // second of two equal transitions is a repeat.
+      const both = await Promise.all([
+        patches.setPatchState({ path: PATCH_FILE, state: 'applied', changedBy: 'agent' }),
+        patches.setPatchState({ path: PATCH_FILE, state: 'applied', changedBy: 'agent' }),
       ]);
-      expect(matter(await read(patchesDir, PATCH_FILE)).data).toEqual({ ...PATCH_FM, applied: true });
+      expect(both.map((r) => r.changed)).toEqual([true, false]);
+      expect(matter(await read(patchesDir, PATCH_FILE)).data).toEqual({ ...PATCH_FM, state: 'applied', applied: true });
     });
 
     it('[section:m23mcp01] [section:m23edg01] mark_patch_applied racing the user\'s content save: no expectedHash, no refusal, and the user\'s edit survives — the write merges only `applied` under the per-path lock', async () => {
       const p = await patches.getPatch(PATCH_FILE, { full: true });
       const [, marked] = await Promise.all([
-        patches.updateContent({ path: PATCH_FILE, content: matter.stringify('# Patch — the user\'s concurrent edit\n', p.frontmatter), expectedHash: p.hash }),
-        patches.markApplied({ path: PATCH_FILE, applied: true }),
+        patches.updateContent({ path: PATCH_FILE, content: matter.stringify('# Patch — the user\'s concurrent edit\n', matter(p.content).data), expectedHash: p.hash }),
+        patches.setPatchState({ path: PATCH_FILE, state: 'applied', changedBy: 'agent' }),
       ]);
-      expect(marked).toEqual({ path: PATCH_FILE, applied: true });
+      expect(marked).toEqual({ state: 'applied', changed: true });
       const onDisk = matter(await read(patchesDir, PATCH_FILE));
       expect(onDisk.content).toContain("the user's concurrent edit");
-      expect(onDisk.data).toEqual({ ...PATCH_FM, applied: true });
+      expect(onDisk.data).toEqual({ ...PATCH_FM, state: 'applied', applied: true });
       // 2.1.102 (M36 `w0gma02l`): the save is on the patch's version axis; the
       // flag alone, a header-only change, adds no entry.
       const rows = pageVersions.listVersions(PATCH_FILE, systemRootId('patches'));
@@ -1636,8 +1754,13 @@ describe('artifactsRouter — /api/artifacts/:kind/*', () => {
         const versionsBefore = pageVersions.listVersions(file, rootId);
         const bodyBefore = fileBodyOf(await read(dir, file));
 
-        for (const key of contract.mutable) {
-          const value = key === 'title' ? 'Declared title' : true;
+        // 2.2.47: the value comes from the field's declared domain; a field
+        // without one takes any string. Patch `state` / `rejected_reason` writes
+        // land through the write path (derived predecessor, companion removal —
+        // K7/K8), so the accepted patch write is asserted there, not here.
+        const accepted = d.rootKind === 'patches' ? [] : contract.mutable;
+        for (const key of accepted) {
+          const value = fieldDomainValues(contract, key)?.[0] ?? 'Declared title';
           const res = await request(app).patch(url).send({ frontmatter: { [key]: value } });
           expect(res.status, `${d.rootKind}.${key}`).toBe(200);
           expect(res.body.data.frontmatter[key], `${d.rootKind}.${key}`).toEqual(value);
@@ -1646,7 +1769,8 @@ describe('artifactsRouter — /api/artifacts/:kind/*', () => {
         expect(fileBodyOf(await read(dir, file)), d.rootKind).toBe(bodyBefore);
         expect(pageVersions.listVersions(file, rootId), d.rootKind).toEqual(versionsBefore);
 
-        for (const key of [...contract.immutable, 'not_a_declared_key']) {
+        // A predecessor (patch `applied`) is not mutable either: IMMUTABLE_FIELD.
+        for (const key of [...contract.immutable, ...predecessorFieldsOf(contract), 'not_a_declared_key']) {
           const res = await request(app).patch(url).send({ frontmatter: { [key]: 'x' } });
           expect(res.status, `${d.rootKind}.${key}`).toBe(400);
           expect(res.body.error.code, `${d.rootKind}.${key}`).toBe('IMMUTABLE_FIELD');
@@ -1680,6 +1804,254 @@ describe('artifactsRouter — /api/artifacts/:kind/*', () => {
       // Restored: title is mutable again.
       const restored = await request(app).patch(url).send({ frontmatter: { title: 'Mutable again' } });
       expect(restored.status).toBe(200);
+    });
+  });
+
+  /**
+   * 2.2.47 (M36 `7kzxldee`, brief §1.3 write validation) — the guard validates
+   * values from the kind's header contract: a domain, the companion rule on the
+   * merged state, and the predecessor as an immutable key.
+   */
+  describe('frontmatter values against the kind contract (2.2.47)', () => {
+    const PATCH_FILE = 'v1-to-v2-drift.md';
+    const BRIEF_FILE = 'v1-to-v2.md';
+    const PATCH_FM = {
+      type: 'patch',
+      release: 'v2',
+      patch_kind: 'drift',
+      created_at: '2026-01-02T00:00:00.000Z',
+      created_by: 'implementer',
+      applied: false,
+    };
+    let planPath: string;
+    const read = (dir: string, rel: string) => fs.readFile(path.join(cwd, dir, rel), 'utf-8');
+    const patchUrl = `/api/artifacts/patch/${PATCH_FILE}/frontmatter`;
+
+    beforeEach(async () => {
+      await writeArtifact(
+        'brief',
+        BRIEF_FILE,
+        { type: 'brief', origin: { spec: 'spec-a', from: 'v1', to: 'v2' }, generated_at: '2026-01-01T00:00:00.000Z', implemented: false },
+        '# Brief\n',
+      );
+      await writeArtifact('patch', PATCH_FILE, PATCH_FM, '# Patch — drift\n');
+      planPath = (await plans.create({ title: 'Valued', content: '## Step\n\nx\n', changedBy: 'agent' })).planPath;
+    });
+
+    it('[ac:ac-pole-zmienne-bez-dziedziny-np-title-p] a mutable field without a domain (plan `title`) accepts any string', async () => {
+      const url = `/api/artifacts/plan/${planPath}/frontmatter`;
+      for (const title of ['Plain', 'yes', '123', 'true', 'Zażółć gęślą jaźń — "quoted": [x]']) {
+        const res = await request(app).patch(url).send({ frontmatter: { title } });
+        expect(res.status, title).toBe(200);
+        expect(res.body.data.frontmatter.title, title).toBe(title);
+        expect(matter(await read(plansDir, planPath)).data.title, title).toBe(title);
+      }
+    });
+
+    it('[ac:ac-zapis-wartosci-spoza-dziedziny-pola-z] a value outside the mutable field\'s domain is 400 INVALID_FIELD_VALUE naming the field and the value, for every kind, and the file stays as it was', async () => {
+      const cases = [
+        { url: `/api/artifacts/brief/${BRIEF_FILE}/frontmatter`, dir: briefsDir, file: BRIEF_FILE, field: 'implemented', value: 'true' },
+        { url: patchUrl, dir: patchesDir, file: PATCH_FILE, field: 'state', value: 'done' },
+        { url: `/api/artifacts/plan/${planPath}/frontmatter`, dir: plansDir, file: planPath, field: 'applied', value: 1 },
+      ];
+      for (const c of cases) {
+        const before = await read(c.dir, c.file);
+        const res = await request(app).patch(c.url).send({ frontmatter: { [c.field]: c.value } });
+        expect(res.status, c.field).toBe(400);
+        expect(res.body.error.code, c.field).toBe('INVALID_FIELD_VALUE');
+        expect(res.body.error.message, c.field).toContain(c.field);
+        expect(res.body.error.message, c.field).toContain(JSON.stringify(c.value));
+        expect(await read(c.dir, c.file), c.field).toBe(before);
+      }
+    });
+
+    it('[ac:ac-zapis-applied-yes-w-planie-trasa-fron] writing `applied: "yes"` to a plan through the frontmatter route is 400 INVALID_FIELD_VALUE', async () => {
+      const url = `/api/artifacts/plan/${planPath}/frontmatter`;
+      const before = await read(plansDir, planPath);
+      const res = await request(app).patch(url).send({ frontmatter: { applied: 'yes' } });
+      expect(res.status).toBe(400);
+      expect(res.body.error.code).toBe('INVALID_FIELD_VALUE');
+      expect(res.body.error.message).toContain('applied');
+      expect(res.body.error.message).toContain('"yes"');
+      expect(await read(plansDir, planPath)).toBe(before);
+    });
+
+    it('[ac:ac-zapis-wartosci-ktora-wymaga-pola-towa] a value requiring a companion field sent without it, or with it empty after trim, is 400 INVALID_FIELD_VALUE', async () => {
+      const before = await read(patchesDir, PATCH_FILE);
+      for (const frontmatter of [
+        { state: 'rejected' },
+        { state: 'rejected', rejected_reason: '' },
+        { state: 'rejected', rejected_reason: '   \n\t' },
+      ]) {
+        const res = await request(app).patch(patchUrl).send({ frontmatter });
+        expect(res.status, JSON.stringify(frontmatter)).toBe(400);
+        expect(res.body.error.code, JSON.stringify(frontmatter)).toBe('INVALID_FIELD_VALUE');
+        expect(res.body.error.message).toContain('rejected_reason');
+        expect(res.body.error.message).toContain('state');
+      }
+      expect(await read(patchesDir, PATCH_FILE)).toBe(before);
+    });
+
+    it('[ac:ac-pole-towarzyszace-przeslane-przy-wart] a companion field sent with a value that does not require it is 400 INVALID_FIELD_VALUE — sent beside that value, or alone over a file whose state does not require it', async () => {
+      const before = await read(patchesDir, PATCH_FILE);
+      for (const frontmatter of [
+        { state: 'pending', rejected_reason: 'superseded' },
+        { state: 'applied', rejected_reason: 'superseded' },
+        // Alone: the merged state is the file's (pending), which needs no reason.
+        { rejected_reason: 'superseded' },
+      ]) {
+        const res = await request(app).patch(patchUrl).send({ frontmatter });
+        expect(res.status, JSON.stringify(frontmatter)).toBe(400);
+        expect(res.body.error.code, JSON.stringify(frontmatter)).toBe('INVALID_FIELD_VALUE');
+        expect(res.body.error.message).toContain('rejected_reason');
+        expect(res.body.error.message).toContain('"superseded"');
+      }
+      expect(await read(patchesDir, PATCH_FILE)).toBe(before);
+    });
+
+    it('[section:7kzxldee] the predecessor (patch `applied`) is not mutable: 400 IMMUTABLE_FIELD naming it, even beside a valid `state`', async () => {
+      for (const frontmatter of [{ applied: true }, { state: 'applied', applied: true }]) {
+        const res = await request(app).patch(patchUrl).send({ frontmatter });
+        expect(res.status, JSON.stringify(frontmatter)).toBe(400);
+        expect(res.body.error.code, JSON.stringify(frontmatter)).toBe('IMMUTABLE_FIELD');
+        expect(res.body.error.message).toContain('applied');
+      }
+    });
+
+    it('[section:7kzxldee] the companion rule runs on the merged state with the predecessor resolved first: `rejected_reason` alone passes over a rejected file and is refused otherwise', () => {
+      const contract = headerContractOf('patches')!;
+      const reasonOnly = { rejected_reason: 'superseded by v3' };
+      // The file is already rejected (and carries the matching predecessor): the reason alone passes.
+      expect(() =>
+        assertFrontmatterCompanions(contract, reasonOnly, { ...PATCH_FM, state: 'rejected', applied: false, rejected_reason: 'old' }),
+      ).not.toThrow();
+      // Refused over a pending file, an applied file and a legacy file whose
+      // predecessor alone says applied.
+      for (const header of [
+        { ...PATCH_FM },
+        { ...PATCH_FM, state: 'applied', applied: true },
+        { ...PATCH_FM, applied: true },
+        // A predecessor that disagrees with the field wins the resolution: applied, not rejected.
+        { ...PATCH_FM, state: 'rejected', applied: true, rejected_reason: 'old' },
+      ]) {
+        let code: unknown;
+        try {
+          assertFrontmatterCompanions(contract, reasonOnly, header);
+        } catch (err) {
+          code = (err as { code?: unknown }).code;
+        }
+        expect(code, JSON.stringify(header)).toBe('INVALID_FIELD_VALUE');
+      }
+      // `state: rejected` sent over a file that already carries a reason: the merged state has it.
+      expect(() =>
+        assertFrontmatterCompanions(contract, { state: 'rejected' }, { ...PATCH_FM, rejected_reason: 'kept' }),
+      ).not.toThrow();
+      // A write that touches neither the field nor its companion is not checked.
+      expect(() => assertFrontmatterCompanions(contract, {}, { ...PATCH_FM, state: 'rejected' })).not.toThrow();
+      // Domain and key checks need no file: a valid `state` passes them.
+      expect(() => assertFrontmatterKeysAndValues(contract, { state: 'rejected', rejected_reason: 'x' })).not.toThrow();
+    });
+
+    const versionCount = async () => {
+      const res = await request(app).get(`/api/artifacts/patch/${PATCH_FILE}/versions`);
+      expect(res.status).toBe(200);
+      return (res.body.data as unknown[]).length;
+    };
+    const bodyOf = (content: string) => content.slice(content.indexOf('# Patch'));
+
+    it('[ac:ac-zapis-pola-z-poprzednikiem-zapisuje-w] writing `state` also writes its predecessor `applied`, derived through the reverse mapping (applied == (state == applied)), in the same header-only write', async () => {
+      const versionsBefore = await versionCount();
+      const bodyBefore = bodyOf(await read(patchesDir, PATCH_FILE));
+      for (const [state, applied, extra] of [
+        ['applied', true, {}],
+        ['pending', false, {}],
+        ['rejected', false, { rejected_reason: 'superseded by v3' }],
+        ['applied', true, {}],
+      ] as const) {
+        const res = await request(app).patch(patchUrl).send({ frontmatter: { state, ...extra } });
+        expect(res.status, state).toBe(200);
+        const fm = matter(await read(patchesDir, PATCH_FILE)).data;
+        expect(fm.state, state).toBe(state);
+        expect(fm.applied, state).toBe(applied);
+        expect(res.body.data.frontmatter.applied, state).toBe(applied);
+        // The rest of the header is the file's.
+        expect(fm.release).toBe('v2');
+        expect(fm.patch_kind).toBe('drift');
+      }
+      // A header-only write: the body bytes are untouched and no version is added.
+      expect(bodyOf(await read(patchesDir, PATCH_FILE))).toBe(bodyBefore);
+      expect(await versionCount()).toBe(versionsBefore);
+    });
+
+    it('[ac:ac-zapis-wartosci-innej-niz-wymagajaca-p] writing a value that needs no companion removes the companion from the file; `rejected` with a reason keeps it', async () => {
+      const reject = await request(app)
+        .patch(patchUrl)
+        .send({ frontmatter: { state: 'rejected', rejected_reason: 'superseded by v3' } });
+      expect(reject.status).toBe(200);
+      expect(matter(await read(patchesDir, PATCH_FILE)).data.rejected_reason).toBe('superseded by v3');
+      // `rejected` again with a new reason keeps (replaces) it.
+      const again = await request(app).patch(patchUrl).send({ frontmatter: { state: 'rejected', rejected_reason: 'obsolete' } });
+      expect(again.status).toBe(200);
+      let fm = matter(await read(patchesDir, PATCH_FILE)).data;
+      expect(fm.state).toBe('rejected');
+      expect(fm.rejected_reason).toBe('obsolete');
+
+      for (const state of ['pending', 'applied'] as const) {
+        // Back to rejected with a reason, then the value that needs none.
+        await request(app).patch(patchUrl).send({ frontmatter: { state: 'rejected', rejected_reason: 'r' } }).expect(200);
+        const res = await request(app).patch(patchUrl).send({ frontmatter: { state } });
+        expect(res.status, state).toBe(200);
+        fm = matter(await read(patchesDir, PATCH_FILE)).data;
+        expect(fm.state, state).toBe(state);
+        expect(Object.prototype.hasOwnProperty.call(fm, 'rejected_reason'), state).toBe(false);
+        expect(res.body.data.frontmatter.rejected_reason, state).toBeUndefined();
+      }
+    });
+
+    it('[ac:ac-czlowiek-przestawia-patch-ze-stanu-re] P-H1: a human moves a rejected patch back to pending through PATCH /api/artifacts/patch/:path/frontmatter — state: pending, applied: false, no rejected_reason, and the patch is back in the pending list', async () => {
+      await request(app)
+        .patch(patchUrl)
+        .send({ frontmatter: { state: 'rejected', rejected_reason: 'superseded by v3' } })
+        .expect(200);
+      expect(matter(await read(patchesDir, PATCH_FILE)).data.state).toBe('rejected');
+      const listed = async (state: string) =>
+        ((await request(app).get(`/api/artifacts/patch?state=${state}`)).body.data as ArtifactListItem[]).map((i) => i.path);
+      expect(await listed('rejected')).toContain(PATCH_FILE);
+      expect(await listed('pending')).not.toContain(PATCH_FILE);
+
+      // rejected → pending: allowed to a human (the agent channel has no such move).
+      const res = await request(app).patch(patchUrl).send({ frontmatter: { state: 'pending' } });
+      expect(res.status).toBe(200);
+      const fm = matter(await read(patchesDir, PATCH_FILE)).data;
+      expect(fm.state).toBe('pending');
+      expect(fm.applied).toBe(false);
+      expect(Object.prototype.hasOwnProperty.call(fm, 'rejected_reason')).toBe(false);
+      expect(res.body.data.frontmatter.state).toBe('pending');
+      expect(res.body.data.frontmatter.applied).toBe(false);
+      expect(res.body.data.frontmatter.rejected_reason).toBeUndefined();
+      // Back in the queue.
+      expect(await listed('pending')).toContain(PATCH_FILE);
+      expect(await listed('rejected')).not.toContain(PATCH_FILE);
+    });
+
+    it('[ac:ac-get-api-artifacts-patch-state-rejecte] P-L3: GET /api/artifacts/patch?state=rejected returns only rejected patches, each carrying state and rejected_reason in frontmatter; an omitted filter returns them all', async () => {
+      const pfm = (name: string, extra: Record<string, unknown>) => ({ ...PATCH_FM, created_at: `2026-01-0${name}T00:00:00.000Z`, ...extra });
+      await writeArtifact('patch', 'r-one.md', pfm('3', { state: 'rejected', applied: false, rejected_reason: 'obsolete' }), '# Patch\n');
+      await writeArtifact('patch', 'r-applied.md', pfm('4', { state: 'applied', applied: true }), '# Patch\n');
+      await writeArtifact('patch', 'r-legacy.md', pfm('5', { applied: true }), '# Patch\n');
+      // A rejected state the predecessor overrules: resolved applied, not rejected.
+      await writeArtifact('patch', 'r-overruled.md', pfm('6', { state: 'rejected', applied: true, rejected_reason: 'x' }), '# Patch\n');
+      await writeArtifact('patch', 'r-two.md', pfm('7', { state: 'rejected', applied: false, rejected_reason: 'duplicate' }), '# Patch\n');
+
+      const res = await request(app).get('/api/artifacts/patch?state=rejected');
+      expect(res.status).toBe(200);
+      const rows = res.body.data as ArtifactListItem[];
+      expect(rows.map((r) => r.path)).toEqual(['r-one.md', 'r-two.md']);
+      for (const row of rows) expect(row.frontmatter.state, row.path).toBe('rejected');
+      expect(rows.map((r) => r.frontmatter.rejected_reason)).toEqual(['obsolete', 'duplicate']);
+
+      const all = ((await request(app).get('/api/artifacts/patch')).body.data as ArtifactListItem[]).map((r) => r.path);
+      expect([...all].sort()).toEqual([PATCH_FILE, 'r-applied.md', 'r-legacy.md', 'r-one.md', 'r-overruled.md', 'r-two.md'].sort());
     });
   });
 
@@ -2066,6 +2438,26 @@ describe('artifactsRouter — /api/artifacts/:kind/*', () => {
     ] as const;
     const bytesOf = (kind: 'brief' | 'patch' | 'plan', file: string) =>
       fs.readFile(path.join(cwd, dirOf(kind), file), 'utf-8');
+    /**
+     * A header-only flag write. 2.2.47: patch `applied` is the predecessor of
+     * `state` and no longer mutable through the route (the route's accepted
+     * patch `state` write is the write path's, K7/K8), so the patch flag goes
+     * through the service's own header write — the same per-path write the
+     * route used for it; brief and plan go through the route.
+     */
+    const writeFlag = async (
+      kind: 'brief' | 'patch' | 'plan',
+      file: string,
+      flag: Record<string, boolean>,
+    ): Promise<{ status: number; frontmatter: Record<string, unknown> }> => {
+      if (kind === 'patch') {
+        await patches.setPatchState({ path: file, state: flag.applied ? 'applied' : 'pending', changedBy: 'user' });
+        const p = await patches.getPatch(file, { full: true });
+        return { status: 200, frontmatter: p.frontmatter as Record<string, unknown> };
+      }
+      const res = await request(app).patch(`/api/artifacts/${kind}/${file}/frontmatter`).send({ frontmatter: flag });
+      return { status: res.status, frontmatter: res.body.data?.frontmatter };
+    };
     const versionsOf = async (kind: 'brief' | 'patch' | 'plan', file: string) =>
       (await request(app).get(`/api/artifacts/${kind}/${file}/versions`)).body.data as Array<{ version: number; op: string }>;
 
@@ -2110,7 +2502,7 @@ describe('artifactsRouter — /api/artifacts/:kind/*', () => {
             const odd = b.replace('The body.', 'The body.  \n\n\n  indented line ');
             return bom && !odd.startsWith('﻿') ? `﻿${odd}` : odd;
           });
-          const res = await request(app).patch(`/api/artifacts/${c.kind}/${file}/frontmatter`).send({ frontmatter: c.flag });
+          const res = await writeFlag(c.kind, file, c.flag);
           expect(res.status, `${c.kind} bom=${bom}`).toBe(200);
           const after = await bytesOf(c.kind, file);
           // The header took the flag …
@@ -2121,7 +2513,7 @@ describe('artifactsRouter — /api/artifacts/:kind/*', () => {
           expect(after.startsWith('﻿'), `${c.kind} bom=${bom}`).toBe(bom);
           // Undo the flag for the next round.
           const off = Object.fromEntries(Object.keys(c.flag).map((k) => [k, false]));
-          await request(app).patch(`/api/artifacts/${c.kind}/${file}/frontmatter`).send({ frontmatter: off });
+          await writeFlag(c.kind, file, off);
         }
       }
     });
@@ -2131,7 +2523,7 @@ describe('artifactsRouter — /api/artifacts/:kind/*', () => {
         const file = c.file();
         const seeded = await rewrite(c.kind, file, (b) => b.replace(/\n+$/, ''));
         expect(seeded.endsWith('The body.'), c.kind).toBe(true);
-        const res = await request(app).patch(`/api/artifacts/${c.kind}/${file}/frontmatter`).send({ frontmatter: c.flag });
+        const res = await writeFlag(c.kind, file, c.flag);
         expect(res.status, c.kind).toBe(200);
         const after = await bytesOf(c.kind, file);
         expect(matter(after).data, c.kind).toMatchObject(c.flag);
@@ -2148,7 +2540,7 @@ describe('artifactsRouter — /api/artifacts/:kind/*', () => {
         const seeded = await rewrite(c.kind, file, (b) => b.replace(/\r?\n/g, '\r\n'));
         const bodyBefore = fileBodyOf(seeded);
         expect(bodyBefore, c.kind).toContain('\r\n');
-        const res = await request(app).patch(`/api/artifacts/${c.kind}/${file}/frontmatter`).send({ frontmatter: c.flag });
+        const res = await writeFlag(c.kind, file, c.flag);
         expect(res.status, c.kind).toBe(200);
         const after = await bytesOf(c.kind, file);
         expect(matter(after).data, c.kind).toMatchObject(c.flag);
@@ -2161,13 +2553,12 @@ describe('artifactsRouter — /api/artifacts/:kind/*', () => {
     });
 
     it('[ac:ac-przestawienie-applied-nie-doklada-wpi] flipping `applied` on a patch adds no entry to its version history — set and unset alike', async () => {
-      const url = `/api/artifacts/patch/${PATCH_FILE}`;
       const before = await versionsOf('patch', PATCH_FILE);
       expect(before.length).toBeGreaterThan(0);
       for (const applied of [true, false, true]) {
-        const res = await request(app).patch(`${url}/frontmatter`).send({ frontmatter: { applied } });
+        const res = await writeFlag('patch', PATCH_FILE, { applied });
         expect(res.status).toBe(200);
-        expect(res.body.data.frontmatter.applied).toBe(applied);
+        expect(res.frontmatter.applied).toBe(applied);
         expect(await versionsOf('patch', PATCH_FILE)).toEqual(before);
       }
       // The flag is in the file, and the last version is still the one before the flips.

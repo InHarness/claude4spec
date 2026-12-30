@@ -21,6 +21,7 @@ import {
 import { kindSelects } from '../../shared/root-kinds.js';
 import { DEFAULT_BUDGET_CHARS, HUNK_WINDOW_CHARS, MAX_ANCHORS_PER_CALL, MAX_PATTERN_CHARS } from '../discovery/budget.js';
 import { DomainError } from './tags.js';
+import { readText } from '../discovery/text-read.js';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -1624,6 +1625,70 @@ describe('artifact read family — one window, one taxonomy (0.2.40)', () => {
       const out = readArtifact('# Title\nshort', {}, { kind: 'plan', path: 'p.md' });
       expect('outline' in out).toBe(false);
       expect(out.windows![0]!.content).toBe('# Title\nshort');
+    });
+  });
+
+  /**
+   * 2.2.47 (M36 `0htz88vj`, coupling M36 → M39) — the artifact read is the M39
+   * windowed text-read core plus the artifact overlay: windows and range
+   * refusals are the core's, the overlay adds `path`, `frontmatter` and the
+   * guarded `hash` to the header, starts the default window after the
+   * frontmatter and puts the outline ahead of the windows of a cut response.
+   */
+  describe('the overlay builds on the M39 text-read core', () => {
+    const file = '---\ntitle: x\n---\n# A\none\n## B\ntwo';
+    const ctx = { kind: 'brief', path: 'b.md' } as const;
+    const coreCtx = { subject: "brief 'b.md'", operation: 'get_brief' } as const;
+
+    it('windows are the core windows; the header adds the overlay fields and the guarded hash', () => {
+      const range = [
+        { start: 6, end: 7 },
+        { start: 4, end: 5 },
+      ];
+      const core = readText(file, { range }, coreCtx);
+      const art = readArtifact(file, { range }, ctx);
+      expect(art.windows).toEqual(core.windows);
+      expect(art.windows).toEqual([{ range: { start: 4, end: 7 }, content: '# A\none\n## B\ntwo' }]);
+      expect('hash' in core.header).toBe(false);
+      expect(art.header).toEqual({
+        path: 'b.md',
+        hash: createHash('sha256').update(file, 'utf-8').digest('hex'),
+        frontmatter: { title: 'x' },
+        lines: core.header.lines,
+        chars: core.header.chars,
+      });
+      // The default window starts after the frontmatter (echo-free).
+      expect(readArtifact(file, {}, ctx).windows![0]!.range).toEqual({ start: 4, end: 7 });
+    });
+
+    it('a range refusal is the core refusal, re-framed as the family error', () => {
+      let coreErr: { code: string; message: string; hint: string } | undefined;
+      try {
+        readText(file, { range: { start: 50, end: 60 } }, coreCtx);
+      } catch (err) {
+        coreErr = err as typeof coreErr;
+      }
+      let artErr: DomainError | undefined;
+      try {
+        readArtifact(file, { range: { start: 50, end: 60 } }, ctx);
+      } catch (err) {
+        artErr = err as DomainError;
+      }
+      expect(artErr).toBeInstanceOf(DomainError);
+      expect(artErr!.code).toBe(coreErr!.code);
+      expect(artErr!.message).toBe(coreErr!.message);
+      expect(artErr!.hint).toBe(coreErr!.hint);
+    });
+
+    it('over the budget the outline is cut ahead of the windows (header, outline, windows)', () => {
+      const long = ['# Top', ...Array.from({ length: 60 }, (_, i) => `body line ${i + 1} ${'x'.repeat(30)}`)].join('\n');
+      const out = readArtifact(long, {}, { ...ctx, budgetChars: 900 });
+      expect(out.truncated).toBe(true);
+      expect(Object.keys(out)).toEqual(['header', 'outline', 'windows', 'truncated', 'truncationHint']);
+      expect(out.outline!.map((e) => e.heading)).toEqual(['Top']);
+      expect(out.windows![0]!.truncated).toBe(true);
+      expect(out.truncationHint).toContain('the outline maps it; read on with range:');
+      expect(artifactResponseChars(out)).toBeLessThanOrEqual(900);
     });
   });
 

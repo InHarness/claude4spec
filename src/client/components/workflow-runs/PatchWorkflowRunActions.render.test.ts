@@ -96,7 +96,7 @@ const patchItem = (path: string, releaseRef?: string): PatchListItemView => ({
   title: `Patch ${path}`,
   releaseRef,
   patchKind: 'drift',
-  applied: false,
+  state: 'pending',
   createdAt: '2026-11-30T10:00:00.000Z',
   createdBy: 'tester',
   lastModified: '2026-11-30T10:00:00.000Z',

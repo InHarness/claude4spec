@@ -11,7 +11,8 @@
  *  - a run file of a root, with its usual computed state (M66 `wkck84tf`).
  *
  * The projection is untrusted: content over {@link STAGE_TREE_MAX_CONTENT_BYTES},
- * an envelope whose `$schemaVersion` is not {@link WORKFLOW_RUN_SCHEMA_VERSION},
+ * an envelope whose `$schemaVersion` is outside the run file reader's accepted
+ * set {@link WORKFLOW_RUN_SCHEMA_VERSIONS} (2.2.47: `3`, `4`),
  * or a shape that does not match the overview projection refuses the build —
  * a `{ ok: false, reason }` without an error code; the caller decides what a
  * refusal means. `id`, `workflowProject` and `releaseSha` are NOT checked
@@ -32,7 +33,8 @@
  * The loop and the computed-state rules of local runs are unchanged.
  */
 import {
-  WORKFLOW_RUN_SCHEMA_VERSION,
+  WORKFLOW_RUN_SCHEMA_VERSIONS,
+  isSupportedWorkflowRunSchemaVersion,
   type WorkflowRunFile,
   type WorkflowRunState,
   type WorkflowStageRow,
@@ -144,8 +146,12 @@ export function parseOverviewProjection(
     return { ok: false, reason: 'the projection is not JSON' };
   }
   if (!isObject(parsed)) return { ok: false, reason: 'the projection is not an object' };
-  if (parsed.$schemaVersion !== WORKFLOW_RUN_SCHEMA_VERSION) {
-    return { ok: false, reason: `the projection has $schemaVersion ${JSON.stringify(parsed.$schemaVersion)}; only ${WORKFLOW_RUN_SCHEMA_VERSION} is read` };
+  // 2.2.47 (M66 `r3tnjzdv`): the same accepted set as the run file reader (`vhzwphy5`).
+  if (!isSupportedWorkflowRunSchemaVersion(parsed.$schemaVersion)) {
+    return {
+      ok: false,
+      reason: `the projection has $schemaVersion ${JSON.stringify(parsed.$schemaVersion)}; only ${WORKFLOW_RUN_SCHEMA_VERSIONS.join(', ')} are read`,
+    };
   }
   const problem = projectionShapeProblem(parsed);
   if (problem) return { ok: false, reason: `the projection does not match the overview shape: ${problem}` };

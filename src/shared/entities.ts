@@ -280,7 +280,7 @@ export interface VersionDetail extends VersionListItem {
 // --- M17: Spec Snapshots & Releases ---
 
 /**
- * 2.1.47 (M17 m17reldisk, dto `release` field `accepted_shadow`): the shadow a
+ * 2.1.47 (M17 m17reldisk, dto `release` field `acceptedShadow`): the shadow a
  * release accepted — the shadow `id` (its ref name without `refs/runs/`) and the
  * `tipSha` that was previewed and merged.
  */
@@ -457,6 +457,12 @@ export interface SpecSnapshotPageRow {
   data: unknown;
 }
 
+/**
+ * Dto `spec-snapshot` (2.2.47): `release` is `{ id, name, description,
+ * createdBy, createdAt, acceptedShadow }` — camelCase, without
+ * `countBreakdown`, `gitSync` and `gitPush`. The MCP `release_show` header
+ * keeps its own snake_case shape (`MCPSpecSnapshot`, see release-tools types).
+ */
 export interface SpecSnapshot {
   release: Release;
   serializer_versions: Record<string, string>;
@@ -1631,6 +1637,15 @@ export interface PatchFrontmatter {
    * by gray-matter pass-through. Files on disk are not migrated.
    */
   applied?: boolean;
+  /**
+   * 2.2.47 (M23 `m23fmt01`, brief §1.1–§1.2) — what happened to the deviation:
+   * `pending` | `applied` | `rejected` (default `pending`); `applied` above is
+   * its derived predecessor. Reads return the RESOLVED value (a disagreeing
+   * `applied` wins, a value outside the domain counts as absent).
+   */
+  state?: 'pending' | 'applied' | 'rejected';
+  /** 2.2.47 — the companion of `state: rejected`; ignored on read under any other state. */
+  rejected_reason?: string;
   [key: string]: unknown;
 }
 
@@ -1690,7 +1705,12 @@ export interface ArtifactContentUpdateRequest {
   expectedHash: string;
 }
 
-/** Partial map of fields mutable per the root kind's header contract (`headerContractOf`, root-kinds.ts). */
+/**
+ * Partial map of fields mutable per the root kind's header contract
+ * (`headerContractOf`, root-kinds.ts); no `expectedHash`. A key outside the
+ * mutable fields (a predecessor included) is 400 IMMUTABLE_FIELD; a value outside
+ * the field's domain or a companion-field violation is 400 INVALID_FIELD_VALUE.
+ */
 export interface ArtifactFrontmatterUpdateRequest {
   frontmatter: Record<string, unknown>;
 }

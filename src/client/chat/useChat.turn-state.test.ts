@@ -494,7 +494,7 @@ describe('turn indicators and hold endings', () => {
     expect(hook.busyIndicator).toBe('background');
   });
 
-  it('[ac:ac-wskaznik-holdu-pokazuje-wygasniecie-s] the hold indicator shows the hold cap expiring as its own state — apart from a user abort, the idle watchdog stop and the timeoutMs backstop — worded from the abandoned-work counters', async () => {
+  it('[ac:ac-wskaznik-holdu-pokazuje-wygasniecie-s] the hold indicator shows the hold cap expiring as its own state — apart from a user abort, the idle clock interrupting the turn and the timeoutMs backstop — worded from the abandoned-work counters', async () => {
     const turn = sse();
     routes[CHAT_ENDPOINTS.chat] = () => stream(turn);
     await mount(baseOpts());
@@ -517,10 +517,11 @@ describe('turn indicators and hold endings', () => {
     expect(hook.backgroundTasks[0]?.status).toBe('abandoned');
 
     // Each of the other three ends reads differently from the hold cap.
-    const others = (['user-abort', 'went-silent', 'backstop-expired'] as const).map((kind) =>
+    const others = (['user-abort', 'idle-clock', 'backstop-expired'] as const).map((kind) =>
       holdEndingLabel({ kind, abandoned: 1 }),
     );
     expect(new Set([...others, holdEndingLabel(hook.holdEnding!)]).size).toBe(4);
+    expect(holdEndingLabel({ kind: 'idle-clock', abandoned: 1 })).toMatch(/^Idle clock interrupted the turn/);
   });
 
   it('[ac:ac-wskaznik-holdu-pokazuje-wygasniecie-s] a hold kept only by a delegation still ends on the hold-cap line, with the delegation counted', async () => {

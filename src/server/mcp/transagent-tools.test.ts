@@ -2,7 +2,7 @@ import Database from 'better-sqlite3';
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import { buildTransagentToolsServer } from './transagent-tools.js';
 import { turnOperationPresent } from '../services/turn-mcp-servers.js';
-import { ResumeConfigLockedError, TransagentDispatcher } from '../services/transagent-dispatcher.js';
+import { ResumeConfigLockedError, TransagentDispatcher, TransagentTurnFailedError } from '../services/transagent-dispatcher.js';
 import type { AgentTurnDeps, AgentTurnInput } from '../routes/agent-turn.js';
 import { runMigrations } from '../db/migrate.js';
 import { ChatService } from '../services/chat.js';
@@ -67,8 +67,23 @@ describe('runTransagent — error taxonomy', () => {
 
   /**
    * 0.2.107: a bubble that went silent is stopped by ITS OWN idle clock and comes
-   * back as a tool error — the parent's turn is not ended by it.
+   * back as a tool error — the parent's turn is not ended by it. 2.2.47: the
+   * delegated turn arms that clock because the dispatcher hands it the 24 h
+   * limit (M46 `tr4ndisp`); the limit itself is asserted in the dispatcher's test.
    */
+  it('[ac:ac-gdy-tura-zlecona-ginie-od-watchdoga-w] [ac:ac-gdy-tura-zlecona-ginie-od-watchdoga-w-2] [ac:ac-banka-milczaca-dluzej-niz-zegar-idle] a delegated IDLE_TIMEOUT after founding is a tool result isError with the thread id — returned, not thrown, so the caller\'s turn goes on', async () => {
+    const tool = toolThatThrows(
+      new TransagentTurnFailedError(new AgentTurnError('IDLE_TIMEOUT', 'Agent went idle'), 'projA', 'thr_child', 7),
+    );
+    const result = (await tool.handler({ contextType: 'chat', message: 'go', planMode: false })) as {
+      isError?: boolean;
+      content: Array<{ text: string }>;
+    };
+    expect(result.isError).toBe(true);
+    const body = JSON.parse(result.content[0]!.text) as Record<string, unknown>;
+    expect(body).toMatchObject({ code: 'IDLE_TIMEOUT', threadId: 'thr_child', project: 'projA', turnMessageId: 7 });
+  });
+
   it('[ac:ac-banka-milczaca-dluzej-niz-zegar-idle] surfaces a child stopped by its own idle clock as isError IDLE_TIMEOUT', async () => {
     const { isError, body } = await callAndParse(
       new AgentTurnError('IDLE_TIMEOUT', 'Agent went idle for 60 min with nothing in flight — the turn was stopped'),

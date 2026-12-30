@@ -226,7 +226,9 @@ describe('PATCH /api/artifacts/plan/:path/frontmatter', () => {
       .patch(`/api/artifacts/plan/${relPath}/frontmatter`)
       .send({ frontmatter: { applied: 'yes' } });
     expect(bad.status).toBe(400);
-    expect(bad.body.error.code).toBe('INVALID_ARGUMENT');
+    expect(bad.body.error.code).toBe('INVALID_FIELD_VALUE');
+    expect(bad.body.error.message).toContain('applied');
+    expect(bad.body.error.message).toContain('"yes"');
   });
 
   it('400s IMMUTABLE_FIELD on a key outside {title, applied}', async () => {
@@ -282,7 +284,7 @@ describe('plan rows — REST renderings answer with the rows\' codes', () => {
     expect(notANumber.body.error.code).toBe('INVALID_ARGUMENT');
   });
 
-  it('[entity:katalog-operacji-m10#mark_plan_applied] rest rendering: PATCH /api/artifacts/plan/<path>/frontmatter { applied } — an unknown path is PLAN_NOT_FOUND, a non-boolean applied INVALID_ARGUMENT', async () => {
+  it('[entity:katalog-operacji-m10#mark_plan_applied] rest rendering: PATCH /api/artifacts/plan/<path>/frontmatter { applied } — an unknown path is PLAN_NOT_FOUND, a non-boolean applied INVALID_FIELD_VALUE (M36 `7kzxldee`)', async () => {
     const relPath = await seedPlan(t, 'flag-plan', 'Flag plan', 'body');
     const unknown = await request(t.app)
       .patch('/api/artifacts/plan/no-such-plan.md/frontmatter')
@@ -294,7 +296,9 @@ describe('plan rows — REST renderings answer with the rows\' codes', () => {
       .patch(`/api/artifacts/plan/${relPath}/frontmatter`)
       .send({ frontmatter: { applied: 'yes' } });
     expect(bad.status).toBe(400);
-    expect(bad.body.error.code).toBe('INVALID_ARGUMENT');
+    expect(bad.body.error.code).toBe('INVALID_FIELD_VALUE');
+    expect(bad.body.error.message).toContain('applied');
+    expect(bad.body.error.message).toContain('"yes"');
 
     const ok = await request(t.app)
       .patch(`/api/artifacts/plan/${relPath}/frontmatter`)

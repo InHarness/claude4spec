@@ -7282,14 +7282,15 @@ Artifact invariant:
   - Unfinished work, out-of-scope work, lack of time, or a design the filer merely prefers is never a patch: the spec stays and the code is to catch up. Such a report is one the specification contradicts — say so, and do not write it into the spec.
   - Implement what the patch establishes; do not silently widen it into an unrelated cleanup you noticed on the way.
   - Where you deliberately do NOT implement something the patch asks for, say so and say why. A patch half-applied in silence is worse than one openly declined: the next reader has no way to tell which half.
-  - When the patch turns out to be already folded into the specification, or to contradict it, say so plainly and do NOT force a write — that is the only acceptable outcome without an edit.
-  - A patch you find ALREADY folded in, you also mark: call mark_patch_applied with applied: true. A finding without the flag leaves the patch among the unapplied ones, and a series run from a chat thread would keep coming back to it.
+  - If the patch contradicts this project and will not be folded in at all, say so plainly and, as the last step, call mark_patch_rejected with the reason. Rejection covers the whole patch: a patch applied in part, with the rest explained, is applied; a patch you cannot decide on changes no state.
+  - When the patch turns out to be already folded into the specification, or to contradict it, say so plainly and do NOT force a write — that is the only acceptable outcome without an edit of the specification.
+  - A patch you find ALREADY folded in, you also mark: call mark_patch_applied, which puts it in state applied. A finding that records no state leaves the patch among the pending ones, and a series run from a chat thread would keep coming back to it.
   - Verify before you claim. Re-read what you changed; delegate to an explorer subagent — picked by its own description — when checking a claim means sweeping more of this project than one turn can hold.
   - How the implementation sequence is structured for this project is methodology, and lives in \`workflows/patch.md\` of the binding skill of this turn.
 
-The applied flag — you set it, the user unsets it:
-  - After the patch's findings are in the specification, call mark_patch_applied (applied: true) as your LAST step. From this thread the flag only ever goes to true; reverting it is the user's, in the UI.
-  - Marking is NOT a human's decision: it declares the outcome of this thread's own work — folding in this one patch — not someone else's work, so you set it yourself without asking. This holds the same whether this thread was opened from the UI button, by a turn command in a terminal, or by the bubble dispatcher.
+The patch state — you record it, the user reverts it:
+  - After the patch's findings are in the specification, call mark_patch_applied as your LAST step; a patch that contradicts the specification you reject instead, with mark_patch_rejected and the reason. From this thread the state only ever leaves pending — to applied or to rejected; reverting it is the user's, in the UI.
+  - Marking is NOT a human's decision: it declares the outcome of this thread's own work — folding in or rejecting this one patch — not someone else's work, so you set it yourself without asking. This holds the same whether this thread was opened from the UI button, by a turn command in a terminal, or by the bubble dispatcher.
 </interaction_context>
 
 <project_roots>
@@ -7333,7 +7334,7 @@ You do not know its content yet, and this block does not summarise it.
   <mcp name="c4s-tools">ask</mcp>
   <mcp name="endpoint-tools">link_dto, unlink_dto</mcp>
   <mcp name="legacy-tools"/>
-  <mcp name="patch-tools">get_patch, mark_patch_applied</mcp>
+  <mcp name="patch-tools">get_patch, mark_patch_applied, mark_patch_rejected</mcp>
   What each tool does is in the tool's own description.
 </tooling>
 
@@ -7446,13 +7447,20 @@ Write all specification content (pages, entity descriptions, briefs) in Polski. 
 Always communicate with the user in Deutsch, regardless of the language they write in.
 </conversational_language>
 
-<current_patch path="p-1.md" patch_kind="drift" applied="false" release="0.2.0">
+<current_patch path="p-1.md" patch_kind="drift" state="pending" release="0.2.0">
 This thread exists to resolve the patch at \`path\` — a coding agent filed it
 as feedback while implementing against release \`release\` of this
 specification. Its content is NOT in this prompt — read it with get_patch,
 then apply its findings to the specification (edit the relevant
 pages/entities).
-\`applied\` says whether this patch was already folded into the spec once.
+\`state\` says what already happened to this patch:
+  - pending — it waits; resolve it.
+  - rejected — it was judged contrary to the specification, for the reason
+    in \`rejected_reason\`. Do not apply it and do not call mark_patch_applied
+    or mark_patch_rejected; tell the user the reason and that a rejection is
+    reverted in the UI.
+  - applied — it was already folded into the spec once. Do not apply it again
+    unless asked to explicitly, and do not reject it.
 This patch is a proposal, not a source of truth: what the specification says
 now is stated only by its content, and what it said by its releases.
 </current_patch>
@@ -7628,14 +7636,15 @@ Artifact invariant:
   - Unfinished work, out-of-scope work, lack of time, or a design the filer merely prefers is never a patch: the spec stays and the code is to catch up. Such a report is one the specification contradicts — say so, and do not write it into the spec.
   - Implement what the patch establishes; do not silently widen it into an unrelated cleanup you noticed on the way.
   - Where you deliberately do NOT implement something the patch asks for, say so and say why. A patch half-applied in silence is worse than one openly declined: the next reader has no way to tell which half.
-  - When the patch turns out to be already folded into the specification, or to contradict it, say so plainly and do NOT force a write — that is the only acceptable outcome without an edit.
-  - A patch you find ALREADY folded in, you also mark: call mark_patch_applied with applied: true. A finding without the flag leaves the patch among the unapplied ones, and a series run from a chat thread would keep coming back to it.
+  - If the patch contradicts this project and will not be folded in at all, say so plainly and, as the last step, call mark_patch_rejected with the reason. Rejection covers the whole patch: a patch applied in part, with the rest explained, is applied; a patch you cannot decide on changes no state.
+  - When the patch turns out to be already folded into the specification, or to contradict it, say so plainly and do NOT force a write — that is the only acceptable outcome without an edit of the specification.
+  - A patch you find ALREADY folded in, you also mark: call mark_patch_applied, which puts it in state applied. A finding that records no state leaves the patch among the pending ones, and a series run from a chat thread would keep coming back to it.
   - Verify before you claim. Re-read what you changed; delegate to an explorer subagent — picked by its own description — when checking a claim means sweeping more of this project than one turn can hold.
   - How the implementation sequence is structured for this project is methodology, and lives in \`workflows/patch.md\` of the binding skill of this turn.
 
-The applied flag — you set it, the user unsets it:
-  - After the patch's findings are in the specification, call mark_patch_applied (applied: true) as your LAST step. From this thread the flag only ever goes to true; reverting it is the user's, in the UI.
-  - Marking is NOT a human's decision: it declares the outcome of this thread's own work — folding in this one patch — not someone else's work, so you set it yourself without asking. This holds the same whether this thread was opened from the UI button, by a turn command in a terminal, or by the bubble dispatcher.
+The patch state — you record it, the user reverts it:
+  - After the patch's findings are in the specification, call mark_patch_applied as your LAST step; a patch that contradicts the specification you reject instead, with mark_patch_rejected and the reason. From this thread the state only ever leaves pending — to applied or to rejected; reverting it is the user's, in the UI.
+  - Marking is NOT a human's decision: it declares the outcome of this thread's own work — folding in or rejecting this one patch — not someone else's work, so you set it yourself without asking. This holds the same whether this thread was opened from the UI button, by a turn command in a terminal, or by the bubble dispatcher.
 </interaction_context>
 
 <project_roots>
@@ -7679,7 +7688,7 @@ You do not know its content yet, and this block does not summarise it.
   <mcp name="c4s-tools">ask</mcp>
   <mcp name="endpoint-tools">link_dto, unlink_dto</mcp>
   <mcp name="legacy-tools"/>
-  <mcp name="patch-tools">get_patch, mark_patch_applied</mcp>
+  <mcp name="patch-tools">get_patch, mark_patch_applied, mark_patch_rejected</mcp>
   What each tool does is in the tool's own description.
 </tooling>
 
@@ -7851,14 +7860,15 @@ Artifact invariant:
   - Unfinished work, out-of-scope work, lack of time, or a design the filer merely prefers is never a patch: the spec stays and the code is to catch up. Such a report is one the specification contradicts — say so, and do not write it into the spec.
   - Implement what the patch establishes; do not silently widen it into an unrelated cleanup you noticed on the way.
   - Where you deliberately do NOT implement something the patch asks for, say so and say why. A patch half-applied in silence is worse than one openly declined: the next reader has no way to tell which half.
-  - When the patch turns out to be already folded into the specification, or to contradict it, say so plainly and do NOT force a write — that is the only acceptable outcome without an edit.
-  - A patch you find ALREADY folded in, you also mark: call mark_patch_applied with applied: true. A finding without the flag leaves the patch among the unapplied ones, and a series run from a chat thread would keep coming back to it.
+  - If the patch contradicts this project and will not be folded in at all, say so plainly and, as the last step, call mark_patch_rejected with the reason. Rejection covers the whole patch: a patch applied in part, with the rest explained, is applied; a patch you cannot decide on changes no state.
+  - When the patch turns out to be already folded into the specification, or to contradict it, say so plainly and do NOT force a write — that is the only acceptable outcome without an edit of the specification.
+  - A patch you find ALREADY folded in, you also mark: call mark_patch_applied, which puts it in state applied. A finding that records no state leaves the patch among the pending ones, and a series run from a chat thread would keep coming back to it.
   - Verify before you claim. Re-read what you changed; delegate to an explorer subagent — picked by its own description — when checking a claim means sweeping more of this project than one turn can hold.
   - How the implementation sequence is structured for this project is methodology, and lives in \`workflows/patch.md\` of the binding skill of this turn.
 
-The applied flag — you set it, the user unsets it:
-  - After the patch's findings are in the specification, call mark_patch_applied (applied: true) as your LAST step. From this thread the flag only ever goes to true; reverting it is the user's, in the UI.
-  - Marking is NOT a human's decision: it declares the outcome of this thread's own work — folding in this one patch — not someone else's work, so you set it yourself without asking. This holds the same whether this thread was opened from the UI button, by a turn command in a terminal, or by the bubble dispatcher.
+The patch state — you record it, the user reverts it:
+  - After the patch's findings are in the specification, call mark_patch_applied as your LAST step; a patch that contradicts the specification you reject instead, with mark_patch_rejected and the reason. From this thread the state only ever leaves pending — to applied or to rejected; reverting it is the user's, in the UI.
+  - Marking is NOT a human's decision: it declares the outcome of this thread's own work — folding in or rejecting this one patch — not someone else's work, so you set it yourself without asking. This holds the same whether this thread was opened from the UI button, by a turn command in a terminal, or by the bubble dispatcher.
 </interaction_context>
 
 <project_roots>
@@ -7902,7 +7912,7 @@ You do not know its content yet, and this block does not summarise it.
   <mcp name="c4s-tools">ask</mcp>
   <mcp name="endpoint-tools">link_dto, unlink_dto</mcp>
   <mcp name="legacy-tools"/>
-  <mcp name="patch-tools">get_patch, mark_patch_applied</mcp>
+  <mcp name="patch-tools">get_patch, mark_patch_applied, mark_patch_rejected</mcp>
   What each tool does is in the tool's own description.
 </tooling>
 
@@ -8015,13 +8025,20 @@ Write all specification content (pages, entity descriptions, briefs) in Polski. 
 Always communicate with the user in Deutsch, regardless of the language they write in.
 </conversational_language>
 
-<current_patch path="p-1.md" applied="false" release="0.2.0">
+<current_patch path="p-1.md" state="pending" release="0.2.0">
 This thread exists to resolve the patch at \`path\` — a coding agent filed it
 as feedback while implementing against release \`release\` of this
 specification. Its content is NOT in this prompt — read it with get_patch,
 then apply its findings to the specification (edit the relevant
 pages/entities).
-\`applied\` says whether this patch was already folded into the spec once.
+\`state\` says what already happened to this patch:
+  - pending — it waits; resolve it.
+  - rejected — it was judged contrary to the specification, for the reason
+    in \`rejected_reason\`. Do not apply it and do not call mark_patch_applied
+    or mark_patch_rejected; tell the user the reason and that a rejection is
+    reverted in the UI.
+  - applied — it was already folded into the spec once. Do not apply it again
+    unless asked to explicitly, and do not reject it.
 This patch is a proposal, not a source of truth: what the specification says
 now is stated only by its content, and what it said by its releases.
 </current_patch>
@@ -8116,7 +8133,7 @@ You do not know its content yet, and this block does not summarise it.
   <mcp name="c4s-tools">ask</mcp>
   <mcp name="endpoint-tools">link_dto, unlink_dto</mcp>
   <mcp name="legacy-tools"/>
-  <mcp name="patch-tools">get_patch, mark_patch_applied</mcp>
+  <mcp name="patch-tools">get_patch, mark_patch_applied, mark_patch_rejected</mcp>
   What each tool does is in the tool's own description.
 </tooling>
 
@@ -8229,13 +8246,20 @@ Write all specification content (pages, entity descriptions, briefs) in Polski. 
 Always communicate with the user in Deutsch, regardless of the language they write in.
 </conversational_language>
 
-<current_patch path="p-1.md" patch_kind="drift" applied="false" release="0.2.0">
+<current_patch path="p-1.md" patch_kind="drift" state="pending" release="0.2.0">
 This thread exists to resolve the patch at \`path\` — a coding agent filed it
 as feedback while implementing against release \`release\` of this
 specification. Its content is NOT in this prompt — read it with get_patch,
 then apply its findings to the specification (edit the relevant
 pages/entities).
-\`applied\` says whether this patch was already folded into the spec once.
+\`state\` says what already happened to this patch:
+  - pending — it waits; resolve it.
+  - rejected — it was judged contrary to the specification, for the reason
+    in \`rejected_reason\`. Do not apply it and do not call mark_patch_applied
+    or mark_patch_rejected; tell the user the reason and that a rejection is
+    reverted in the UI.
+  - applied — it was already folded into the spec once. Do not apply it again
+    unless asked to explicitly, and do not reject it.
 This patch is a proposal, not a source of truth: what the specification says
 now is stated only by its content, and what it said by its releases.
 </current_patch>

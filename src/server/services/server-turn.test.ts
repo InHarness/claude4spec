@@ -7,7 +7,7 @@ import { runMigrations } from '../db/migrate.js';
 import { ChatService } from './chat.js';
 import { createWorkflowThread, openThreadAndRunTurn, userInputQuestionText, type ServerTurnRunner } from './server-turn.js';
 import { AgentTurnError, type ActiveAdapter, type AgentTurnDeps, type AgentTurnInput } from '../routes/agent-turn.js';
-import { ASK_TURN_TIMEOUT_MS } from '../../shared/agent-turn.js';
+import { ASK_TURN_TIMEOUT_MS, IDLE_TIMEOUT_MS, TURN_TIMEOUT_MS } from '../../shared/agent-turn.js';
 import type { WorkflowStepPin } from '../../shared/workflow-runs.js';
 import type { UserInputRequest, UserInputResponse } from '@inharness-ai/agent-adapters';
 
@@ -77,6 +77,26 @@ describe('openThreadAndRunTurn (M05 nue74ncb)', () => {
     expect(calls[0]!.timeoutMs).toBe(ASK_TURN_TIMEOUT_MS);
     // The answer's text is not the result: the function hands back only id and end.
     expect(Object.keys(result).sort()).toEqual(['outcome', 'threadId']);
+  });
+
+  it('[ac:ac-tura-funkcji-serwera-bez-podanego-lim] [section:nswa9jpt] [section:cfxw2emz] a server-function turn with no limit given runs with the 15 min limit, shorter than the idle budget — no idle clock is armed', async () => {
+    await openThreadAndRunTurn(deps(), { thread: { contextType: 'codebase_chat' }, prompt: 'go' }, ok);
+    expect(calls[0]!.timeoutMs).toBe(ASK_TURN_TIMEOUT_MS);
+    expect(calls[0]!.timeoutMs).toBe(900_000);
+    // The "no idle clock" half of the AC follows from this limit being not longer than the
+    // idle budget together with the route's arming rule (`armIdleClock = turnLimitMs > IDLE_TIMEOUT_MS`,
+    // M05 `cfxw2emz`): `AgentTurnInput` never carries `idleTimeoutMs`. That a turn with
+    // `timeoutMs: ASK_TURN_TIMEOUT_MS` gets adapter options without `idleTimeoutMs` is asserted in
+    // src/server/routes/agent-turn.test.ts ('[ac:ac-tura-funkcji-serwera-bez-podanego-lim] … no idle clock').
+    expect(calls[0]!.timeoutMs!).toBeLessThanOrEqual(IDLE_TIMEOUT_MS);
+  });
+
+  it('[section:nswa9jpt] a turn limit given by the caller is handed to the runtime as the turn limit', async () => {
+    await openThreadAndRunTurn(deps(), { thread: { contextType: 'codebase_chat' }, prompt: 'go', timeoutMs: TURN_TIMEOUT_MS }, ok);
+    expect(calls[0]!.timeoutMs).toBe(TURN_TIMEOUT_MS);
+    expect(calls[0]!.timeoutMs!).toBeGreaterThan(IDLE_TIMEOUT_MS);
+    await openThreadAndRunTurn(deps(), { thread: { contextType: 'codebase_chat' }, prompt: 'go', timeoutMs: 1_200_000 }, ok);
+    expect(calls[1]!.timeoutMs).toBe(1_200_000);
   });
 
   it('[section:nue74ncb] takes an existing thread to continue, without founding another', async () => {

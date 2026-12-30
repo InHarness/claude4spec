@@ -101,11 +101,13 @@ describe('patch-tools (thread-bound)', () => {
   const versionPatch = (p: string) =>
     versions.recordVersion(p, 'create', 'filesystem', undefined, patchesSerializer, systemRootId('patches'));
 
-  it('mounts exactly get_patch and mark_patch_applied; get_patch is readOnly', async () => {
+  it('mounts exactly get_patch, mark_patch_applied and mark_patch_rejected; get_patch is readOnly', async () => {
     const { tools } = await client.listTools();
+    expect([...PATCH_THREAD_TOOL_NAMES]).toEqual(['get_patch', 'mark_patch_applied', 'mark_patch_rejected']);
     expect(tools.map((t) => t.name)).toEqual([...PATCH_THREAD_TOOL_NAMES]);
     expect(tools.find((t) => t.name === 'get_patch')?.annotations?.readOnlyHint).toBe(true);
     expect(tools.find((t) => t.name === 'mark_patch_applied')?.annotations?.readOnlyHint).toBeUndefined();
+    expect(tools.find((t) => t.name === 'mark_patch_rejected')?.annotations?.readOnlyHint).toBeUndefined();
   });
 
   it('[ac:ac-zadna-operacja-patcha-w-kanale-intern] [section:m23mcp01] internal rendering: M23 declares thread isolation, so neither tool has `path` and no call reaches a patch other than the pinned one', async () => {
@@ -119,9 +121,14 @@ describe('patch-tools (thread-bound)', () => {
     await fs.writeFile(path.join(cwd, 'patches', 'other.md'), patchFile(false, '# Other'), 'utf-8');
     expect((await call('get_patch', { path: 'other.md' })).body.path).toBe('p.md');
     const marked = await call('mark_patch_applied', { applied: true, path: 'other.md' });
-    expect(marked.body).toEqual({ path: 'p.md', applied: true });
+    expect(marked.body).toEqual({ path: 'p.md', state: 'applied' });
     expect((await service.getPatch('other.md')).frontmatter.applied).toBe(false);
     expect((await service.getPatch('p.md')).frontmatter.applied).toBe(true);
+    await fs.writeFile(path.join(cwd, 'patches', 'p2.md'), patchFile(false, '# P2'), 'utf-8');
+    await connect('p2.md');
+    const rejected = await call('mark_patch_rejected', { reason: 'contradicts M10', path: 'other.md' });
+    expect(rejected.body).toEqual({ path: 'p2.md', changed: true });
+    expect((await service.getPatch('other.md')).frontmatter.state).toBe('pending');
   });
 
   it('every patch operation with internal = direct has a tool here, and the counts match — except `create_patch` (2.1.121), rendered on the run role\'s `implementation-tools`', () => {
@@ -148,13 +155,16 @@ describe('patch-tools (thread-bound)', () => {
    */
   it('[ac:ac-kazda-operacja-patcha-z-wartoscia-dir] every patch operation with `direct` in `internal` has an mcp-tool entity with server patch-tools', async () => {
     registerCoreOperations();
-    const PATCH_TOOL_ENTITIES = ['patch-tools-get-patch', 'patch-tools-mark-patch-applied'];
+    const PATCH_TOOL_ENTITIES = ['patch-tools-get-patch', 'patch-tools-mark-patch-applied', 'patch-tools-mark-patch-rejected'];
     const internalDirect = CATALOG.list()
       .filter((op) => op.name.endsWith('_patch') || op.name.includes('_patch_'))
       .filter((op) => op.channels.internal.kind === 'direct')
+      // `create_patch` (2.1.121) is rendered on the run role's `implementation-tools`, not here.
+      .filter((op) => !(op.renderings?.internal ?? []).every((r) => r.startsWith('implementation-tools.')))
       .map((op) => op.name)
       .sort();
-    expect(internalDirect).toEqual(['get_patch', 'mark_patch_applied']);
+    expect(internalDirect).toEqual(['get_patch', 'mark_patch_applied', 'mark_patch_rejected']);
+    for (const slug of PATCH_TOOL_ENTITIES) expect(PATCH_TOOL_RECORDS[slug]?.server, slug).toBe('patch-tools');
     // One entity per operation — slug `patch-tools-<tool name>` — and the tool is on patch-tools.
     expect(PATCH_TOOL_ENTITIES.map((slug) => slug.replace(/^patch-tools-/, '').replace(/-/g, '_')).sort()).toEqual(internalDirect);
     const onServer = (await client.listTools()).tools.map((t) => t.name);
@@ -170,8 +180,9 @@ describe('patch-tools (thread-bound)', () => {
     const res = await call('get_patch', {});
     expect(res.isError).toBe(false);
     expect(res.body.path).toBe('p.md');
-    // 2.2.10 — the header's frontmatter is parsed from the whole file.
-    expect(res.body.frontmatter).toEqual({ type: 'patch', patch_kind: 'drift', applied: false, brief: 'b.md' });
+    // 2.2.10 — the header's frontmatter is parsed from the whole file; 2.2.47 —
+    // with the RESOLVED `state` (brief §1.2: `applied: false`, no `state` → pending).
+    expect(res.body.frontmatter).toEqual({ type: 'patch', patch_kind: 'drift', brief: 'b.md', state: 'pending' });
     expect(res.body).not.toHaveProperty('content');
     expect(res.body).not.toHaveProperty('body');
     expect(res.body.windows[0].content).toContain('line B');
@@ -229,21 +240,22 @@ describe('patch-tools (thread-bound)', () => {
     expect(res.body.truncationHint).toMatch(/range/);
   });
 
-  it('a thread whose pinned patch file is gone gets PATCH_NOT_FOUND from both tools', async () => {
+  it('a thread whose pinned patch file is gone gets PATCH_NOT_FOUND from every tool', async () => {
     await connect('nope.md');
-    for (const tool of ['get_patch', 'mark_patch_applied']) {
-      const res = await call(tool, { applied: true });
+    for (const tool of ['get_patch', 'mark_patch_applied', 'mark_patch_rejected']) {
+      const res = await call(tool, tool === 'mark_patch_rejected' ? { reason: 'contradicts M10' } : { applied: true });
       expect(res.isError, tool).toBe(true);
       expect(res.raw.error?.code ?? res.raw.code, tool).toBe('PATCH_NOT_FOUND');
     }
   });
 
-  it('mark_patch_applied sets applied: true on the thread\'s patch and notifies; on a patch with no history row yet the write records its `create`', async () => {
+  it('mark_patch_applied sets state: applied (and applied: true) on the thread\'s patch and notifies; on a patch with no history row yet the write records its `create`', async () => {
     const res = await call('mark_patch_applied', { applied: true });
     expect(res.isError).toBe(false);
-    expect(res.body).toEqual({ path: 'p.md', applied: true });
+    expect(res.body).toEqual({ path: 'p.md', state: 'applied' });
     const onDisk = await fs.readFile(path.join(cwd, 'patches', 'p.md'), 'utf-8');
     expect(onDisk).toMatch(/applied: true/);
+    expect(onDisk).toMatch(/state: applied/);
     expect(onDisk).toContain('line B');
     expect(versionCount('p.md')).toBe(1);
     expect(broadcast).toHaveBeenCalledWith({ kind: 'patches:changed', path: 'p.md' });
@@ -254,19 +266,22 @@ describe('patch-tools (thread-bound)', () => {
    * already folded in says so and FLAGS it. The behaviour has two halves the
    * app owns: the rules served to every `patch` thread order the flag on that
    * outcome, and the thread's own `mark_patch_applied` call (no `path` — the
-   * thread's patch) leaves the patch at `applied: true`.
+   * thread's patch) leaves the patch at `state: applied`.
    */
-  it('[ac:ac-watek-patch-ktory-stwierdza-ze-patch] after a patch-thread turn that finds the patch already applied, the patch has applied: true', async () => {
+  it('[ac:ac-watek-patch-ktory-stwierdza-ze-patch] after a patch-thread turn that finds the patch already applied, the patch has state: applied', async () => {
     const rules = CONTEXT_TYPE_REGISTRY.patch.interactionRules ?? '';
     expect(rules).toMatch(/already folded into the specification[^\n]*do NOT force a write/);
-    expect(rules).toMatch(/ALREADY folded in, you also mark: call mark_patch_applied with applied: true/);
+    expect(rules).toMatch(/ALREADY folded in, you also mark: call mark_patch_applied, which puts it in state applied/);
+    expect(rules).not.toMatch(/the flag|applied: true/);
 
     expect((await service.getPatch('p.md')).frontmatter.applied).toBe(false);
     // The turn's closing call, as the rules direct it: the thread's own patch.
     const res = await call('mark_patch_applied', { applied: true });
     expect(res.isError).toBe(false);
     expect((await service.getPatch('p.md')).frontmatter.applied).toBe(true);
-    expect((await call('get_patch', {})).body.frontmatter.applied).toBe(true);
+    const fm = (await call('get_patch', {})).body.frontmatter;
+    expect(fm.state).toBe('applied');
+    expect(fm).not.toHaveProperty('applied');
   });
 
   /**
@@ -277,7 +292,7 @@ describe('patch-tools (thread-bound)', () => {
    */
   it('[section:m23pctx1] the patch thread sets applied itself, as a declaration of its own work and not a human decision, whatever opened the thread', async () => {
     const rules = CONTEXT_TYPE_REGISTRY.patch.interactionRules ?? '';
-    expect(rules).toMatch(/call mark_patch_applied \(applied: true\) as your LAST step/);
+    expect(rules).toMatch(/call mark_patch_applied as your LAST step/);
     expect(rules).toMatch(/Marking is NOT a human's decision: it declares the outcome of this thread's own work/);
     expect(rules).toMatch(/opened from the UI button, by a turn command in a terminal, or by the bubble dispatcher/);
     // The rules leave only the revert to the user.
@@ -303,7 +318,7 @@ describe('patch-tools (thread-bound)', () => {
     await connect('done.md');
     const res = await call('mark_patch_applied', { applied: true });
     expect(res.isError).toBe(false);
-    expect(res.body).toEqual({ path: 'done.md', applied: true });
+    expect(res.body).toEqual({ path: 'done.md', state: 'applied' });
     expect(await fs.readFile(path.join(cwd, 'patches', 'done.md'), 'utf-8')).toBe(before);
     expect(versionCount('done.md')).toBe(0);
     expect(broadcast).not.toHaveBeenCalled();
@@ -316,7 +331,7 @@ describe('patch-tools (thread-bound)', () => {
    * a patch with a history), is idempotent and refuses `false`. Result: the path
    * and the value set, no content.
    */
-  it('[entity:patch-tools-mark-patch-applied] patch-tools · mark_patch_applied: the record\'s name, description, `applied` (required) and no `path`, no hints — `{ path, applied }` without content, frontmatter only and no version row, a repeat a no-op, `false` refused', async () => {
+  it('[entity:patch-tools-mark-patch-applied] patch-tools · mark_patch_applied: the record\'s name, description, `applied` (required) and no `path`, no hints — `{ path, state }` without content, frontmatter only and no version row, a repeat a no-op, `false` refused', async () => {
     const record = PATCH_TOOL_RECORDS['patch-tools-mark-patch-applied'];
     expect(record).toBeDefined();
     const declared = buildPatchToolsServer({ threadId: 't-1', patchPath: 'p.md', patchService: service }).tools;
@@ -326,8 +341,8 @@ describe('patch-tools (thread-bound)', () => {
     const bodyBefore = (await service.getPatch('p.md', { full: true })).body;
     const res = await call('mark_patch_applied', { applied: true });
     expect(res.isError).toBe(false);
-    // The path and the value set — no content of the patch.
-    expect(res.body).toEqual({ path: 'p.md', applied: true });
+    // The path and the state after the call — no content of the patch.
+    expect(res.body).toEqual({ path: 'p.md', state: 'applied' });
     expect(JSON.stringify(res.raw)).not.toContain('line A');
     // Only the frontmatter is written; the history does not grow.
     const after = await service.getPatch('p.md', { full: true });
@@ -360,7 +375,7 @@ describe('patch-tools (thread-bound)', () => {
 
     const res = await call('mark_patch_applied', { applied: true });
     expect(res.isError).toBe(false);
-    expect(res.body).toEqual({ path: 'p.md', applied: true });
+    expect(res.body).toEqual({ path: 'p.md', state: 'applied' });
     const after = await service.getPatch('p.md', { full: true });
     // The flag did flip and the client was notified …
     expect(after.frontmatter.applied).toBe(true);
@@ -578,7 +593,8 @@ describe('patch-tools (thread-bound)', () => {
     expect(written).toMatch(/type: patch/);
     expect(written).toMatch(/release: 2\.1\.120/);
     expect(written).not.toMatch(/^brief:/m);
-    expect(written).toMatch(/applied: false/);
+    // 2.2.47 (M23 `m23fmt01`) — a new patch is `state: pending`, `applied: false` its derived predecessor.
+    expect(written).toMatch(/^state: pending\napplied: false$/m);
 
     const before = (await fs.readdir(patchesDirAbs)).length;
     await expect(createPatch(deps, { ...input, release: '9.9.9' }, 'rest')).rejects.toMatchObject({ code: 'RELEASE_NOT_FOUND' });
@@ -660,7 +676,7 @@ describe('patch-tools (thread-bound)', () => {
       efekty: ['file', 'ui-notify'],
       idempotencja: true,
       opisTresci: 'n/a',
-      kodyBledow: ['PATCH_NOT_FOUND', 'INVALID_ARGUMENT', 'PATCH_INVALID_FRONTMATTER'],
+      kodyBledow: ['PATCH_NOT_FOUND', 'INVALID_ARGUMENT', 'PATCH_INVALID_FRONTMATTER', 'PATCH_TRANSITION_DENIED', 'INVALID_FIELD_VALUE'],
       narzedzia: { internal: ['patch-tools-mark-patch-applied'] },
     });
     expect(Object.keys(op.inputSchema).sort()).toEqual(['applied', 'path']);
@@ -695,5 +711,146 @@ describe('patch-tools (thread-bound)', () => {
     const invalid = await call('mark_patch_applied', { applied: true });
     expect(invalid.isError).toBe(true);
     expect(invalid.raw.error?.code ?? invalid.raw.code).toBe('PATCH_INVALID_FRONTMATTER');
+  });
+
+  // ── 2.2.47 — mark_patch_rejected (M23 `z0xgexf6`) ──────────────────────────────
+
+  const readHeader = async (rel: string) => (await service.getPatch(rel, { full: true })).frontmatter as Record<string, unknown>;
+
+  it('[ac:ac-mark-patch-rejected-na-patchu-w-stani] [ac:ac-mark-patch-rejected-zapisuje-podany-p] P-MR1: mark_patch_rejected on a pending patch sets state: rejected and stores the reason in rejected_reason; answers { path, changed: true } without echoing the reason or content', async () => {
+    await versionPatch('p.md');
+    const bodyBefore = (await service.getPatch('p.md', { full: true })).body;
+    const res = await call('mark_patch_rejected', { reason: '  contradicts M10 section 3  ' });
+    expect(res.isError).toBe(false);
+    expect(res.body).toEqual({ path: 'p.md', changed: true });
+    expect(JSON.stringify(res.raw)).not.toContain('contradicts M10');
+    expect(JSON.stringify(res.raw)).not.toContain('line A');
+    const header = await readHeader('p.md');
+    expect(header.state).toBe('rejected');
+    expect(header.rejected_reason).toBe('contradicts M10 section 3');
+    expect(header.applied).toBe(false);
+    const onDisk = await fs.readFile(path.join(cwd, 'patches', 'p.md'), 'utf-8');
+    expect(onDisk).toMatch(/^state: rejected$/m);
+    expect(onDisk).toMatch(/^rejected_reason: contradicts M10 section 3$/m);
+    // Frontmatter only: the body stays, no version row is added, the client is notified.
+    expect((await service.getPatch('p.md', { full: true })).body).toBe(bodyBefore);
+    expect(versionCount('p.md')).toBe(1);
+    expect(broadcast).toHaveBeenCalledWith({ kind: 'patches:changed', path: 'p.md' });
+    // get_patch now carries the resolved state and the reason.
+    expect((await call('get_patch', {})).body.frontmatter).toMatchObject({ state: 'rejected', rejected_reason: 'contradicts M10 section 3' });
+  });
+
+  it('[ac:ac-mark-patch-rejected-z-powodem-pustym] P-MR2: mark_patch_rejected with a reason empty after trim is INVALID_ARGUMENT and writes nothing', async () => {
+    const before = await fs.readFile(path.join(cwd, 'patches', 'p.md'), 'utf-8');
+    for (const reason of ['', '   ', '\n\t ']) {
+      const res = await call('mark_patch_rejected', { reason });
+      expect(res.isError, JSON.stringify(reason)).toBe(true);
+      expect(codeOf(res), JSON.stringify(reason)).toBe('INVALID_ARGUMENT');
+    }
+    expect(await fs.readFile(path.join(cwd, 'patches', 'p.md'), 'utf-8')).toBe(before);
+    expect(broadcast).not.toHaveBeenCalled();
+  });
+
+  it('[ac:ac-mark-patch-rejected-na-patchu-w-stani-2] P-MR3: mark_patch_rejected on an applied patch is PATCH_TRANSITION_DENIED, pointing at the UI, and writes nothing', async () => {
+    await connect('done.md');
+    const before = await fs.readFile(path.join(cwd, 'patches', 'done.md'), 'utf-8');
+    const res = await call('mark_patch_rejected', { reason: 'contradicts M10' });
+    expect(res.isError).toBe(true);
+    expect(codeOf(res)).toBe('PATCH_TRANSITION_DENIED');
+    expect(JSON.stringify(res.raw)).toMatch(/UI/);
+    expect(await fs.readFile(path.join(cwd, 'patches', 'done.md'), 'utf-8')).toBe(before);
+    expect(broadcast).not.toHaveBeenCalled();
+  });
+
+  it('[ac:ac-powtorne-mark-patch-rejected-na-patch] [ac:ac-powtorne-mark-patch-rejected-na-patch-2] P-MR4: a repeat on a rejected patch returns changed: false with the existing rejected_reason and writes nothing', async () => {
+    expect((await call('mark_patch_rejected', { reason: 'contradicts M10' })).body).toEqual({ path: 'p.md', changed: true });
+    const settled = await fs.readFile(path.join(cwd, 'patches', 'p.md'), 'utf-8');
+    const events = broadcast.mock.calls.length;
+    const again = await call('mark_patch_rejected', { reason: 'another reason' });
+    expect(again.isError).toBe(false);
+    expect(again.body).toEqual({ path: 'p.md', changed: false, rejected_reason: 'contradicts M10' });
+    expect(JSON.stringify(again.raw)).not.toContain('another reason');
+    expect(await fs.readFile(path.join(cwd, 'patches', 'p.md'), 'utf-8')).toBe(settled);
+    expect(broadcast.mock.calls.length).toBe(events);
+    expect((await readHeader('p.md')).rejected_reason).toBe('contradicts M10');
+  });
+
+  it('[entity:patch-tools-get-patch] get_patch frontmatter carries the resolved state and no longer lists applied — pending, applied and rejected', async () => {
+    const pending = (await call('get_patch', {})).body.frontmatter;
+    expect(pending.state).toBe('pending');
+    expect(pending).not.toHaveProperty('applied');
+    expect(pending).not.toHaveProperty('rejected_reason');
+
+    await connect('done.md');
+    const applied = (await call('get_patch', {})).body.frontmatter;
+    expect(applied.state).toBe('applied');
+    expect(applied).not.toHaveProperty('applied');
+    expect(applied).not.toHaveProperty('rejected_reason');
+
+    await connect('p.md');
+    expect((await call('mark_patch_rejected', { reason: 'contradicts M10' })).isError).toBe(false);
+    const rejected = (await call('get_patch', {})).body.frontmatter;
+    expect(rejected.state).toBe('rejected');
+    expect(rejected.rejected_reason).toBe('contradicts M10');
+    expect(rejected).not.toHaveProperty('applied');
+  });
+
+  it('[ac:ac-mark-patch-applied-na-patchu-w-stanie] P-MA1: mark_patch_applied on a rejected patch is PATCH_TRANSITION_DENIED and writes nothing', async () => {
+    expect((await call('mark_patch_rejected', { reason: 'contradicts M10' })).isError).toBe(false);
+    const settled = await fs.readFile(path.join(cwd, 'patches', 'p.md'), 'utf-8');
+    const res = await call('mark_patch_applied', { applied: true });
+    expect(res.isError).toBe(true);
+    expect(codeOf(res)).toBe('PATCH_TRANSITION_DENIED');
+    expect(JSON.stringify(res.raw)).toMatch(/UI/);
+    expect(await fs.readFile(path.join(cwd, 'patches', 'p.md'), 'utf-8')).toBe(settled);
+    expect((await readHeader('p.md')).state).toBe('rejected');
+  });
+
+  it('[ac:ac-opis-narzedzia-mark-patch-rejected-ka] [entity:patch-tools-mark-patch-rejected] P-MR6: the tool matches its record — name, description verbatim (call it as the LAST step when the patch contradicts the specification), `reason` required, no `path`, no hints', async () => {
+    const record = PATCH_TOOL_RECORDS['patch-tools-mark-patch-rejected'];
+    expect(record).toBeDefined();
+    const declared = buildPatchToolsServer({ threadId: 't-1', patchPath: 'p.md', patchService: service }).tools;
+    expectToolMatchesToolRecord(declared.find((t) => t.name === 'mark_patch_rejected'), record!);
+    const tool = (await client.listTools()).tools.find((t) => t.name === 'mark_patch_rejected')!;
+    expect(tool.description).toContain('Call it as the LAST step when the patch contradicts the specification and will not be folded in');
+    const schema = tool.inputSchema as { properties?: Record<string, unknown>; required?: string[] };
+    expect(Object.keys(schema.properties ?? {})).toEqual(['reason']);
+    expect(schema.required).toEqual(['reason']);
+  });
+
+  it('[entity:patch-tools-mark-patch-applied] the mark_patch_applied description replaces the flag sentence with the pending-only, applied-is-final text', async () => {
+    const tool = (await client.listTools()).tools.find((t) => t.name === 'mark_patch_applied')!;
+    expect(tool.description).toContain('It works only on a pending patch; a rejected patch is refused — do not apply it. For the agent, the applied state is final: changing it back is a user action in the UI.');
+    expect(tool.description).not.toContain('Reverting the flag');
+  });
+
+  it('[ac:ac-rekord-mark-patch-rejected-nie-nosi-t] [entity:mark-patch-rejected] P-MR5: mark_patch_rejected as its record declares it — project, direct, internal direct rendered by patch-tools · mark_patch_rejected, rest direct, cli/mcp n/a with the record\'s reasons, file+ui-notify, idempotent, its five codes — and NOT tagged decyzja-czlowieka', async () => {
+    const op = expectPatchOperationRecord({
+      nazwa: 'mark_patch_rejected',
+      channels: {
+        internal: { kind: 'direct' },
+        cli: { kind: 'na', reason: 'jedyny realny wołający stwierdza sprzeczność patcha w wątku, nie w terminalu' },
+        mcp: { kind: 'na', reason: 'odrzucenie składa wątek, który patch ocenia; kanał `mcp` nie ma wątku zakotwiczonego w patchu' },
+        rest: { kind: 'direct' },
+      },
+      efekty: ['file', 'ui-notify'],
+      idempotencja: true,
+      opisTresci: 'n/a',
+      kodyBledow: ['PATCH_NOT_FOUND', 'INVALID_ARGUMENT', 'PATCH_INVALID_FRONTMATTER', 'PATCH_TRANSITION_DENIED', 'INVALID_FIELD_VALUE'],
+      narzedzia: { internal: ['patch-tools-mark-patch-rejected'] },
+    });
+    expect(op.scope).toBe('project');
+    expect(Object.keys(op.inputSchema).sort()).toEqual(['path', 'reason']);
+    expect(op.tags ?? []).not.toContain('decyzja-czlowieka');
+  });
+
+  it('[ac:ac-m23-nie-wnosi-komendy-cli-mark-patch] P-CLI1: M23 adds no c4s command mark-patch-rejected — the catalog row\'s cli cell is n/a and the bin names no such command', async () => {
+    registerCoreOperations();
+    expect(CATALOG.require('mark_patch_rejected').channels.cli.kind).toBe('na');
+    const binDir = new URL('../../bin/', import.meta.url);
+    const bin = await fs.readFile(new URL('c4s.ts', binDir), 'utf-8');
+    expect(bin).not.toMatch(/mark-patch-rejected/);
+    const commands = await fs.readdir(new URL('c4s/commands/', binDir));
+    expect(commands.filter((f) => f.startsWith('mark-patch-rejected'))).toEqual([]);
   });
 });

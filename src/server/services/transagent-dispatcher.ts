@@ -29,8 +29,9 @@
  *      (`exchr4q9`);
  *   3. run the turn — first message, the value with its artifact pin,
  *      `planMode`, model and level, background tasks off, the caller's abort
- *      signal, the delegation marker and the consumer (every delegation has a
- *      panel);
+ *      signal, the delegation marker, the consumer (every delegation has a
+ *      panel) and the turn limit equal to the 24 h backstop (`TURN_TIMEOUT_MS`),
+ *      so the delegated turn arms its own idle clock (2.2.47, M05 `cfxw2emz`);
  *   4. render hints on the caller's stream (`transagent_started` /
  *      `transagent_completed`).
  * Every refusal of steps 1–2 lands before the turn: no thread, no binding.
@@ -104,6 +105,7 @@ import { checkSelectableModel } from '../routes/models.js';
 import { resolveTurnModel, resolveTurnReasoning, stripClientReasoningFields } from '../routes/reasoning.js';
 import type { ReasoningLevel } from '../../core/agent/models.js';
 import { createHeadlessUserInputHandler, HEADLESS_TURN_PROMPT_NOTE } from '../routes/headless-user-input.js';
+import { TURN_TIMEOUT_MS } from '../../shared/agent-turn.js';
 
 /**
  * A `contextType` value `runTransagent` may name: a value of the registry of
@@ -473,6 +475,11 @@ export class TransagentDispatcher {
         onEvent: () => {},
         // M46 `oyrhae1t`: the delegated turn starts no background tasks.
         disableBackgroundTasks: true,
+        // 2.2.47 (M46 `tr4ndisp` step 6, M05 `nswa9jpt`, `cfxw2emz`): the turn
+        // limit equal to the 24 h backstop, so the delegated turn — whose limit
+        // exceeds the idle budget — arms ITS OWN idle clock and dies by it
+        // (`IDLE_TIMEOUT` → the caller's `isError` with the ids, M46 `tizku246`).
+        timeoutMs: TURN_TIMEOUT_MS,
         ...(abortSignal ? { abortSignal } : {}),
         ...(this.opts.callerHeadless ? { headless: true, agentPromptNote: HEADLESS_TURN_PROMPT_NOTE } : {}),
         onUserInput: this.opts.callerHeadless

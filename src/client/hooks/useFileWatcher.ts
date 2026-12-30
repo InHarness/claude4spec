@@ -232,11 +232,13 @@ export function useFileWatcher() {
               }
             }
           } else if (data.kind === 'patches:changed') {
-            // 2.1.4: the patch thread's agent flips `applied` itself
-            // (`mark_patch_applied`). The frontmatter projection broadcasts this
-            // on every real change, so an open `/patches/:path` refreshes instead
-            // of showing the old flag until something else refetches.
-            // 2.1.48: except the echo of THIS tab's own `applied` flip — its
+            // 2.1.4: the patch thread's agent changes the patch state itself
+            // (`mark_patch_applied` / `mark_patch_rejected`), and a user can
+            // change it in the Settings popover. The frontmatter projection
+            // broadcasts this on every real change, so an open `/patches/:path`
+            // refreshes instead of showing the old state until something else
+            // refetches.
+            // 2.1.48: except the echo of THIS tab's own state change — its
             // mutation already refetches the detail (`lib/own-writes.ts`). A
             // content save broadcasts nothing, so it has no echo here.
             batcher.queue(['patches', 'list']);

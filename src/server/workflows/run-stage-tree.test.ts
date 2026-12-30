@@ -176,8 +176,15 @@ describe('buildStageTree from an overview projection', () => {
     expect(out).not.toHaveProperty('code');
   });
 
-  it('refuses an envelope whose $schemaVersion is not 3', async () => {
-    for (const version of [2, 4, '3', undefined]) {
+  it('accepts an envelope of $schemaVersion 3 or 4 — the run file reader\'s accepted set (2.2.47)', async () => {
+    for (const version of [3, 4]) {
+      const out = await build(projection({ $schemaVersion: version }));
+      expect(out.ok).toBe(true);
+    }
+  });
+
+  it('refuses an envelope whose $schemaVersion is outside 3, 4', async () => {
+    for (const version of [2, 5, '3', '4', undefined]) {
       const out = await build(projection({ $schemaVersion: version }));
       expect(out.ok).toBe(false);
       if (out.ok) return;

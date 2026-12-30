@@ -164,6 +164,7 @@ describe('M21 / M23 — the `briefs` and `patches` root kinds (2.1.8)', () => {
   it('declares the briefs kind: one code root `.claude4spec/briefs`, `*.md` with the brief header on `file_version`, only `zapis` (no gitignore flag), indexer + capture', async () => {
     expect(KIND_DECLARATIONS.briefs).toEqual({
       kind: 'briefs',
+      subject: 'briefs',
       source: 'code',
       sidebar: 'hidden',
       fileMap: [{ pattern: '*.md', format: 'markdown', track: 'file_version', header: BRIEF_HEADER }],
@@ -176,6 +177,8 @@ describe('M21 / M23 — the `briefs` and `patches` root kinds (2.1.8)', () => {
       mutable: ['implemented'],
       // 2.1.102 — `nagłówek w osi wersji: nie`: the header is off the version axis.
       inVersionAxis: false,
+      // 2.2.47 — `implemented`: boolean, default false, the execution state.
+      fields: { implemented: { domain: 'boolean', default: false, executionState: true } },
     });
 
     const { briefsRoot, briefs, mounted, binder } = await boundArtifactRoots();
@@ -195,6 +198,7 @@ describe('M21 / M23 — the `briefs` and `patches` root kinds (2.1.8)', () => {
   it('declares the patches kind: one code root `.claude4spec/patches`, `*.md` with the patch header on `file_version`, only `zapis` (no gitignore flag), indexer + capture', async () => {
     expect(KIND_DECLARATIONS.patches).toEqual({
       kind: 'patches',
+      subject: 'patches',
       source: 'code',
       sidebar: 'hidden',
       fileMap: [{ pattern: '*.md', format: 'markdown', track: 'file_version', header: PATCH_HEADER }],
@@ -205,10 +209,25 @@ describe('M21 / M23 — the `briefs` and `patches` root kinds (2.1.8)', () => {
       type: 'patch',
       // 2.1.121 (M23 `yp20j51v`): `release` replaces `brief`.
       immutable: ['type', 'release', 'patch_kind', 'created_at', 'created_by'],
-      mutable: ['applied'],
+      // 2.2.47: `state` + its companion `rejected_reason`; `applied` is the predecessor, not mutable.
+      mutable: ['state', 'rejected_reason'],
       // 2.1.102 — `nagłówek w osi wersji: nie`: the header is off the version axis.
       inVersionAxis: false,
+      fields: {
+        state: {
+          domain: ['pending', 'applied', 'rejected'],
+          default: 'pending',
+          executionState: true,
+          predecessor: { field: 'applied', fromField: expect.any(Function), toField: expect.any(Function) },
+          companion: { field: 'rejected_reason', at: 'rejected' },
+        },
+        rejected_reason: {},
+      },
     });
+    // The two-way mapping: `applied = (state == applied)`.
+    const pred = PATCH_HEADER.fields!.state!.predecessor!;
+    expect(['pending', 'applied', 'rejected'].map((s) => pred.fromField(s))).toEqual([false, true, false]);
+    expect([true, false, 'yes'].map((a) => pred.toField(a))).toEqual(['applied', 'pending', undefined]);
 
     const { patchesRoot, patches, mounted, binder } = await boundArtifactRoots();
     expect(patchesRoot).toEqual({ id: 'patches', name: 'Patches', dir: '.claude4spec/patches', kind: 'patches', builtin: false });
@@ -353,7 +372,7 @@ describe('M21 / M23 — the `briefs` and `patches` root kinds (2.1.8)', () => {
       { mcpInventory: [{ name: 'brief-tools', tools: ['get_brief', 'update_brief'] }] } as unknown as Parameters<(typeof M21_PROMPT_BLOCKS)[number]['render']>[0],
     )!;
     expect(usage).toContain("initial generation — the first write of a fresh brief (only its heading so far) is ONE update_brief({ action: 'replace', content })");
-    expect(usage).toContain('the narrative you built from release_diff');
+    expect(usage).toContain('the narrative you built from the delta of its window and from the code');
 
     // The modal's brief starts as frontmatter + its heading only.
     const { db, briefService } = await boundArtifactRoots();

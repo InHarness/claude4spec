@@ -557,7 +557,7 @@ describe('/releases screen — 2.1.121: the Patches block and the "Release unkno
   it('[ac:ac-karta-release-u-na-releases-pokazuje] a release card shows, in its Patches block, the patches whose `release` equals the name of that release', async () => {
     patchRows = [
       patchRow('v2-route-drifted-20261001t100000z-ab12.md', { release: 'v2', title: 'Route drifted' }),
-      patchRow('v2-missing-error-20261001t100001z-cd34.md', { release: 'v2', patch_kind: 'missing', applied: true }),
+      patchRow('v2-missing-error-20261001t100001z-cd34.md', { release: 'v2', patch_kind: 'missing', state: 'applied', applied: true }),
       patchRow('v1-unclear-20261001t100002z-ef56.md', { release: 'v1', patch_kind: 'clarification' }),
     ];
     await mount();
@@ -577,7 +577,8 @@ describe('/releases screen — 2.1.121: the Patches block and the "Release unkno
       'v1-unclear-20261001t100002z-ef56.md',
     ]);
 
-    // A row: Title, the `patch_kind` badge, the Applied badge, and "Open" → the patch page.
+    // A row: Title, the `patch_kind` badge, the state badge (from the resolved
+    // `state` the server sends), and "Open" → the patch page.
     const first = card('v2').querySelector<HTMLElement>('[data-patch-row="v2-route-drifted-20261001t100000z-ab12.md"]')!;
     expect(first.textContent).toContain('Route drifted');
     expect(first.textContent).toContain('drift');

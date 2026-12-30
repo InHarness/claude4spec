@@ -10,6 +10,7 @@
  */
 
 import { systemRootDir, type SystemRootKind } from './root-kinds.js';
+import { commandsNeedParamsVersion } from './project-commands.js';
 
 /** The root kind M66 declares and alone consumes. */
 export const WORKFLOW_RUNS_KIND = 'workflow-runs' as const satisfies SystemRootKind;
@@ -77,8 +78,40 @@ export interface WorkflowRunPin {
  * holds the description (`release`, `releaseSha`), or carries a draft run's
  * copy of the description (`draft`, `description`). A file of another version
  * is neither resumed nor read: `WORKFLOW_RUN_UNSUPPORTED`.
+ *
+ * 2.2.47 (M66 `vhzwphy5`): the base version, written whenever the run's
+ * command set carries no `params`.
  */
 export const WORKFLOW_RUN_SCHEMA_VERSION = 3 as const;
+
+/**
+ * 2.2.47 (M66 `vhzwphy5`, coupling M66 → M26): the version written iff the
+ * command set frozen in `settings.commands` carries `params` — a reader that
+ * knows only `3` would ignore them and run the command with literal markers.
+ */
+export const WORKFLOW_RUN_SCHEMA_VERSION_PARAMS = 4 as const;
+
+/** 2.2.47 (M66 `vhzwphy5`, `35o2s4hr`): the versions the reader accepts; any other gives `WORKFLOW_RUN_UNSUPPORTED`. */
+export const WORKFLOW_RUN_SCHEMA_VERSIONS = [WORKFLOW_RUN_SCHEMA_VERSION, WORKFLOW_RUN_SCHEMA_VERSION_PARAMS] as const;
+export type WorkflowRunSchemaVersion = (typeof WORKFLOW_RUN_SCHEMA_VERSIONS)[number];
+
+/** True when `v` is a run file version the reader accepts. */
+export function isSupportedWorkflowRunSchemaVersion(v: unknown): v is WorkflowRunSchemaVersion {
+  return (WORKFLOW_RUN_SCHEMA_VERSIONS as readonly unknown[]).includes(v);
+}
+
+/**
+ * 2.2.47 (M66 `vhzwphy5`, the content-derived version rule of M26 `hozcm4w5`):
+ * the version a run file is written in — `4` iff some entry of
+ * `settings.commands` has a non-empty `params`, otherwise `3`.
+ */
+export function workflowRunSchemaVersionFor(settings: unknown): WorkflowRunSchemaVersion {
+  if (!settings || typeof settings !== 'object' || Array.isArray(settings)) return WORKFLOW_RUN_SCHEMA_VERSION;
+  // The same content test as the config file's version 7 (M68 `v38b9gxj`): some entry has non-empty `params`.
+  return commandsNeedParamsVersion((settings as Record<string, unknown>).commands)
+    ? WORKFLOW_RUN_SCHEMA_VERSION_PARAMS
+    : WORKFLOW_RUN_SCHEMA_VERSION;
+}
 
 /**
  * The engine's own reasons of `waiting` (M66 `2cfcivj6`, code-snippet
@@ -193,7 +226,7 @@ export const WORKFLOW_REFUSALS = {
   WORKFLOW_DESCRIPTION_INVALID: 422,
   /** 2.1.129: a settings key outside the description's `settings`, or a value against its declaration. */
   WORKFLOW_SETTING_INVALID: 422,
-  /** 2.1.129: a run file whose `$schemaVersion` is not {@link WORKFLOW_RUN_SCHEMA_VERSION}. */
+  /** 2.1.129: a run file whose `$schemaVersion` is outside {@link WORKFLOW_RUN_SCHEMA_VERSIONS} (2.2.47: `3`, `4`). */
   WORKFLOW_RUN_UNSUPPORTED: 422,
   WORKFLOW_INPUT_NOT_FOUND: 404,
   ANSWER_REQUIRED: 422,
@@ -267,7 +300,8 @@ export interface WorkflowDecision {
 
 /** The run file `<id>.json` (code-snippet `plik-przebiegu-workflow`). */
 export interface WorkflowRunFile {
-  $schemaVersion: typeof WORKFLOW_RUN_SCHEMA_VERSION;
+  /** 2.2.47: `4` iff `settings.commands` carries `params`, otherwise `3` ({@link workflowRunSchemaVersionFor}). */
+  $schemaVersion: WorkflowRunSchemaVersion;
   id: string;
   /** 2.1.129 (M66 `vhzwphy5`): the id of the Workflow project whose description the run executes. */
   workflowProject: string;

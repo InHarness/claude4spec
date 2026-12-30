@@ -139,7 +139,13 @@ export interface OpenThreadAndRunTurnInput {
    * levels. Absent = `medium` on the first turn, the turn-1 level when continuing.
    */
   effort?: ReasoningLevel;
-  /** Absent = the headless turn's bound (`ASK_TURN_TIMEOUT_MS`). */
+  /**
+   * 2.2.47 (M05 `nswa9jpt` "Limit tury", `cfxw2emz`): the optional turn limit,
+   * handed to the runtime as the adapter's `timeoutMs`. Absent = the limit of a
+   * server-function turn with no limit given, `ASK_TURN_TIMEOUT_MS` (15 min) —
+   * shorter than the idle budget, so such a turn arms no idle clock. A caller
+   * passing the 24 h backstop (`TURN_TIMEOUT_MS`) gets a turn that arms it.
+   */
   timeoutMs?: number;
   /**
    * 2.1.114 (M66 `4wjznbrz`): a question of the agent in the turn — the
@@ -440,6 +446,7 @@ export async function openThreadAndRunTurn(
       onUserInput,
       headless: true,
       agentPromptNote: HEADLESS_TURN_PROMPT_NOTE,
+      // M05 `nswa9jpt`: the given turn limit, else 15 min for a server-function turn.
       timeoutMs: input.timeoutMs ?? ASK_TURN_TIMEOUT_MS,
       ...(disableBackgroundTasks ? { disableBackgroundTasks: true } : {}),
     });

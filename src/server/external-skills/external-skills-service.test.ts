@@ -122,16 +122,21 @@ describe('renderers', () => {
 });
 
 /**
- * 2.1.74 (M22 `m22dimpl`, step 5) — the skill does not touch the patch flag: a
- * patch's `applied` is set by the patch thread's agent after folding it in, or
- * by a human in the UI. So the skill neither sets it nor claims that only a
- * human does.
+ * 2.1.74 (M22 `m22dimpl`, step 5) — the skill does not touch the patch. 2.2.47
+ * (M22 `8hsblabi`): the wording "flag" becomes "state" — a patch's state is set
+ * by the patch thread's agent after implementing OR REJECTING it, or by a human
+ * in the UI. So the skill neither sets it nor claims that only a human does.
  */
-describe('c4s-brief-implementer and the patch flag (2.1.74)', () => {
-  it('[section:m22dimpl] marks the brief implemented, never the patch applied, and does not claim the patch flag is a human-only act', () => {
+describe('c4s-brief-implementer and the patch state (2.2.47)', () => {
+  it('[section:m22dimpl] [section:8hsblabi] marks the brief implemented, never touches the patch state, and does not claim the patch state is a human-only act', () => {
     const body = renderBriefImplementerSkill(CODEBASE_CTX);
     expect(body).toContain('c4s mark-brief-implemented <brief-path>');
-    expect(body).not.toMatch(/mark_patch_applied|mark-patch-applied|applied: true/);
+    expect(body).not.toMatch(/mark_patch_applied|mark-patch-applied|mark_patch_rejected|mark-patch-rejected|applied: true|state: (applied|rejected)/);
+    // The state, not a flag: set by the patch thread's agent after implementing or rejecting, or by a human in the UI.
+    expect(body).toContain(
+      "This skill never touches a patch: a patch's **state** is set by the agent of the patch thread after implementing or rejecting the patch, or by a human in the UI.",
+    );
+    expect(body).not.toMatch(/patch flag|flag of the patch/i);
     expect(body).not.toMatch(/patch[^\n]*\bapplied\b[^\n]*(only|solely|exclusively)[^\n]*(human|user)/i);
     expect(body).not.toMatch(/(only|solely|exclusively)[^\n]*(human|user)[^\n]*\bapplied\b/i);
   });

@@ -145,6 +145,8 @@ Like every other command in this skill, this one goes through the server — see
 
 \`implemented: true\` is a **declaration**, not a computed fact derived from git. A revert on main does NOT roll the flag back. Set it ONLY when implementation is realistically done — never proactively or "just in case".
 
+This skill never touches a patch: a patch's **state** is set by the agent of the patch thread after implementing or rejecting the patch, or by a human in the UI.
+
 ### 6. Hand-off
 
 The spec-author sees your patches in the specification project, grouped under the release you pinned them to, and folds each deviation back into the specification. That lifecycle lives entirely on the specification side; you only write the raw markdown patch body via \`c4s create-patch\`.

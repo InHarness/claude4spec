@@ -18,7 +18,9 @@
  * code changes (`write_code_file`, `smart_replace`, `move_code_file`,
  * `delete_code_file`), the command tools (`list_commands`, `run_command`, over
  * the run's command set from the run file's `settings`; an interrupted turn
- * kills the running command's process tree — `implementations/run-commands.ts`),
+ * kills the running command's process tree — `implementations/run-commands.ts`;
+ * 2.2.47: `get_command_output`, the thread's retained output of `run_command`
+ * read through the M39 text-read core — `implementations/command-output.ts`),
  * `create_patch`, `mark_brief_implemented` and `get_dependencies`. Which node calls what is said only by the description's
  * prompts (a soft gate). The reading nodes (planner, verifier, reviewer,
  * auditor) run in `code_reader`, with no such server at all
@@ -77,6 +79,12 @@ import { CodeWriteError, CodeWriters, type CodeWriteRoot } from '../implementati
 import * as CODE_WRITE from '../implementations/code-write-schema.js';
 import type { ByteRecordMount } from '../workspace/root-registry-runtime.js';
 import { RunCommandError, runCommandSet, runGrantedCommand } from '../implementations/run-commands.js';
+import type { RetainedOutputStore } from '../project-commands/output-store.js';
+import type { ParamValues } from '../project-commands/substitution.js';
+import { CommandOutputError, readCommandOutput, type GetCommandOutputArgs } from '../implementations/command-output.js';
+import { GET_COMMAND_OUTPUT_DESCRIPTION, GET_COMMAND_OUTPUT_INPUT_SCHEMA } from '../implementations/command-output-schema.js';
+
+export { GET_COMMAND_OUTPUT_DESCRIPTION } from '../implementations/command-output-schema.js';
 
 export const IMPLEMENTATION_TOOLS_SERVER = 'implementation-tools';
 
@@ -104,11 +112,21 @@ export const MARK_BRIEF_IMPLEMENTED_DESCRIPTION =
 export const CREATE_PATCH_DESCRIPTION =
   'File a patch when the release of a declared spec project you implemented against is wrong: silent on something the code needs, assuming an API or behaviour that does not exist, contradicting the code or itself, ambiguous, or infeasible. Never file work you did not finish or that was out of your scope — that is not a patch. One patch per call; it lands in the spec project for its author to apply. Name the spec project and the release you read, describe what is wrong in one line, and put the details in the body.';
 // 2.1.122 (M65 `1zgve19j`, mcp-tool `implementation-tools-list-commands`, M68) — the run's command set.
+// 2.2.47 (M68 `3jem3087`): each command lists the parameters it accepts.
 export const LIST_COMMANDS_DESCRIPTION =
-  'List the project commands you may run, each with its id, kind (`check`, `setup` or `other`), the exact command line it runs and its time limit in seconds. The `run` text is what the command does. Run one with `run_command`. Takes no arguments.';
+  'List the project commands you may run, each with its id, kind (`check`, `setup` or `other`), the exact command line it runs, its time limit in seconds and the parameters it accepts. The `run` text is what the command does; a `{{name}}` word in it is where the value of parameter `name` goes. Each parameter says what value to give, whether it is required, its default, whether it takes a list and the pattern a value must match. Run one with `run_command`. Takes no arguments.';
 // 2.1.122 (M65 `1zgve19j`, mcp-tool `implementation-tools-run-command`, M68) — one command of the set.
+// 2.2.47 (M68 `3jem3087`, `0gigzc06`, `ek6cb95o`, `nr8w64oi`): values in `args`, the turn deadline, retained output.
 export const RUN_COMMAND_DESCRIPTION =
-  'Run one project command by its id, exactly as registered, in the project directory, and get its exit code and output. The command takes no extra arguments: a narrower run is a separate registered command. Output longer than the limit keeps its head and tail. A command still running at its time limit is killed and returns `timedOut: true`. Exit code 127 means the shell did not find the command\'s program.';
+  'Run one project command by its id in the project directory and get its exit code and output. A command may declare parameters (see `list_commands`): pass their values by name in `args`, and the command runs exactly as registered with each value inserted as one quoted shell word. A required parameter without a default must get a value; an undeclared parameter or a value its pattern rejects is refused before the command starts. The result carries `run`: the exact command line that ran, after values were inserted and before shell expansion. `output` is a short excerpt; when it was cut, read the rest with `get_command_output`, using the call `truncationHint` gives. Parameter values are echoed in the result and kept in the thread transcript: never pass a secret as a value; a secret reaches the command through the environment. The time limit is the command\'s `timeoutSeconds`, shortened to the time left in your turn minus a safety margin. A command still running at the limit is killed and returns `timedOut: true` with `exitCode: null` and `timeoutCause`: `command` means the command needs more time than its own limit; `deadline` means your turn is running out of time, so running it again in this turn will not help. When too little of your turn is left, the command does not start: the result has `timeoutCause: "deadline"`, `durationMs: 0` and empty output. Exit code 127 means the shell did not find the command\'s program, or the shell itself could not start.';
+/** 2.2.47 (mcp-tool `implementation-tools-run-command`): the description of the `args` input, verbatim. */
+export const RUN_COMMAND_ARGS_DESCRIPTION =
+  "Values of the command's declared parameters, by parameter name: a string, or a list of strings for a parameter marked `multiple` (an empty list means no value). Omit a parameter to use its default or to leave an optional one out.";
+/** 2.2.47: the `args` input of `run_command` — an object of string | string[], optional. */
+export const RUN_COMMAND_ARGS_SCHEMA = z
+  .record(z.string(), z.union([z.string(), z.array(z.string())]))
+  .optional()
+  .describe(RUN_COMMAND_ARGS_DESCRIPTION);
 export const DELETE_CODE_FILE_DESCRIPTION =
   "Delete one file, text or binary, in one code root of this project. The code roots and their directories are listed in `<project_roots>`. Deleting a file that does not exist returns `unchanged`, so repeating a call is safe. Returns `references`: text files of the same root that still contain the deleted path, as candidates to update — a relative import (`../`) may not be listed, and other code roots are not searched. Nothing is committed.";
 
@@ -133,6 +151,7 @@ export const IMPLEMENTATION_TOOLS = [
   'delete_code_file',
   'list_commands',
   'run_command',
+  'get_command_output',
   'create_patch',
   'mark_brief_implemented',
 ] as const;
@@ -248,8 +267,15 @@ export interface ImplementationToolsContext {
    * transport of an interrupted turn).
    */
   signal?: AbortSignal;
-  /** `run_command`'s fixed limit in seconds; tests pass a small one. Default `RUN_COMMAND_TOOL_LIMIT_SECONDS`. */
-  commandToolLimitSeconds?: number;
+  /**
+   * 2.2.47 (M68 → M05, M05 `yeplbpzz`): the time the thread's turn has left,
+   * in ms — `turnRemainingMs` over the active-turn registry; `null` when no
+   * turn deadline is known. `run_command` passes `now + remaining` to the
+   * executor as its deadline; absent or `null`: no deadline. Tests fake it.
+   */
+  turnRemainingMs?: () => number | null;
+  /** 2.2.47: the retained output store of `run_command`; tests pass their own. Default the process's store. */
+  commandOutputStore?: RetainedOutputStore;
 }
 
 /**
@@ -371,6 +397,7 @@ export function buildImplementationToolsServer(ctx: ImplementationToolsContext):
         if (err instanceof WorkflowRunFileError || err instanceof WorkflowRunIdError) return toolError(err.code, err.message);
         if (err instanceof CodeWriteError) return toolError(err.code, err.message, err.hint, err.data);
         if (err instanceof RunCommandError) return toolError(err.code, err.message, err.hint, err.data);
+        if (err instanceof CommandOutputError) return toolError(err.code, err.message, err.hint, err.data);
         return toolFailure(err);
       }
     };
@@ -460,6 +487,7 @@ export function buildImplementationToolsServer(ctx: ImplementationToolsContext):
       'list_commands',
       LIST_COMMANDS_DESCRIPTION,
       {},
+      // 2.2.47: every item carries `params` (`[]` for a command without params).
       guarded('list_commands', () => ({ commands: runCommandSet(readPinnedRun(ctx).settings) })),
       READ_HINTS,
     ),
@@ -471,21 +499,45 @@ export function buildImplementationToolsServer(ctx: ImplementationToolsContext):
       RUN_COMMAND_DESCRIPTION,
       {
         id: z.string().describe('Id of a command returned by `list_commands`.'),
+        args: RUN_COMMAND_ARGS_SCHEMA,
       },
       guarded('run_command', async (args, extra) => {
         const commands = runCommandSet(readPinnedRun(ctx).settings);
+        // 2.2.47 (M68 → M05): the turn deadline of the thread; none known → no deadline.
+        const remaining = ctx.turnRemainingMs?.() ?? null;
+        const deadline = remaining === null ? undefined : Date.now() + remaining;
+        const values = isRecord(args.args) ? (args.args as ParamValues) : undefined;
         const { signal, dispose } = callSignal(extra, ctx.signal);
         try {
           return await runGrantedCommand(commands, typeof args.id === 'string' ? args.id : '', {
             cwd: ctx.projectDir,
+            threadId: ctx.threadId,
+            ...(values ? { args: values } : {}),
+            ...(deadline !== undefined ? { deadline } : {}),
             ...(signal ? { signal } : {}),
-            ...(ctx.commandToolLimitSeconds !== undefined ? { toolLimitSeconds: ctx.commandToolLimitSeconds } : {}),
+            ...(ctx.commandOutputStore ? { store: ctx.commandOutputStore } : {}),
           });
         } finally {
           dispose();
         }
       }),
       { readOnlyHint: false },
+    ),
+    // 2.2.47 (mcp-tool `implementation-tools-get-command-output`, M68 `nr8w64oi`, coupling M68 → M39):
+    // the retained output of a `run_command` of THIS thread, read through the windowed text-read
+    // core; an id this thread does not keep — another thread's included — is COMMAND_OUTPUT_NOT_AVAILABLE.
+    get_command_output: mcpTool(
+      'get_command_output',
+      GET_COMMAND_OUTPUT_DESCRIPTION,
+      GET_COMMAND_OUTPUT_INPUT_SCHEMA,
+      guarded('get_command_output', (args) =>
+        readCommandOutput(
+          ctx.threadId,
+          { ...(args as Omit<GetCommandOutputArgs, 'executionId'>), executionId: typeof args.executionId === 'string' ? args.executionId : '' },
+          ctx.commandOutputStore ? { store: ctx.commandOutputStore } : {},
+        ),
+      ),
+      READ_HINTS,
     ),
     // 2.1.121 (mcp-tool `implementation-tools-create-patch`, M23 `m23mcp01`): files
     // a deviation as a patch in the named spec project, pinned to the named

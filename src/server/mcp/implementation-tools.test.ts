@@ -49,11 +49,14 @@ import {
   implementationSources,
   type ImplementationSpecSources,
 } from './implementation-tools.js';
+import { COMMAND_DEADLINE_RESERVE_MS } from '../project-commands/executor.js';
+import { RetainedOutputStore } from '../project-commands/output-store.js';
 import { RootRegistry } from '../roots/registry.js';
 import { capabilityModelOf } from '../project-types/capabilities.js';
 import { CATALOG } from '../operations/catalog.js';
 import { registerCoreOperations } from '../operations/core-operations.js';
 import * as CODE_WRITE from '../implementations/code-write-schema.js';
+import { GET_COMMAND_OUTPUT_INPUT_SCHEMA } from '../implementations/command-output-schema.js';
 import { FileWatchRuntime, type WatchSubscriber } from '../fs/watcher.js';
 import { ReactionBinder } from '../fs/reactions.js';
 import { registerCoreReactions, type CoreReactionContext } from '../workspace/core-reactions.js';
@@ -64,6 +67,7 @@ import type { Root, WsEvent } from '../../shared/types.js';
 import type { SpecProjectReadSource, SpecProjectReadsDeps } from '../code-spec-projects/spec-project-reads.js';
 import type { AccessConfig } from '../config.js';
 import { DomainError } from '../services/tags.js';
+import { createPatch as createPatchOperation } from '../services/patch-write.js';
 import { expectToolMatchesToolRecord, type WriteToolRecord } from '../../../tests/helpers/write-tool-records.js';
 import { PATCH_TOOL_RECORDS } from '../../../tests/helpers/patch-tool-records.js';
 import { CodeRootReader } from '../code-root/code-root-reader.js';
@@ -211,18 +215,57 @@ const RECORDS: Record<string, WriteToolRecord> = {
   'implementation-tools-list-commands': {
     server: 'implementation-tools',
     name: 'list_commands',
+    // 2.2.47 (M68 `3jem3087`): the parameters each command accepts.
     description:
-      'List the project commands you may run, each with its id, kind (`check`, `setup` or `other`), the exact command line it runs and its time limit in seconds. The `run` text is what the command does. Run one with `run_command`. Takes no arguments.',
+      'List the project commands you may run, each with its id, kind (`check`, `setup` or `other`), the exact command line it runs, its time limit in seconds and the parameters it accepts. The `run` text is what the command does; a `{{name}}` word in it is where the value of parameter `name` goes. Each parameter says what value to give, whether it is required, its default, whether it takes a list and the pattern a value must match. Run one with `run_command`. Takes no arguments.',
     params: [],
     hints: READ_HINTS,
   },
   'implementation-tools-run-command': {
     server: 'implementation-tools',
     name: 'run_command',
+    // 2.2.47 (M68 `3jem3087`, `0gigzc06`, `ek6cb95o`, `nr8w64oi`): `args`, the turn deadline, retained output.
     description:
-      "Run one project command by its id, exactly as registered, in the project directory, and get its exit code and output. The command takes no extra arguments: a narrower run is a separate registered command. Output longer than the limit keeps its head and tail. A command still running at its time limit is killed and returns `timedOut: true`. Exit code 127 means the shell did not find the command's program.",
-    params: [{ name: 'id', type: 'string', required: true, description: 'Id of a command returned by `list_commands`.' }],
+      'Run one project command by its id in the project directory and get its exit code and output. A command may declare parameters (see `list_commands`): pass their values by name in `args`, and the command runs exactly as registered with each value inserted as one quoted shell word. A required parameter without a default must get a value; an undeclared parameter or a value its pattern rejects is refused before the command starts. The result carries `run`: the exact command line that ran, after values were inserted and before shell expansion. `output` is a short excerpt; when it was cut, read the rest with `get_command_output`, using the call `truncationHint` gives. Parameter values are echoed in the result and kept in the thread transcript: never pass a secret as a value; a secret reaches the command through the environment. The time limit is the command\'s `timeoutSeconds`, shortened to the time left in your turn minus a safety margin. A command still running at the limit is killed and returns `timedOut: true` with `exitCode: null` and `timeoutCause`: `command` means the command needs more time than its own limit; `deadline` means your turn is running out of time, so running it again in this turn will not help. When too little of your turn is left, the command does not start: the result has `timeoutCause: "deadline"`, `durationMs: 0` and empty output. Exit code 127 means the shell did not find the command\'s program, or the shell itself could not start.',
+    params: [
+      { name: 'id', type: 'string', required: true, description: 'Id of a command returned by `list_commands`.' },
+      {
+        name: 'args',
+        type: 'object',
+        required: false,
+        description:
+          "Values of the command's declared parameters, by parameter name: a string, or a list of strings for a parameter marked `multiple` (an empty list means no value). Omit a parameter to use its default or to leave an optional one out.",
+      },
+    ],
     hints: { readOnlyHint: false, destructiveHint: null, idempotentHint: null, openWorldHint: null },
+  },
+  // 2.2.47 (M68 `nr8w64oi`) — the read of run_command's retained output, through the M39 text-read core.
+  'implementation-tools-get-command-output': {
+    server: 'implementation-tools',
+    name: 'get_command_output',
+    description:
+      'Read the full output of a command you ran with `run_command` in this thread. `run_command` returns only a short excerpt; when it was cut, its `truncationHint` gives the ready call to this tool. Pass the `executionId` from that result. Call it with `range` to read a window of lines, or with `regex` (or `query`) to find lines — every hit carries its line number, so you can read the window around it next. On truncation, call again with the arguments `truncationHint` gives. The output is kept for a limited number of recent runs and is gone after a server restart; an id from another thread is treated as unknown.',
+    params: [
+      { name: 'executionId', type: 'string', required: true, description: '`executionId` from a `run_command` result of this thread.' },
+      {
+        name: 'range',
+        type: 'object | object[]',
+        required: false,
+        description:
+          'Scope: one window { start, end, offset? } or a list of windows, 1-based and inclusive, counted in lines of the output. Overlapping windows are merged. Take `offset` only from `truncationHint`. A start past the end of the output is refused with its line count.',
+      },
+      {
+        name: 'regex',
+        type: 'string',
+        required: false,
+        description:
+          'Regular expression matched per line, case-insensitively; returns hits instead of content. A pattern that can only match across lines is refused.',
+      },
+      { name: 'query', type: 'string', required: false, description: 'Case-insensitive phrase; returns hits instead of content.' },
+      { name: 'limit', type: 'number', required: false, description: 'Page size of the hit list.' },
+      { name: 'offset', type: 'number', required: false, description: 'Position in the hit list; take the next one from `truncationHint`.' },
+    ],
+    hints: READ_HINTS,
   },
 };
 
@@ -424,6 +467,7 @@ describe('implementation-tools — the whole set in every brief_implementation t
       'delete_code_file',
       'list_commands',
       'run_command',
+      'get_command_output',
       'create_patch',
       'mark_brief_implemented',
     ]);
@@ -496,7 +540,11 @@ function setRunSettings(w: World, settings: Record<string, unknown>): void {
   writeWorkflowRunFile(w.runs, file);
 }
 
-async function connectWith(w: World, pin: TestPin, extra: { signal?: AbortSignal; commandToolLimitSeconds?: number } = {}) {
+async function connectWith(
+  w: World,
+  pin: TestPin,
+  extra: { signal?: AbortSignal; turnRemainingMs?: () => number | null; commandOutputStore?: RetainedOutputStore; threadId?: string } = {},
+) {
   const server = buildImplementationToolsServer({
     threadId: 't1',
     pin: pinOf(pin),
@@ -558,8 +606,8 @@ describe('implementation-tools — list_commands and run_command (2.1.122, M65 1
     });
     expect((await call(client, 'list_commands')).body).toEqual({
       commands: [
-        { id: 'type-check', kind: 'check', run: './node_modules/.bin/tsc --noEmit', timeoutSeconds: 300 },
-        { id: 'lint', kind: 'check', run: 'npm run lint', timeoutSeconds: 120 },
+        { id: 'type-check', kind: 'check', run: './node_modules/.bin/tsc --noEmit', timeoutSeconds: 300, params: [] },
+        { id: 'lint', kind: 'check', run: 'npm run lint', timeoutSeconds: 120, params: [] },
       ],
     });
 
@@ -568,7 +616,21 @@ describe('implementation-tools — list_commands and run_command (2.1.122, M65 1
       { id: 'typecheck', kind: 'check', run: 'tsc --noEmit', timeoutSeconds: 300 },
     ];
     setRunSettings(w, { commands, 'implementation.checks': [{ name: 'other', run: 'x', timeoutSeconds: 1 }] });
-    expect((await call(client, 'list_commands')).body).toEqual({ commands });
+    // 2.2.47: a command without params lists `params: []`.
+    expect((await call(client, 'list_commands')).body).toEqual({ commands: commands.map((c) => ({ ...c, params: [] })) });
+  });
+
+  it('[entity:implementation-tools-list-commands] 2.2.47 (M68 `3jem3087`): each item carries its `params` — name, description, required, default?, multiple?, pattern?', async () => {
+    const w = world();
+    const params = [
+      { name: 'files', description: 'Test files to run, relative to the project directory.', required: true, multiple: true },
+      { name: 'reporter', description: 'Reporter name.', required: false, default: 'dot', pattern: '[a-z]+' },
+    ];
+    setRunSettings(w, { commands: [{ id: 'test-files', kind: 'other', run: 'npx vitest run {{files}} --reporter {{reporter}}', timeoutSeconds: 300, params }] });
+    const { client } = await connect(w, BUILDER_PIN);
+    expect((await call(client, 'list_commands')).body).toEqual({
+      commands: [{ id: 'test-files', kind: 'other', run: 'npx vitest run {{files}} --reporter {{reporter}}', timeoutSeconds: 300, params }],
+    });
   });
 
   it('[entity:implementation-tools-run-command] runs a command of the set in the project directory and answers its exit code and output; `passed` iff exit 0; an id outside the set is refused', async () => {
@@ -584,7 +646,15 @@ describe('implementation-tools — list_commands and run_command (2.1.122, M65 1
 
     const ok = await call(client, 'run_command', { id: 'where' });
     expect(ok.isError).toBe(false);
-    expect(ok.body).toMatchObject({ id: 'where', exitCode: 0, timedOut: false, truncated: false, passed: true });
+    expect(ok.body).toMatchObject({
+      id: 'where',
+      run: 'pwd -P; echo on-stderr 1>&2',
+      exitCode: 0,
+      timedOut: false,
+      timeoutCause: null,
+      truncated: false,
+      passed: true,
+    });
     expect(ok.body.output).toContain(fs.realpathSync(w.root));
     expect(ok.body.output).toContain('on-stderr');
     expect(typeof ok.body.durationMs).toBe('number');
@@ -600,14 +670,115 @@ describe('implementation-tools — list_commands and run_command (2.1.122, M65 1
     expect(stray.body.code).toBe('COMMAND_NOT_AVAILABLE');
   });
 
+  // 2.2.47: the retired `ac-komenda-z-narzedzia-agenta-dluzsza-ni` (the tool's fixed limit) is gone with the
+  // limit; the tool's limit is the command's `timeoutSeconds` shortened only by the turn deadline (below).
+
+  it('[ac:ac-wynik-run-command-niesie-executionid] [entity:implementation-tools-run-command] the result of run_command carries `executionId` — the tool always retains the output', async () => {
+    const w = world();
+    setRunSettings(w, { commands: [{ id: 'hello', kind: 'other', run: 'echo hello', timeoutSeconds: 30 }] });
+    const { client } = await connect(w, BUILDER_PIN);
+    const r = await call(client, 'run_command', { id: 'hello' });
+    expect(r.isError).toBe(false);
+    expect(typeof r.body.executionId).toBe('string');
+    expect(r.body.executionId).not.toBe('');
+    expect(Object.keys(r.body).sort()).toEqual(
+      ['id', 'run', 'exitCode', 'timedOut', 'timeoutCause', 'output', 'truncated', 'lines', 'durationMs', 'passed', 'executionId'].sort(),
+    );
+  });
+
+  it('[ac:ac-opis-run-command-mowi-ze-wartosci-par] [entity:implementation-tools-run-command] the description of run_command says parameter values are echoed and never to pass a secret as a value', async () => {
+    const w = world();
+    const { server } = await connect(w, BUILDER_PIN);
+    const description = declared(server, 'run_command').description;
+    expect(description).toContain('Parameter values are echoed in the result and kept in the thread transcript');
+    expect(description).toContain('never pass a secret as a value');
+    expect(description).not.toContain('takes no extra arguments');
+  });
+
   it.skipIf(process.platform === 'win32')(
-    '[entity:implementation-tools-run-command] the limit is the shorter of the command\'s `timeoutSeconds` and the tool\'s fixed limit: past it the tree is killed and `timedOut: true`',
+    '[entity:implementation-tools-run-command] 2.2.47 (M68 `3jem3087`): `args` values are inserted as quoted words and `run` shows the line that ran; an undeclared param is refused with INVALID_ARGUMENT before start',
+    async () => {
+      const w = world();
+      setRunSettings(w, {
+        commands: [
+          {
+            id: 'say',
+            kind: 'other',
+            run: 'echo {{word}} > said.txt',
+            timeoutSeconds: 30,
+            params: [{ name: 'word', description: 'What to say.', required: true }],
+          },
+        ],
+      });
+      const { client } = await connect(w, BUILDER_PIN);
+      const r = await call(client, 'run_command', { id: 'say', args: { word: 'hi there' } });
+      expect(r.body).toMatchObject({ id: 'say', run: "echo 'hi there' > said.txt", exitCode: 0, passed: true });
+      expect(fs.readFileSync(path.join(w.root, 'said.txt'), 'utf8')).toBe('hi there\n');
+
+      fs.rmSync(path.join(w.root, 'said.txt'));
+      const refused = await call(client, 'run_command', { id: 'say', args: { word: 'x', other: 'y' } });
+      expect(refused.isError).toBe(true);
+      expect(refused.body.code).toBe('INVALID_ARGUMENT');
+      expect(fs.existsSync(path.join(w.root, 'said.txt'))).toBe(false);
+    },
+    15_000,
+  );
+
+  it(
+    '[ac:ac-wywolanie-komendy-gdy-do-terminu-wola] [ac:ac-wynik-run-command-ktorego-komenda-nie] [ac:ac-wynik-komendy-ktora-nie-wystartowala] [ac:ac-wynik-komendy-ktora-nie-wystartowala-2] with no more than the reserve left in the turn the command does not start: `exitCode: null`, `lines: 0`, `timeoutCause: "deadline"`, and the result still carries `executionId`',
+    async () => {
+      const w = world();
+      setRunSettings(w, { commands: [{ id: 'mark', kind: 'other', run: 'touch ran.marker', timeoutSeconds: 30 }] });
+      const { client } = await connectWith(w, BUILDER_PIN, { turnRemainingMs: () => COMMAND_DEADLINE_RESERVE_MS });
+      const r = await call(client, 'run_command', { id: 'mark' });
+      expect(r.isError).toBe(false);
+      expect(r.body).toMatchObject({
+        id: 'mark',
+        exitCode: null,
+        timedOut: true,
+        timeoutCause: 'deadline',
+        output: '',
+        truncated: false,
+        lines: 0,
+        durationMs: 0,
+        passed: false,
+      });
+      expect(typeof r.body.executionId).toBe('string');
+      expect(r.body.executionId).not.toBe('');
+      expect(fs.existsSync(path.join(w.root, 'ran.marker'))).toBe(false);
+    },
+  );
+
+  it.skipIf(process.platform === 'win32')(
+    '[ac:ac-komenda-z-narzedzia-agenta-biegnie-do] with more than `timeoutSeconds` plus the reserve left in the turn the command runs to its own `timeoutSeconds`: `timeoutCause: "command"`',
+    async () => {
+      const w = world();
+      setRunSettings(w, { commands: [{ id: 'hang', kind: 'other', run: TREE_RUN, timeoutSeconds: 1 }] });
+      const { client } = await connectWith(w, BUILDER_PIN, { turnRemainingMs: () => 60 * 60_000 });
+      const r = await call(client, 'run_command', { id: 'hang' });
+      expect(r.body).toMatchObject({ id: 'hang', exitCode: null, timedOut: true, timeoutCause: 'command', passed: false });
+      expect(r.body.durationMs).toBeGreaterThanOrEqual(900);
+      const child = Number(fs.readFileSync(path.join(w.root, 'child.pid'), 'utf8'));
+      expect(await waitFor(() => !alive(child))).toBe(true);
+    },
+    15_000,
+  );
+
+  it.skipIf(process.platform === 'win32')(
+    '[ac:ac-komenda-z-narzedzia-agenta-ktorej-tim] a command whose `timeoutSeconds` reaches past the turn deadline minus the reserve is killed at latest the reserve before the turn deadline: `timeoutCause: "deadline"`',
     async () => {
       const w = world();
       setRunSettings(w, { commands: [{ id: 'hang', kind: 'other', run: TREE_RUN, timeoutSeconds: 300 }] });
-      const { client } = await connectWith(w, BUILDER_PIN, { commandToolLimitSeconds: 1 });
+      // The turn deadline: the reserve plus one second from the call.
+      const before = Date.now();
+      const deadline = before + COMMAND_DEADLINE_RESERVE_MS + 1_000;
+      const { client } = await connectWith(w, BUILDER_PIN, { turnRemainingMs: () => Math.max(0, deadline - Date.now()) });
       const r = await call(client, 'run_command', { id: 'hang' });
-      expect(r.body).toMatchObject({ id: 'hang', exitCode: null, timedOut: true, passed: false });
+      const after = Date.now();
+      expect(r.body).toMatchObject({ id: 'hang', exitCode: null, timedOut: true, timeoutCause: 'deadline', passed: false });
+      // Killed by `deadline − reserve` (one second after the call), not after the command's 300 s; a small slack
+      // for the kill and the transport.
+      expect(after).toBeLessThanOrEqual(deadline - COMMAND_DEADLINE_RESERVE_MS + 4_000);
       const child = Number(fs.readFileSync(path.join(w.root, 'child.pid'), 'utf8'));
       expect(await waitFor(() => !alive(child))).toBe(true);
     },
@@ -653,6 +824,137 @@ describe('implementation-tools — list_commands and run_command (2.1.122, M65 1
       await client.close();
       await pending;
       expect(await waitFor(() => !alive(child))).toBe(true);
+    },
+    15_000,
+  );
+});
+
+describe('implementation-tools — get_command_output and the truncationHint of run_command (2.2.47, M68 nr8w64oi, M68 → M39)', () => {
+  const stores: RetainedOutputStore[] = [];
+  afterEach(() => {
+    for (const s of stores.splice(0)) s.clear();
+  });
+  const newStore = (): RetainedOutputStore => {
+    const s = new RetainedOutputStore();
+    stores.push(s);
+    return s;
+  };
+  /** A command printing `line 1` … `line <n>`, one per line. */
+  const linesRun = (n: number) => `i=1; while [ $i -le ${n} ]; do echo "line $i"; i=$((i+1)); done`;
+
+  it('[entity:implementation-tools-get-command-output] the record\'s name, description, params and hints (readOnlyHint, idempotentHint); mounted next to list_commands and run_command', async () => {
+    const w = world();
+    const { server } = await connect(w, BUILDER_PIN);
+    expectToolMatchesToolRecord(declared(server, 'get_command_output'), RECORDS['implementation-tools-get-command-output']!);
+    const names = server.tools.map((t) => t.name);
+    expect(names.indexOf('get_command_output')).toBe(names.indexOf('run_command') + 1);
+  });
+
+  it.skipIf(process.platform === 'win32')(
+    '[ac:ac-uciety-wynik-run-command-niesie-trunc] [entity:implementation-tools-run-command] a cut run_command result carries a truncationHint with the ready get_command_output call; its arguments, passed to get_command_output, return the rest of the output',
+    async () => {
+      const w = world();
+      setRunSettings(w, { commands: [{ id: 'many', kind: 'other', run: linesRun(200), timeoutSeconds: 30 }, { id: 'few', kind: 'other', run: 'echo one', timeoutSeconds: 30 }] });
+      const store = newStore();
+      const { client } = await connectWith(w, BUILDER_PIN, { commandOutputStore: store });
+
+      const short = await call(client, 'run_command', { id: 'few' });
+      expect(short.body.truncated).toBe(false);
+      expect(short.body).not.toHaveProperty('truncationHint');
+
+      const r = await call(client, 'run_command', { id: 'many' });
+      expect(r.body).toMatchObject({ id: 'many', truncated: true, lines: 200, passed: true });
+      expect(r.body.output).not.toContain('line 100\n');
+      const hint = r.body.truncationHint as string;
+      expect(hint).toContain('get_command_output');
+      const m = /executionId: ("[^"]+"), range: \{ start: (\d+), end: (\d+) \}/.exec(hint);
+      expect(m, hint).not.toBeNull();
+      const args = { executionId: JSON.parse(m![1]!) as string, range: { start: Number(m![2]), end: Number(m![3]) } };
+      expect(args.executionId).toBe(r.body.executionId);
+
+      const rest = await call(client, 'get_command_output', args);
+      expect(rest.isError).toBe(false);
+      expect(rest.body).toMatchObject({ executionId: r.body.executionId, id: 'many', truncated: false });
+      expect(rest.body.lines).toBeGreaterThanOrEqual(200);
+      const content = (rest.body.windows as Array<{ content: string }>).map((x) => x.content).join('\n');
+      expect(content.split('\n').filter((l) => l.startsWith('line '))).toEqual(Array.from({ length: 200 }, (_, i) => `line ${i + 1}`));
+      expect(rest.body).not.toHaveProperty('hash');
+    },
+    15_000,
+  );
+
+  it.skipIf(process.platform === 'win32')(
+    '[ac:ac-get-command-output-z-regex-zwraca-tra] [entity:implementation-tools-get-command-output] `regex` returns hits with their line numbers; a range past the end is INVALID_ARGUMENT with the line count',
+    async () => {
+      const w = world();
+      setRunSettings(w, { commands: [{ id: 'mixed', kind: 'check', run: 'echo ok a; echo ok b; echo FAIL one; echo ok c; echo fail two', timeoutSeconds: 30 }] });
+      const store = newStore();
+      const { client } = await connectWith(w, BUILDER_PIN, { commandOutputStore: store });
+      const r = await call(client, 'run_command', { id: 'mixed' });
+
+      const hits = await call(client, 'get_command_output', { executionId: r.body.executionId, regex: '^fail' });
+      expect(hits.isError).toBe(false);
+      expect(hits.body).toMatchObject({ executionId: r.body.executionId, id: 'mixed', truncated: false });
+      expect(hits.body.hits).toEqual([
+        { line: 3, fragment: 'FAIL one' },
+        { line: 5, fragment: 'fail two' },
+      ]);
+      expect(hits.body).not.toHaveProperty('windows');
+
+      const window = await call(client, 'get_command_output', { executionId: r.body.executionId, range: { start: 2, end: 3 } });
+      expect(window.body.windows).toEqual([{ range: { start: 2, end: 3 }, content: 'ok b\nFAIL one' }]);
+
+      const past = await call(client, 'get_command_output', { executionId: r.body.executionId, range: { start: 99, end: 100 } });
+      expect(past.isError).toBe(true);
+      expect(past.body.code).toBe('INVALID_ARGUMENT');
+    },
+    15_000,
+  );
+
+  it.skipIf(process.platform === 'win32')(
+    '[ac:ac-get-command-output-z-executionid-inne] [entity:implementation-tools-get-command-output] another thread\'s executionId is refused with COMMAND_OUTPUT_NOT_AVAILABLE, exactly like an unknown id, without revealing the output',
+    async () => {
+      const w = world();
+      setRunSettings(w, { commands: [{ id: 'secretive', kind: 'other', run: 'echo very-private-output', timeoutSeconds: 30 }] });
+      const store = newStore();
+      const mine = await connectWith(w, BUILDER_PIN, { commandOutputStore: store, threadId: 't1' });
+      const r = await call(mine.client, 'run_command', { id: 'secretive' });
+      expect((await call(mine.client, 'get_command_output', { executionId: r.body.executionId })).body.windows[0].content).toContain('very-private-output');
+
+      const other = await connectWith(w, BUILDER_PIN, { commandOutputStore: store, threadId: 't2' });
+      const foreign = await call(other.client, 'get_command_output', { executionId: r.body.executionId });
+      expect(foreign.isError).toBe(true);
+      expect(foreign.body.code).toBe('COMMAND_OUTPUT_NOT_AVAILABLE');
+      expect(JSON.stringify(foreign.body)).not.toContain('very-private-output');
+
+      const unknownId = 'cx_000000000000000000000000';
+      const unknown = await call(other.client, 'get_command_output', { executionId: unknownId });
+      expect(unknown.body.code).toBe('COMMAND_OUTPUT_NOT_AVAILABLE');
+      // The same refusal, the id aside: nothing tells the foreign id from one that never existed.
+      expect(JSON.stringify(unknown.body).split(unknownId).join('<id>')).toBe(JSON.stringify(foreign.body).split(r.body.executionId).join('<id>'));
+    },
+    15_000,
+  );
+
+  it.skipIf(process.platform === 'win32')(
+    '[ac:ac-get-command-output-z-executionid-sprz] [entity:implementation-tools-get-command-output] an executionId from before a server restart is refused with COMMAND_OUTPUT_NOT_AVAILABLE',
+    async () => {
+      const w = world();
+      setRunSettings(w, { commands: [{ id: 'hello', kind: 'other', run: 'echo hello', timeoutSeconds: 30 }] });
+      const store = newStore();
+      const before = await connectWith(w, BUILDER_PIN, { commandOutputStore: store });
+      const r = await call(before.client, 'run_command', { id: 'hello' });
+      expect((await call(before.client, 'get_command_output', { executionId: r.body.executionId })).isError).toBe(false);
+
+      // The restart: the process's outputs are removed at its end, and the new process starts with an empty store.
+      store.clear();
+      const after = await connectWith(w, BUILDER_PIN, { commandOutputStore: newStore() });
+      const gone = await call(after.client, 'get_command_output', { executionId: r.body.executionId });
+      expect(gone.isError).toBe(true);
+      expect(gone.body.code).toBe('COMMAND_OUTPUT_NOT_AVAILABLE');
+      // The cleared store itself no longer knows the id either.
+      const cleared = await call(before.client, 'get_command_output', { executionId: r.body.executionId });
+      expect(cleared.body.code).toBe('COMMAND_OUTPUT_NOT_AVAILABLE');
     },
     15_000,
   );
@@ -871,6 +1173,56 @@ describe('implementation-tools — create_patch (2.1.121, M23 `m23mcp01`)', () =
     const missing = await call(client, 'create_patch', { specProject: 'app-spec', release: '9.9.9', desc: 'x', body: 'b' });
     expect(missing.body.code).toBe('RELEASE_NOT_FOUND');
     expect(filed).toHaveLength(1);
+  });
+
+  it('[ac:ac-create-patch-w-kanale-internal-zapisu] P-C1: create_patch on the internal channel, over the spec project\'s real writer (services/patch-write as the project context wires it), leaves a new patch with state: pending and applied: false', async () => {
+    const w = world();
+    const patchesDirAbs = fs.mkdtempSync(path.join(os.tmpdir(), 'c4s-impl-patches-'));
+    try {
+      const patchWriteDeps = { patchesDirAbs, releaseExists: (name: string) => name === '2.2.47' };
+      const ready: SpecProjectReadsDeps = {
+        currentProjectId: 'code',
+        readAccess: () => ({ 'app-spec': { allow: ['patches:write'] } }),
+        workspaceProjects: () => [{ id: 'app-spec' }],
+        states: () => new Map([['app-spec', 'ready' as const]]),
+        readyName: () => 'App spec',
+        readyReleaseCount: () => 1,
+        capabilitiesOfCopy: () => new Set(['pages']) as never,
+        withReleasedSource: async <T,>(_id: string, run: (s: SpecProjectReadSource, signal: AbortSignal) => Promise<T>) => ({
+          state: 'ready' as const,
+          value: await run(
+            {
+              release: {} as never,
+              // As `project-context.ts` wires it for a project with the subject `patches`.
+              writes: { createPatch: (input) => createPatchOperation(patchWriteDeps, input, input.createdBy) },
+            },
+            new AbortController().signal,
+          ),
+        }),
+      };
+      const server = buildImplementationToolsServer({
+        threadId: 't1',
+        pin: pinOf(BUILDER_PIN),
+        codeRoot: w.root,
+        projectDir: w.root,
+        roots: w.roots,
+        projectId: 'code',
+        sources: implementationSources({ specProjects: ready }),
+      });
+      const [ct, st] = InMemoryTransport.createLinkedPair();
+      const client = new Client({ name: 'test-client', version: '0.0.0' });
+      await server.server.connect(st);
+      await client.connect(ct);
+      const ok = await call(client, 'create_patch', { specProject: 'app-spec', release: '2.2.47', desc: 'internal drift', body: 'b' });
+      expect(ok.isError, JSON.stringify(ok.body)).toBe(false);
+      const written = fs.readFileSync(path.join(patchesDirAbs, ok.body.path as string), 'utf8');
+      expect(written).toMatch(/^state: pending$/m);
+      expect(written).toMatch(/^applied: false$/m);
+      expect(written).toMatch(/^release: 2\.2\.47$/m);
+      expect(written).toMatch(/^created_by: brief-implementation-builder$/m);
+    } finally {
+      fs.rmSync(patchesDirAbs, { recursive: true, force: true });
+    }
   });
 });
 
@@ -1965,10 +2317,18 @@ describe('implementation-tools — the posture of the brief_implementation type 
       for (const channel of ['cli', 'mcp', 'rest'] as const) expect(op.channels[channel].kind, `${name}.${channel}`).toBe('na');
     }
     // 2.2.8 (brief §4.3): `run_command` refuses with COMMAND_NOT_AVAILABLE; the two reads have no code.
-    expect(CATALOG.require('run_command').errorCodes).toEqual(['COMMAND_NOT_AVAILABLE']);
+    // 2.2.47 (record `run-command`): plus INVALID_ARGUMENT and COMMAND_SHELL_UNAVAILABLE; input `id` and `args`.
+    expect(CATALOG.require('run_command').errorCodes).toEqual(['COMMAND_NOT_AVAILABLE', 'INVALID_ARGUMENT', 'COMMAND_SHELL_UNAVAILABLE']);
     expect(CATALOG.require('list_commands').errorCodes).toEqual([]);
     expect(CATALOG.require('get_dependencies').errorCodes).toEqual([]);
-    expect(Object.keys(CATALOG.require('run_command').inputSchema)).toEqual(['id']);
+    expect(Object.keys(CATALOG.require('run_command').inputSchema)).toEqual(['id', 'args']);
+    // 2.2.47 (record `get-command-output`): the companion read of run_command, the tool's own schema.
+    const output = CATALOG.require('get_command_output');
+    expect([output.przedmiot, output.dzialanie, output.towarzyszy]).toEqual(['commands', 'read', 'run_command']);
+    expect(operationClassOf(output)).toBe('read');
+    expect(output.renderings).toEqual({ internal: [`${IMPLEMENTATION_TOOLS_SERVER}.get_command_output`] });
+    expect(output.errorCodes).toEqual(['COMMAND_OUTPUT_NOT_AVAILABLE', 'INVALID_ARGUMENT']);
+    expect(output.inputSchema).toBe(GET_COMMAND_OUTPUT_INPUT_SCHEMA);
   });
 
   it('[ac:ac-get-dependencies-zwraca-sha-commitu-k] get_dependencies returns the commit SHA of every committed unit it depends on, found by the engine\'s pair of trailers (`C4s-Workflow-Run` + `C4s-Step`) — not the commit of the same unit id of another run, nor the engine\'s own commits', async () => {

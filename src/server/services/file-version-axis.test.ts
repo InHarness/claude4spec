@@ -97,6 +97,12 @@ describe('2.1.102 — the version axis of a file', () => {
 
   it('declares the content axis on the plans, briefs and patches entries and keeps pages on the file axis', () => {
     for (const header of [PLAN_HEADER, BRIEF_HEADER, PATCH_HEADER]) expect(header.inVersionAxis).toBe(false);
+    // 2.2.47 — the per-field contract leaves the axis alone: the execution-state
+    // field of each header is part of the header, off the content axis.
+    expect(PLAN_HEADER.fields?.applied?.executionState).toBe(true);
+    expect(BRIEF_HEADER.fields?.implemented?.executionState).toBe(true);
+    expect(PATCH_HEADER.fields?.state?.executionState).toBe(true);
+    expect(PATCH_HEADER.mutable).toEqual(['state', 'rejected_reason']);
     for (const kind of ['plans', 'briefs', 'patches'] as const) {
       const entry = fileMapEntryOf(kind, 'a.md');
       expect(entry, kind).toBeDefined();
@@ -161,11 +167,26 @@ describe('2.1.102 — the version axis of a file', () => {
     await fromDisk(r, 'briefs', 'b.md');
     expect(ops(r, 'briefs', 'b.md')).toEqual(['create']);
 
-    const patch = (applied: boolean) =>
-      ['---', 'type: patch', 'brief: b.md', 'patch_kind: drift', `applied: ${applied}`, '---', '# Patch', ''].join('\n');
-    await write(r, 'patches', 'x.md', patch(false));
+    // 2.2.47 — the patch header carries `state` (+ its predecessor `applied` and
+    // the companion `rejected_reason`); a change of those alone is header-only.
+    const patch = (state: 'pending' | 'applied' | 'rejected') =>
+      [
+        '---',
+        'type: patch',
+        'brief: b.md',
+        'patch_kind: drift',
+        `state: ${state}`,
+        `applied: ${state === 'applied'}`,
+        ...(state === 'rejected' ? ['rejected_reason: out of date'] : []),
+        '---',
+        '# Patch',
+        '',
+      ].join('\n');
+    await write(r, 'patches', 'x.md', patch('pending'));
     await fromDisk(r, 'patches', 'x.md');
-    await write(r, 'patches', 'x.md', patch(true));
+    await write(r, 'patches', 'x.md', patch('applied'));
+    await fromDisk(r, 'patches', 'x.md');
+    await write(r, 'patches', 'x.md', patch('rejected'));
     await fromDisk(r, 'patches', 'x.md');
     expect(ops(r, 'patches', 'x.md')).toEqual(['create']);
 

@@ -153,6 +153,34 @@ describe('the start of a run from the latest release of a Workflow project (M66 
     });
   });
 
+  it('[ac:ac-plik-przebiegu-ktorego-zestaw-komend] a command set with params is frozen whole and gives run file $schemaVersion 4; without params 3', async () => {
+    const withParams = [
+      { id: 'typecheck', kind: 'check', run: 'tsc', timeoutSeconds: 300 },
+      {
+        id: 'test-files',
+        kind: 'check',
+        run: 'pnpm vitest run {{files}}',
+        timeoutSeconds: 600,
+        params: [{ name: 'files', description: 'test files', required: false, multiple: true }],
+      },
+    ];
+    const admitted = await admitWorkflowStart(project({ readCommands: () => withParams }), NEW, deps());
+    expect(admitted.file.$schemaVersion).toBe(4);
+    expect(admitted.file.settings.commands).toEqual(withParams);
+    writeWorkflowRunFile(runsRoot(), admitted.file);
+    const text = fs.readFileSync(path.join(repo, RUNS_DIR, `${RUN_ID}.json`), 'utf8');
+    expect(JSON.parse(text)).toMatchObject({ $schemaVersion: 4, settings: { commands: withParams } });
+    expect(readWorkflowRunFile(runsRoot(), RUN_ID)).toMatchObject({ $schemaVersion: 4, settings: { commands: withParams } });
+    releaseLoopLock(repo, RUN_ID);
+
+    // Empty `params` carry nothing: the file stays at 3.
+    const emptyParams = [{ id: 'typecheck', kind: 'check', run: 'tsc', timeoutSeconds: 300, params: [] }];
+    const plain = await admitWorkflowStart(project({ readCommands: () => emptyParams }), { ...NEW, forceNew: true } as WorkflowStartRequest, deps());
+    expect(plain.file.$schemaVersion).toBe(3);
+    writeWorkflowRunFile(runsRoot(), plain.file);
+    expect(JSON.parse(fs.readFileSync(path.join(repo, RUNS_DIR, `${plain.file.id}.json`), 'utf8')).$schemaVersion).toBe(3);
+  });
+
   it('[ac:ac-c4s-run-workflow-workflow-artefakt-dr] a draft start reads the working tree and keeps a copy of the description', async () => {
     const reads: WorkflowDescriptionVersion[] = [];
     const admitted = await admitWorkflowStart(project({ workflowSource: source(reads) }), { ...NEW, draft: true } as WorkflowStartRequest, deps());
@@ -271,6 +299,25 @@ describe('the resume reads the description by releaseSha (M66 1pt9rpzs)', () => 
     fs.writeFileSync(path.join(repo, RUNS_DIR, `${RUN_ID}.json`), JSON.stringify({ $schemaVersion: 2, id: RUN_ID, workflow: 'demo-flow' }));
     const err = await refusalOf(admitWorkflowStart(project(), { kind: 'resume', id: RUN_ID }, deps()));
     expect([err.code, err.status]).toEqual(['WORKFLOW_RUN_UNSUPPORTED', 422]);
+  });
+
+  it('[ac:ac-wznowienie-przebiegu-z-plikiem-w-wers] a version-3 run file resumes; a version outside 3, 4 is 422 WORKFLOW_RUN_UNSUPPORTED', async () => {
+    const first = await admitWorkflowStart(project(), NEW, deps());
+    expect(first.file.$schemaVersion).toBe(3);
+    writeWorkflowRunFile(runsRoot(), first.file);
+    gitIn('add', '-A');
+    gitIn('commit', '-q', '-m', 'run file', '-m', `C4s-Workflow-Run: ${RUN_ID}\nC4s-Step: start`);
+    releaseLoopLock(repo, RUN_ID);
+    const resumed = await admitWorkflowStart(project(), { kind: 'resume', id: RUN_ID }, deps());
+    expect(resumed.file).toMatchObject({ $schemaVersion: 3, id: RUN_ID });
+    releaseLoopLock(repo, RUN_ID);
+
+    const abs = path.join(repo, RUNS_DIR, `${RUN_ID}.json`);
+    const raw = JSON.parse(fs.readFileSync(abs, 'utf8')) as Record<string, unknown>;
+    fs.writeFileSync(abs, JSON.stringify({ ...raw, $schemaVersion: 5 }));
+    const err = await refusalOf(admitWorkflowStart(project(), { kind: 'resume', id: RUN_ID }, deps()));
+    expect([err.code, err.status]).toEqual(['WORKFLOW_RUN_UNSUPPORTED', 422]);
+    expect(err.message).toMatch(/3, 4/);
   });
 });
 

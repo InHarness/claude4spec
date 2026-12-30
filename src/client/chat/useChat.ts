@@ -137,7 +137,7 @@ export interface BackgroundTaskEntry {
  * apart by the terminal SSE `error` code — `AdapterAbortError` alone would not
  * do it by itself — the code is what every consumer keys on.
  */
-export type HoldEndingKind = 'user-abort' | 'went-silent' | 'backstop-expired' | 'hold-expired' | 'failed';
+export type HoldEndingKind = 'user-abort' | 'idle-clock' | 'backstop-expired' | 'hold-expired' | 'failed';
 
 export interface HoldEnding {
   kind: HoldEndingKind;
@@ -159,7 +159,7 @@ export function holdEndingKindFor(code: string | undefined): HoldEndingKind {
     case 'ABORTED':
       return 'user-abort';
     case 'IDLE_TIMEOUT':
-      return 'went-silent';
+      return 'idle-clock';
     case 'TIMEOUT':
       return 'backstop-expired';
     case 'BACKGROUND_HOLD_EXPIRED':
@@ -175,10 +175,13 @@ export function holdEndingLabel(ending: HoldEnding): string {
   switch (ending.kind) {
     case 'user-abort':
       return `stopped by you — ${tasks} abandoned`;
-    case 'went-silent':
-      return `turn went idle — the idle clock stopped it, ${tasks} abandoned`;
+    case 'idle-clock':
+      // 2.2.47 (M53 `ie5g78h8`): the fourth end state reads "Idle clock
+      // interrupted the turn" and keeps the abandoned-task counter.
+      return `Idle clock interrupted the turn — ${tasks} abandoned`;
     case 'backstop-expired':
-      return `turn backstop expired (idle clock failure) — ${tasks} abandoned`;
+      // 2.2.47 (M05 `y3k4hcxg` pt 3): no longer "only an idle-clock failure".
+      return `turn backstop expired — ${tasks} abandoned`;
     case 'hold-expired':
       return ending.detail ?? `background hold cap expired — ${tasks} abandoned`;
     case 'failed':
@@ -336,8 +339,10 @@ export function startMapFromRows(rows: ReadonlyArray<{ taskId: string; createdAt
 /**
  * Toast for a terminal SSE `error`, or null for none. ABORTED stays silent (the
  * user pressed Stop); an idle stop is a warning, not an error; the backstop gets
- * its own wording because the server message does not say it means an
- * idle-clock failure.
+ * its own wording because the server message does not say what it means. Since
+ * 2.2.47 (M05 `y3k4hcxg` pt 3) a backstop TIMEOUT means one of three things:
+ * the server clock failed, a tool call never returned, or the turn limit caught
+ * up with a hold — not only an idle-clock failure.
  */
 export function terminalErrorToast(
   code: string | undefined,
@@ -350,7 +355,11 @@ export function terminalErrorToast(
       // The server message carries the idle budget that ran out.
       return { level: 'warning', message: formatted };
     case 'TIMEOUT':
-      return { level: 'error', message: 'Turn backstop expired — the idle clock failed to stop a silent turn.' };
+      return {
+        level: 'error',
+        message:
+          'Turn backstop expired — the server clock failed, a tool call never returned, or the turn limit caught up with a background hold.',
+      };
     case 'TOOL_POLICY_REFUSED':
       // The turn refused to START: the stream is this error and `done`, nothing
       // else. Said as a refusal, so it does not read as a turn that died midway

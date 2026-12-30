@@ -22,8 +22,10 @@ export const ASK_TURN_TIMEOUT_MS = 15 * 60_000;
  * re-armed; it covers the whole turn.
  *
  * It must still be passed — the library reads an omitted `timeoutMs` as "no
- * wall-clock bound at all", and the backstop is the policy. If it ever fires
- * FIRST, that is an idle-clock failure, not a normal end of turn.
+ * wall-clock bound at all". Its firing is not a normal end of turn but a
+ * symptom of one of three things: the server's idle clock failed, a tool call
+ * never returned, or the turn limit caught up with a background hold (see the
+ * invariants below).
  *
  * While work is OUTSTANDING the idle clock is stopped, and each kind of work is
  * bounded by ITS OWN cap (agent-adapters M01: "outstanding work is not unbounded
@@ -39,17 +41,22 @@ export const ASK_TURN_TIMEOUT_MS = 15 * 60_000;
  *                             — the one real gap, reported to the library; until
  *                             then a wedged MCP tool is ended by this backstop.
  *
- * The invariants, asserted at server module load (`routes/agent-turn.ts`) and in `agent-turn.test.ts`:
+ * The invariant, asserted at server module load (`routes/agent-turn.ts`) and in
+ * `agent-turn.test.ts`, for EVERY turn limit (this one and `ASK_TURN_TIMEOUT_MS`):
  *
- *     TURN_TIMEOUT_MS >= 10 * IDLE_TIMEOUT_MS
- *     IDLE_TIMEOUT_MS  > BACKGROUND_HOLD_CAP_MS + BACKGROUND_WAKEUP_GRACE_MS (library)
+ *     turn limit > BACKGROUND_HOLD_CAP_MS + BACKGROUND_WAKEUP_GRACE_MS (library)
+ *
+ * The idle clock has no inequality with the hold cap: it stands for the whole
+ * hold, so it cannot pre-empt the typed hold-expired error.
  */
 export const TURN_TIMEOUT_MS = 24 * 60 * 60_000;
 
 /**
- * `idleTimeoutMs` handed to `adapter.execute` for an interactive turn (0.2.107):
- * the library ends a run that stays idle this long with `AdapterIdleTimeoutError`,
- * which we map to `IDLE_TIMEOUT`.
+ * `idleTimeoutMs` handed to `adapter.execute` (0.2.107) — 2.2.47: iff the turn
+ * limit is LONGER than this budget (a rule on the limit's value, not the route:
+ * the 24 h chat / server-function turn arms it, the 15 min `ask` and default
+ * server-function turn do not). The library ends a run that stays idle this
+ * long with `AdapterIdleTimeoutError`, which we map to `IDLE_TIMEOUT`.
  *
  * The library's clock is NOT a last-sign-of-life timer. It advances only while
  * nothing is outstanding — an open `tool_use`, subagent, background task,
@@ -64,10 +71,10 @@ export const TURN_TIMEOUT_MS = 24 * 60 * 60_000;
  * parent's clock is stopped for as long as the child runs; the child gets its
  * own budget through `runAgentTurn`.
  *
- * MUST stay above `BACKGROUND_HOLD_CAP_MS` + the library's background grace (315 000 ms):
- * otherwise idle expiry could pre-empt the typed
- * `AdapterBackgroundHoldExpiredError` and "abandoned background work" would
- * become indistinguishable from "the turn went silent".
+ * No inequality ties it to `BACKGROUND_HOLD_CAP_MS`: the clock stands while a
+ * background task is outstanding, so idle expiry cannot pre-empt the typed
+ * `AdapterBackgroundHoldExpiredError` — "a background task went quiet" and
+ * "the whole turn went quiet" stay distinguishable without one.
  */
 export const IDLE_TIMEOUT_MS = 60 * 60_000;
 
@@ -79,33 +86,55 @@ export const IDLE_TIMEOUT_MS = 60 * 60_000;
  * `claude_backgroundGraceMs`), read there rather than mirrored here — this file
  * is shared with the client, which must not import the adapter runtime.
  *
- * Every clock must be finite. For the hold cap that is the library's rule
- * (`null`/`Infinity` disarm it). For `idleTimeoutMs` it is the opposite trap:
- * `Infinity` does NOT disarm the library's idle clock — `setTimeout` clamps it,
- * and the turn would die in ~1 ms. Omitting the field is the only way to have
- * no idle clock.
+ * 1. EVERY turn limit (`turnLimitsMs`: the 24 h chat limit and the 15 min
+ *    headless / default server-function limit alike) must exceed hold cap +
+ *    grace. The library requires the cap strictly under `timeoutMs`; it keeps
+ *    the hold-expired error distinct from the time-limit error. The exact
+ *    condition is dynamic — at the cap's zero point (parking, or the last
+ *    background progress) more than one cap must remain in the turn limit —
+ *    and only this static inequality can be guaranteed. Accepted risk: when no
+ *    more than one cap remains, the turn ends with the time-limit error and
+ *    `BACKGROUND_HOLD_EXPIRED` is lost. Raising the cap must keep this
+ *    inequality against the SHORTEST turn limit.
+ * 2. The hold cap is never `null` or `Infinity` — the library reads both as
+ *    "disarm the cap".
+ *
+ * The idle clock has no inequality with the cap (it stands for the whole hold),
+ * but it must still be finite: `Infinity` does NOT disarm the library's idle
+ * clock — `setTimeout` clamps it, and the turn would die in ~1 ms. Omitting
+ * the field is the only way to have no idle clock.
  */
 export function assertTurnClockInvariants(clocks: {
-  turnTimeoutMs: number;
+  /** Every turn limit a turn can be given, by name. */
+  turnLimitsMs: Record<string, number>;
   idleTimeoutMs: number;
-  holdCapMs: number;
+  /** Typed loosely on purpose: a `null` here must be refused, not hidden by the type. */
+  holdCapMs: number | null;
   graceMs: number;
 }): void {
-  const { turnTimeoutMs, idleTimeoutMs, holdCapMs, graceMs } = clocks;
-  for (const [name, ms] of Object.entries(clocks)) {
-    if (!Number.isFinite(ms) || ms <= 0) {
+  const { turnLimitsMs, idleTimeoutMs, holdCapMs, graceMs } = clocks;
+  const finite: Array<[string, number | null]> = [
+    ['idleTimeoutMs', idleTimeoutMs],
+    ['holdCapMs', holdCapMs],
+    ['graceMs', graceMs],
+    ...Object.entries(turnLimitsMs),
+  ];
+  for (const [name, ms] of finite) {
+    if (typeof ms !== 'number' || !Number.isFinite(ms) || ms <= 0) {
       throw new Error(`turn clocks: ${name} must be finite and positive, got ${ms}`);
     }
   }
-  if (!(idleTimeoutMs > holdCapMs + graceMs)) {
-    throw new Error(
-      `turn clocks: idle timeout (${idleTimeoutMs}ms) must exceed hold cap + grace (${holdCapMs + graceMs}ms)`,
-    );
+  const entries = Object.entries(turnLimitsMs);
+  if (entries.length === 0) {
+    throw new Error('turn clocks: at least one turn limit must be checked');
   }
-  if (!(turnTimeoutMs >= 10 * idleTimeoutMs)) {
-    throw new Error(
-      `turn clocks: backstop timeoutMs (${turnTimeoutMs}ms) must be at least 10x the idle timeout (${idleTimeoutMs}ms)`,
-    );
+  const capPlusGrace = (holdCapMs as number) + graceMs;
+  for (const [name, limitMs] of entries) {
+    if (!(limitMs > capPlusGrace)) {
+      throw new Error(
+        `turn clocks: turn limit ${name} (${limitMs}ms) must exceed hold cap + grace (${capPlusGrace}ms)`,
+      );
+    }
   }
 }
 
@@ -150,8 +179,9 @@ export type AgentTurnErrorCode =
    */
   | 'IDLE_TIMEOUT'
   /**
-   * The `timeoutMs` BACKSTOP expired (`AdapterTimeoutError`). Since 0.2.107 this
-   * is a symptom of an idle-clock failure, not a normal end of turn.
+   * The turn limit (`timeoutMs`) expired (`AdapterTimeoutError`). Not a normal
+   * end of turn: the server's idle clock failed, a tool call never returned,
+   * or the turn limit caught up with a background hold.
    */
   | 'TIMEOUT'
   | 'AGENT_UNAVAILABLE'

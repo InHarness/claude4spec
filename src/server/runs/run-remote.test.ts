@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { RUN_ID_PATTERN } from './run-id.js';
 import {
   compareVersions,
+  FILE_VERSION_PARAMS_MIN_C4S_VERSION,
   PROGRESS_FILE_MARKER,
   REMOTE_RUN_MIN_C4S_VERSION,
   RESULT_FILE_MARKER,
@@ -923,6 +924,48 @@ describe('run_remote (M55)', () => {
       const result = await run(fx.deps(), {});
       expect(result.runId).toMatch(RUN_ID_PATTERN);
       expect(stub.requests).toHaveLength(1);
+    });
+
+    it('[ac:ac-remote-run-ktorego-config-w-sha-bazy] [section:kcxoa7qg] 2.2.47: the project\'s config at `$schemaVersion: 7` at the base sha and a recipe pinning 2.2.30 end with RUN_C4S_VERSION_INCOMPATIBLE, no row and no PUT; a recipe at or above the bar passes', async () => {
+      const docs = fx.addProject('docs');
+      write(docs.dir, '.claude4spec/config.json', JSON.stringify({ $schemaVersion: 7, name: 'docs' }));
+      recipe({ schemaVersion: 1, c4sVersion: '2.2.30' });
+      await fx.pushAll('config v7, recipe 2.2.30');
+      const err = await refusal(run(fx.deps(), { projectId: 'docs' }));
+      expect(err.code).toBe('RUN_C4S_VERSION_INCOMPATIBLE');
+      expect(err.message).toContain('config.json');
+      expect(err.message).toContain('$schemaVersion 7');
+      expect(err.hint).toContain('c4sVersion');
+      expect(err.hint).toContain(FILE_VERSION_PARAMS_MIN_C4S_VERSION);
+      expect(stub.requests).toHaveLength(0);
+      expect(fx.rows()).toEqual([]);
+
+      for (const pinned of [FILE_VERSION_PARAMS_MIN_C4S_VERSION, '2.3.0']) {
+        recipe({ schemaVersion: 1, c4sVersion: pinned });
+        await fx.pushAll(`recipe ${pinned}`);
+        await run(fx.deps(), { projectId: 'docs' });
+      }
+      expect(stub.requests).toHaveLength(2);
+    });
+
+    it('[section:kcxoa7qg] 2.2.47: a config below 7 or without `$schemaVersion` raises no bar; an unreadable config or an unknown recipe `schemaVersion` gives no refusal', async () => {
+      const docs = fx.addProject('docs');
+      recipe({ schemaVersion: 1, c4sVersion: '2.2.30' });
+      const cases: Array<[string, string]> = [
+        ['v6', JSON.stringify({ $schemaVersion: 6, name: 'docs' })],
+        ['no version', JSON.stringify({ name: 'docs' })],
+        ['unreadable', '{ not json'],
+      ];
+      for (const [label, text] of cases) {
+        write(docs.dir, '.claude4spec/config.json', text);
+        await fx.pushAll(`config ${label}`);
+        await run(fx.deps(), { projectId: 'docs' });
+      }
+      write(docs.dir, '.claude4spec/config.json', JSON.stringify({ $schemaVersion: 7, name: 'docs' }));
+      recipe({ schemaVersion: 2, c4sVersion: '2.2.30' });
+      await fx.pushAll('config v7, recipe of an unknown schemaVersion');
+      await run(fx.deps(), { projectId: 'docs' });
+      expect(stub.requests).toHaveLength(cases.length + 1);
     });
   });
 
@@ -2154,6 +2197,30 @@ describe('run_remote with fromRunId — the continuation (M55 fdu51xri)', () => 
     const err = await refusal(run(fx.deps(), { fromRunId: PARENT }));
     expect(err.code).toBe('RUN_C4S_VERSION_INCOMPATIBLE');
     expect(stub.requests).toHaveLength(0);
+  });
+
+  it('[ac:ac-kontynuacja-remote-runu-z-plikiem-prz] [section:kcxoa7qg] 2.2.47: a continuation whose run file at the base sha is at `$schemaVersion: 4` and whose recipe pins an older c4s ends with RUN_C4S_VERSION_INCOMPATIBLE, no row and no PUT; a run file at 3 gives no refusal', async () => {
+    const runFile = `ws/app/workflow-runs/${RESUME}.json`;
+    const pinned = { 'ws/.c4s-runner/environment.json': JSON.stringify({ schemaVersion: 1, c4sVersion: '2.2.30' }) };
+    fx.registry.insert({ runId: PARENT, hostId: 'h_a', ...DISPATCHED });
+    await fx.pushRunRecord(PARENT, parentRecord(), { ...pinned, [runFile]: JSON.stringify({ $schemaVersion: 4, id: RESUME }) });
+    const before = fx.rowsWithParent();
+    const err = await refusal(run(fx.deps(), { fromRunId: PARENT }));
+    expect(err.code).toBe('RUN_C4S_VERSION_INCOMPATIBLE');
+    expect(err.message).toContain(`${RESUME}.json`);
+    expect(err.message).toContain('$schemaVersion 4');
+    expect(err.hint).toContain('c4sVersion');
+    expect(fx.rowsWithParent()).toEqual(before);
+    expect(stub.requests).toHaveLength(0);
+
+    const other = '01jrunfilev300000000000000';
+    fx.registry.insert({ runId: other, hostId: 'h_a', ...DISPATCHED });
+    await fx.pushRunRecord(other, parentRecord({ runId: other, resultRef: `refs/runs/${other}/work` }), {
+      ...pinned,
+      [runFile]: JSON.stringify({ $schemaVersion: 3, id: RESUME }),
+    });
+    await run(fx.deps(), { fromRunId: other });
+    expect(stub.requests).toHaveLength(1);
   });
 
   it('[ac:ac-kanal-agenta-odmawia-kontynuacji-lanc] [section:a7zq1uuk] [section:yckf19t3] the agent\'s channel refuses a chain ordered from another project, from a window or without a row with RUN_NOT_DISPATCHED — no row, no PUT; an unknown parent stays RUN_PARENT_NOT_FOUND', async () => {

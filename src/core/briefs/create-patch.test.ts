@@ -38,6 +38,7 @@ describe('writePatchFs', () => {
       release: '0.2.13',
       patch_kind: 'missing',
       created_by: 'claude-code',
+      state: 'pending',
       applied: false,
     });
     expect(parsed.data).not.toHaveProperty('brief');
@@ -49,7 +50,18 @@ describe('writePatchFs', () => {
   it('[ac:ac-plik-patcha-zapisany-przez-create-pat] the frontmatter carries no field naming a project of origin', async () => {
     const { path: p } = await writePatchFs({ patchesDirAbs, release: '1.0', desc: 'd', kind: 'drift', body: 'b', createdBy: 'builder' });
     const data = matter(fs.readFileSync(path.join(patchesDirAbs, p), 'utf8')).data;
-    expect(Object.keys(data).sort()).toEqual(['applied', 'created_at', 'created_by', 'patch_kind', 'release', 'type']);
+    expect(Object.keys(data).sort()).toEqual(['applied', 'created_at', 'created_by', 'patch_kind', 'release', 'state', 'type']);
+  });
+
+  it('[ac:ac-plik-patcha-frontmatter-type-patch-br] P-U4: the new header carries type, release, patch_kind and state: pending, with applied: false right after state as its derived predecessor', async () => {
+    const { path: p } = await writePatchFs({ patchesDirAbs, release: '2.2.47', desc: 'state header', kind: 'clarification', body: 'b', createdBy: 'rest' });
+    const written = fs.readFileSync(path.join(patchesDirAbs, p), 'utf8');
+    const data = matter(written).data;
+    expect(data).toMatchObject({ type: 'patch', release: '2.2.47', patch_kind: 'clarification', state: 'pending', applied: false });
+    expect(data).not.toHaveProperty('rejected_reason');
+    expect(data).not.toHaveProperty('status');
+    // State first, `applied` after it.
+    expect(written).toMatch(/\nstate: pending\napplied: false\n/);
   });
 
   it('[ac:ac-dwa-zgloszenia-create-patch-z-tym-sam] two filings with the same release and desc give two files with different names', async () => {

@@ -654,7 +654,7 @@ describe('M17 shadow acceptance — POST /api/shadow-accept (2.1.47)', () => {
     expect(released).toEqual([{ op: 'update', changed_by: 'agent', release_id: res.body.id }]);
   });
 
-  it('[ac:ac-count-breakdown-wydania-przyjmujacego] the count_breakdown of the acceptance release counts the entities the shadow changed (updated and created)', async () => {
+  it('[ac:ac-count-breakdown-wydania-przyjmujacego] the countBreakdown of the acceptance release counts the entities the shadow changed (updated and created)', async () => {
     await baseScenario();
     const res = await accept();
     expect(res.status).toBe(201);
@@ -664,7 +664,7 @@ describe('M17 shadow acceptance — POST /api/shadow-accept (2.1.47)', () => {
     expect(res.body.countBreakdown).toEqual({ entities: { endpoint: 3 }, pages: 2, total: 5 });
   });
 
-  it('[ac:ac-count-breakdown-wydania-przyjmujacego-2] the count_breakdown of the acceptance release counts the entities the shadow deleted', async () => {
+  it('[ac:ac-count-breakdown-wydania-przyjmujacego-2] the countBreakdown of the acceptance release counts the entities the shadow deleted', async () => {
     await baseScenario();
     const res = await accept();
     expect(res.status).toBe(201);

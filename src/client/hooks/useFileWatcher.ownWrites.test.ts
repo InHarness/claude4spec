@@ -13,8 +13,8 @@
  *
  * A patch CONTENT save has no echo (the frontmatter goes back byte-identical,
  * so nothing is broadcast) and takes no own-write token: a `patches:changed`
- * during it is another writer's and refetches. Only the `applied` flip's echo
- * is absorbed.
+ * during it is another writer's and refetches. Only the state change's echo
+ * (`useSetPatchState`) is absorbed.
  *
  * A plan Save (M10) echoes as `plan:updated` with `threadId: null`; an event
  * naming a thread is an agent's write and is never taken for the echo. A
@@ -40,7 +40,7 @@ vi.mock('../core/plugin-host/host.js', () => ({
 }));
 
 import { useFileWatcher } from './useFileWatcher.js';
-import { usePatch, useSetPatchApplied, useUpdatePatchContent } from './usePatches.js';
+import { usePatch, useSetPatchState, useUpdatePatchContent } from './usePatches.js';
 import { useBrief, useUpdateBriefContent } from './useBriefs.js';
 import { usePlan, usePlans, useSavePlan } from './usePlan.js';
 import { useArtifactVersions } from './useArtifactVersions.js';
@@ -125,14 +125,14 @@ async function fakeFetch(input: unknown, init?: RequestInit): Promise<Response> 
   if (method === 'PATCH' && m[2] === '/frontmatter') {
     if (server.hold) await new Promise<void>((r) => (server.hold!.release = r));
     server.hash[kind] = `${server.hash[kind]}*`;
-    return json(200, { data: { path: 'doc.md', hash: server.hash[kind], frontmatter: { type: kind, applied: true } } });
+    return json(200, { data: { path: 'doc.md', hash: server.hash[kind], frontmatter: { type: kind, state: 'applied' } } });
   }
   return json(405, { error: { code: 'METHOD', message: method } });
 }
 
 const h = {
   savePatch: null as null | ((content: string) => Promise<unknown>),
-  setApplied: null as null | ((applied: boolean) => Promise<unknown>),
+  setState: null as null | ((state: 'pending' | 'applied') => Promise<unknown>),
   saveBrief: null as null | ((content: string) => Promise<unknown>),
   savePlan: null as null | ((content: string) => Promise<unknown>),
   patch: null as null | { content: string; hash: string },
@@ -158,14 +158,14 @@ function OpenScreens() {
     },
   });
   const updatePatch = useUpdatePatchContent('doc.md');
-  const applied = useSetPatchApplied('doc.md');
+  const setState = useSetPatchState('doc.md');
   const updateBrief = useUpdateBriefContent('doc.md');
   h.patch = patch.data ?? null;
   h.brief = brief.data ?? null;
   h.plan = plan.data ?? null;
   h.savePlan = (content) => savePlan.mutateAsync({ planPath: 'doc.md', content, expectedHash: plan.data!.hash });
   h.savePatch = (content) => updatePatch.mutateAsync({ content, expectedHash: patch.data!.hash });
-  h.setApplied = (v) => applied.mutateAsync(v);
+  h.setState = (v) => setState.mutateAsync({ state: v });
   h.saveBrief = (content) => updateBrief.mutateAsync({ content, expectedHash: brief.data!.hash });
   return null;
 }
@@ -270,10 +270,11 @@ describe('own-save echo vs. another writer — patch screen', () => {
     expect(server.reads.patch).toBe(3);
   });
 
-  it('[entity:patch-page] a patches:changed arriving during a content save is another writer\'s (e.g. mark_patch_applied) and still refetches the detail', async () => {
+  it('[entity:patch-page] a patches:changed arriving during a content save is another writer\'s (e.g. a state change by mark_patch_applied / mark_patch_rejected) and still refetches the detail', async () => {
     await mount();
     const answer = await startHeldSave(() => h.savePatch!(FM + longBody('Patch v2')));
-    // The agent flips `applied` while this tab's PUT is in flight.
+    // The agent changes the patch state (mark_patch_applied / mark_patch_rejected)
+    // while this tab's PUT is in flight.
     act(() => socket().emit({ kind: 'patches:changed', path: 'doc.md' }));
     await answer();
     await pastBatchWindow();
@@ -291,9 +292,9 @@ describe('own-save echo vs. another writer — patch screen', () => {
     expect(server.reads.patch).toBe(2);
   });
 
-  it('[entity:patch-page] the applied flip refetches the detail once — its patches:changed echo adds no second refetch', async () => {
+  it('[entity:patch-page] the state change refetches the detail once — its patches:changed echo adds no second refetch', async () => {
     await mount();
-    const answer = await startHeldSave(() => h.setApplied!(true));
+    const answer = await startHeldSave(() => h.setState!('applied'));
     act(() => socket().emit({ kind: 'patches:changed', path: 'doc.md' }));
     await answer();
     await pastBatchWindow();

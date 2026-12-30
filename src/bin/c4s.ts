@@ -391,9 +391,12 @@ Brief/patch (M11 — server-delegating, like every read above):
                                     the specification the implementation read (RELEASE_NOT_FOUND
                                     otherwise); the SERVER writes the file under the patches root
                                     and mints its name
-  list-patches [--limit N] [--offset M] [--status applied|pending] [--release <name>]
+  list-patches [--limit N] [--offset M] [--status pending|applied|rejected] [--release <name>]
                                     the project's patches in list_patches order (created_at asc,
-                                    ties by path, undated last); --release a release name.
+                                    ties by path, undated last); --release a release name;
+                                    --status the patch's resolved state (→ ?state=), e.g.
+                                    c4s list-patches --status rejected (rejected patches, the
+                                    reason in frontmatter.rejected_reason).
                                     Prints { items, total, hasMore }
   mark-brief-implemented <brief-path> [--project <id>]
                                      wraps PATCH /api/artifacts/brief/:path/frontmatter

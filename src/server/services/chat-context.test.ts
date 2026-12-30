@@ -2099,7 +2099,7 @@ describe('buildSystemPrompt — <claude4spec_plan_mode> lists no forbidden MCP t
   });
 });
 
-describe('buildSystemPrompt — <current_patch applied=…>', () => {
+describe('buildSystemPrompt — <current_patch state=…>', () => {
   const patchWith = (frontmatter: Record<string, unknown>) =>
     build({
       contextType: 'patch',
@@ -2114,25 +2114,71 @@ describe('buildSystemPrompt — <current_patch applied=…>', () => {
       },
     } as Partial<SystemPromptInput>);
 
-  it('renders the boolean, defaulting a missing key to false', () => {
-    expect(patchWith({ applied: true })).toContain('applied="true"');
-    expect(patchWith({ applied: false })).toContain('applied="false"');
-    expect(patchWith({})).toContain('applied="false"');
-    expect(patchWith({ applied: true })).not.toContain('status=');
+  const openTag = (out: string) => out.match(/<current_patch[^>]*>/)?.[0];
+
+  it('[ac:ac-current-patch-w-system-prompcie-patch] P-U6: carries state="pending|applied|rejected" resolved by the patches kind contract, and no applied attribute', () => {
+    expect(openTag(patchWith({ state: 'pending', applied: false }))).toBe('<current_patch path="p1.md" patch_kind="drift" state="pending" release="1.0.0">');
+    expect(openTag(patchWith({ state: 'applied', applied: true }))).toBe('<current_patch path="p1.md" patch_kind="drift" state="applied" release="1.0.0">');
+    expect(openTag(patchWith({ state: 'rejected', rejected_reason: 'contradicts M10', applied: false }))).toBe(
+      '<current_patch path="p1.md" patch_kind="drift" state="rejected" rejected_reason="contradicts M10" release="1.0.0">',
+    );
+    // Resolved, not copied: a predecessor `applied` alone, and the default for a missing key.
+    expect(patchWith({ applied: true })).toContain('state="applied"');
+    expect(patchWith({ applied: false })).toContain('state="pending"');
+    expect(patchWith({})).toContain('state="pending"');
+    for (const out of [patchWith({ applied: true }), patchWith({ state: 'rejected', rejected_reason: 'r' })]) {
+      expect(openTag(out)).not.toContain('applied=');
+      expect(out).not.toContain('status=');
+    }
+  });
+
+  it('[ac:ac-current-patch-na-patchu-w-stanie-reje] P-SP1: on a rejected patch the block carries rejected_reason, and only then', () => {
+    expect(patchWith({ state: 'rejected', rejected_reason: 'the spec forbids it' })).toContain('rejected_reason="the spec forbids it"');
+    // A stale reason under any other state is ignored on read.
+    expect(openTag(patchWith({ state: 'pending', rejected_reason: 'stale' }))).not.toContain('rejected_reason=');
+    expect(openTag(patchWith({ state: 'applied', rejected_reason: 'stale' }))).not.toContain('rejected_reason=');
+  });
+
+  it('[ac:ac-szablon-current-patch-zakazuje-wdraza] P-SP2: the block forbids implementing a rejected patch and replaces the applied sentence with the state paragraph', () => {
+    const out = patchWith({ state: 'rejected', rejected_reason: 'r' });
+    expect(out).toContain(
+      [
+        '`state` says what already happened to this patch:',
+        '  - pending — it waits; resolve it.',
+        '  - rejected — it was judged contrary to the specification, for the reason',
+        '    in `rejected_reason`. Do not apply it and do not call mark_patch_applied',
+        '    or mark_patch_rejected; tell the user the reason and that a rejection is',
+        '    reverted in the UI.',
+        '  - applied — it was already folded into the spec once. Do not apply it again',
+        '    unless asked to explicitly, and do not reject it.',
+      ].join('\n'),
+    );
+    expect(out).not.toContain('`applied` says whether this patch was already folded into the spec once.');
+  });
+
+  it('[ac:ac-szablon-interaction-context-type-patc] P-SP3: <interaction_context type="patch"> says to call mark_patch_rejected with the reason, between the decline and the verify bullets', () => {
+    // The body served to every `patch` thread — delegated threads and workflow sub-threads included (M05 → M23).
+    const out = build({ contextType: 'patch', interactionRules: CONTEXT_TYPE_REGISTRY.patch.interactionRules });
+    const bullet =
+      '  - If the patch contradicts this project and will not be folded in at all, say so plainly and, as the last step, call mark_patch_rejected with the reason. Rejection covers the whole patch: a patch applied in part, with the rest explained, is applied; a patch you cannot decide on changes no state.';
+    expect(out).toContain(bullet);
+    const at = out.indexOf(bullet);
+    expect(out.lastIndexOf('  - Where you deliberately do NOT implement', at)).toBeGreaterThan(-1);
+    expect(out.indexOf('  - Verify before you claim.', at)).toBeGreaterThan(at);
   });
 
   it('[ac:ac-artefakt-rozbieznosci-bez-zadeklarowa] a patch with no declared kind carries no patch_kind attribute at all — never an empty one', () => {
     for (const out of [patchWith({ patch_kind: undefined }), patchWith({ patch_kind: '' }), patchWith({ patch_kind: null })]) {
       const open = out.match(/<current_patch[^>]*>/)?.[0];
-      expect(open).toBe('<current_patch path="p1.md" applied="false" release="1.0.0">');
+      expect(open).toBe('<current_patch path="p1.md" state="pending" release="1.0.0">');
     }
     // With a kind declared the attribute is there.
     expect(patchWith({})).toContain('patch_kind="drift"');
   });
 
   // A pre-0.2.14 patch is not silently promoted: `status` is an unknown field.
-  it('reads a legacy `status: completed` as applied="false"', () => {
-    expect(patchWith({ status: 'completed' })).toContain('applied="false"');
+  it('reads a legacy `status: completed` as state="pending" — the state never comes from status', () => {
+    expect(patchWith({ status: 'completed' })).toContain('state="pending"');
   });
 
   it('2.1.4: carries the address and frontmatter, never the content or the hash, and points at get_patch', () => {
@@ -2148,7 +2194,7 @@ describe('buildSystemPrompt — <current_patch applied=…>', () => {
         release: '1.0.0',
       },
     } as Partial<SystemPromptInput>);
-    expect(out).toContain('<current_patch path="p1.md" patch_kind="drift" applied="false" release="1.0.0">');
+    expect(out).toContain('<current_patch path="p1.md" patch_kind="drift" state="pending" release="1.0.0">');
     expect(out).toContain('read it with get_patch');
     expect(out).not.toContain('UNIQUE-PATCH-BODY-MARKER');
     expect(out).not.toContain('deadbeefcafe');

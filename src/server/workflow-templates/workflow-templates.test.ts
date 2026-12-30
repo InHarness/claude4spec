@@ -139,6 +139,7 @@ describe('the template catalog (M66 lp42hwva)', () => {
       gates: { type: 'string', default: 'none', enum: ['none', 'wave', 'unit'] },
       review: { type: 'boolean', default: true },
       maxRounds: { type: 'integer', default: 3, minimum: 1, maximum: 10 },
+      auditRounds: { type: 'integer', default: 2, minimum: 0, maximum: 5 },
     });
     const plan = JSON.parse(catalog.get('plan-execution')!.content);
     expect(plan.settings).toEqual({
@@ -203,7 +204,7 @@ describe('the template catalog (M66 lp42hwva)', () => {
       template: 'patch-application',
       name: 'Patch application',
       description:
-        'Applies one patch to the specification, verifies the change in fix rounds, marks the patch applied and leaves the resolution in the report.',
+        'Applies one patch to the specification, verifies the change in fix rounds, sets the patch state (applied, or rejected with a reason) and leaves the resolution in the report.',
       inputKind: 'patches',
     });
     expect(PATCH_APPLICATION_TEMPLATE_FILE.description).toBe(row?.description);
@@ -476,17 +477,66 @@ describe('the template patch-application.json (M75 p0mu1od9)', () => {
     }
   });
 
-  it('[ac:ac-wezel-applier-przy-rozstrzygnieciu-ap] [ac:ac-wezel-applier-przy-rozstrzygnieciu-de] [ac:ac-pierwszy-wpis-decisions-wezla-applier] the applier marks the patch last on applied and already-applied only, and its first decisions entry is the resolution with its reason', () => {
+  it('[ac:ac-wezel-applier-przy-rozstrzygnieciu-ap] [ac:ac-pierwszy-wpis-decisions-wezla-applier] the applier marks the patch applied last on applied and already-applied only, sets the state on deferred and rejected as the prompt rules say, and its first decisions entry is the resolution with its reason', () => {
     const p = PA_APPLIER.prompt;
     expect(p).toContain('`applied` — wdrażasz to, co niesie patch, wąsko, i jako ostatni krok wołasz `mark_patch_applied`;');
     expect(p).toContain('`already-applied` — specyfikacja już mówi to, co patch zgłasza, także jako skutek innego patcha; treści nie zapisujesz, wołasz tylko `mark_patch_applied`;');
-    expect(p).toContain('nic nie zapisujesz i nie wołasz `mark_patch_applied`;');
-    expect(p).toContain('nic nie zapisujesz i nie wołasz `mark_patch_applied`.');
+    expect(p).toContain('`deferred` — patch zostawia punkt, którego sam nie rozstrzyga, a wybór należy do człowieka; nic nie zapisujesz i nie zmieniasz stanu patcha;');
+    expect(p).toContain('`rejected` — patch jest sprzeczny ze specyfikacją w sposób, którego sam nie rozstrzyga; treści nie zapisujesz, a jako ostatni krok wołasz `mark_patch_rejected` z powodem.');
+    expect(p).not.toContain('nie wołasz `mark_patch_applied`;');
+    expect(p).toContain('Treść i stan patcha czytasz `get_patch`.');
+    expect(p).toContain('- nie zapisujesz w korzeniu wydań i nie zmieniasz patcha poza jego stanem;');
     expect(p).toContain('pierwszy wpis `decisions` to rozstrzygnięcie: `at` to `{{input.patch}}`, `decision` to wartość `resolution`, `why` to powód;');
     expect(PA_APPLIER.result.required).toEqual(['resolution', 'reason', 'decisions', 'conflicts']);
     expect(PA_APPLIER.result.properties.resolution).toEqual({ enum: ['applied', 'already-applied', 'deferred', 'rejected'] });
     expect(PA_APPLIER.result.properties.decisions).toMatchObject({ minItems: 1 });
-    expect(PA_FIXER.prompt).toContain('`mark_patch_applied` wołasz tylko przy rozstrzygnięciu `applied` albo `already-applied`, jako ostatni krok; przy `deferred` i `rejected` go nie wołasz;');
+    expect(PA_FIXER.prompt).toContain('- przy rozstrzygnięciu `applied` albo `already-applied` `mark_patch_applied` wołasz jako ostatni krok;');
+    expect(PA_FIXER.prompt).toContain('Treść i stan patcha czytasz `get_patch`');
+    expect(PA_FIXER.prompt).toContain('- nie zapisujesz w korzeniu wydań i nie zmieniasz patcha poza jego stanem;');
+    expect(PA_FIXER.prompt).not.toContain('flagą `applied`');
+  });
+
+  it('[ac:ac-prompt-wezla-applier-kaze-na-patchu-w] the applier prompt resolves a patch already in state rejected as rejected first, with no write and no state call', () => {
+    const p = PA_APPLIER.prompt;
+    const startRule =
+      'Najpierw sprawdź stan patcha. Gdy patch jest w stanie `rejected`, rozstrzygasz `rejected` bez oceny treści: nic nie zapisujesz, nie wołasz `mark_patch_applied` ani `mark_patch_rejected`, a dotychczasowy powód odrzucenia oddajesz w `detail` wpisu `conflicts`. Ta reguła ma pierwszeństwo przed rozstrzygnięciami poniżej, więc patch w stanie `applied` nigdy nie dostaje `rejected`.';
+    expect(p).toContain(startRule);
+    expect(p).toContain('ten prompt dokłada tylko wynik, regułę startu i zakaz pytań.');
+    // The start rule precedes the content resolutions.
+    expect(p.indexOf(startRule)).toBeLessThan(p.indexOf('W pozostałych przypadkach rozstrzygnij patch jedną wartością `resolution`, z powodem w `reason`:'));
+  });
+
+  it('[ac:ac-prompt-wezla-applier-kaze-przy-rozstr] the applier prompt calls mark_patch_rejected with a reason as the last step on rejected', () => {
+    expect(PA_APPLIER.prompt).toContain('treści nie zapisujesz, a jako ostatni krok wołasz `mark_patch_rejected` z powodem.');
+  });
+
+  it('[ac:ac-prompt-wezla-applier-zakazuje-zmiany] the applier prompt forbids a state change on deferred', () => {
+    expect(PA_APPLIER.prompt).toContain('a wybór należy do człowieka; nic nie zapisujesz i nie zmieniasz stanu patcha;');
+  });
+
+  it('[ac:ac-prompt-wezla-fixer-zakazuje-przy-rozs] the fixer prompt forbids a spec write and a state change on rejected, save the fallback when the applier did not record the state', () => {
+    const p = PA_FIXER.prompt;
+    expect(p).toContain('- przy rozstrzygnięciu `deferred` nie zmieniasz stanu patcha;');
+    expect(p).toContain(
+      '- przy rozstrzygnięciu `rejected` nie zapisujesz specyfikacji i nie zmieniasz stanu patcha, poprawiasz tylko spór; zarzut, że odrzucenie jest bezzasadne, oddajesz w `conflicts` człowiekowi; wyjątek: gdy patch nie jest w stanie `rejected`, bo wdrażający nie zapisał stanu, wołasz `mark_patch_rejected` z powodem wdrażającego;',
+    );
+  });
+
+  it('[ac:ac-prompt-wezla-verifier-zakazuje-wolani] [ac:ac-prompt-wezla-gaps-zakazuje-wolania-ma] the verifier and gaps prompts forbid calling mark_patch_rejected', () => {
+    for (const node of [PA_VERIFIER, PA_GAPS]) {
+      expect(node.prompt).toContain('nie wołaj `update_plan`, `create_plan`, `mark_patch_applied` ani `mark_patch_rejected`, niczego nie zapisuj');
+    }
+  });
+
+  it('[ac:ac-prompt-wezla-verifier-kaze-przy-rozst] [ac:ac-prompt-wezla-verifier-uznaje-przy-roz] the verifier judges on rejected whether the rejection is justified and accepts a change of at most the state and reason', () => {
+    const p = PA_VERIFIER.prompt;
+    expect(p).toContain('Treść i stan patcha czytasz `get_patch`');
+    expect(p).toContain(
+      '- `rejected`: zmiana obejmuje co najwyżej stan i powód odrzucenia patcha, a na patchu odrzuconym przed przebiegiem jest pusta; patch jest w stanie `rejected`; spór wskazuje miejsce i sprzeczność. Oceniasz też zasadność odrzucenia wobec specyfikacji: odrzucenie, którego specyfikacja nie uzasadnia, to uwaga.',
+    );
+    expect(p).toContain('- `deferred`: zmiana jest pusta, stan patcha się nie zmienił, a każdy spór jest rzeczowy: wskazuje miejsce i niesie pytanie i opcje;');
+    expect(p).toContain('- `applied`: zmiana pokrywa każdy punkt patcha, nie wychodzi poza niego, a patch jest w stanie `applied`;');
+    expect(p).toContain('- `already-applied`: zmiana to co najwyżej stan patcha, specyfikacja już mówi to, co patch zgłasza, a patch jest w stanie `applied`;');
   });
 
   it('[ac:ac-wezel-fixer-poprawia-tylko-uwagi-osta] the fixer gets the findings of the last assessment only and fixes only those', () => {
@@ -497,7 +547,7 @@ describe('the template patch-application.json (M75 p0mu1od9)', () => {
 
   it('[ac:ac-wezel-verifier-ocenia-zmiane-przebieg] [ac:ac-wezel-verifier-niczego-nie-zapisuje-i] the verifier runs in plan mode, writes nothing and judges the run diff against the applier resolution', () => {
     expect(PA_VERIFIER.planMode).toBe(true);
-    expect(PA_VERIFIER.prompt).toContain('nie wołaj `update_plan`, `create_plan` ani `mark_patch_applied`, niczego nie zapisuj');
+    expect(PA_VERIFIER.prompt).toContain('nie wołaj `update_plan`, `create_plan`, `mark_patch_applied` ani `mark_patch_rejected`, niczego nie zapisuj');
     expect(PA_VERIFIER.prompt).toContain('`get_run_diff` bez `scope`');
     expect(PA_VERIFIER.prompt).toContain('Rozstrzygnięcie wdrażającego: `{{nodes.applier.resolution}}`');
     for (const r of ['applied', 'already-applied', 'deferred', 'rejected']) expect(PA_VERIFIER.prompt).toContain(`\`${r}\``);
@@ -505,10 +555,10 @@ describe('the template patch-application.json (M75 p0mu1od9)', () => {
 
   it('[ac:ac-wezel-gaps-niczego-nie-zapisuje-i-nie] [ac:ac-wezel-gaps-oddaje-w-conflicts-tylko-u] gaps runs in plan mode, writes nothing and hands only the findings still current after the whole run', () => {
     expect(PA_GAPS.planMode).toBe(true);
-    expect(PA_GAPS.prompt).toContain('nie wołaj `update_plan`, `create_plan` ani `mark_patch_applied`, niczego nie zapisuj');
+    expect(PA_GAPS.prompt).toContain('nie wołaj `update_plan`, `create_plan`, `mark_patch_applied` ani `mark_patch_rejected`, niczego nie zapisuj');
     expect(PA_GAPS.prompt).toContain('{{all.nodes.verifier.findings}}');
     expect(PA_GAPS.prompt).toContain('wobec stanu po całym przebiegu');
-    expect(PA_GAPS.prompt).toContain('Do `conflicts` (`at`, `detail`) oddajesz tylko uwagi nadal aktualne');
+    expect(PA_GAPS.prompt).toContain('Zarzut bezzasadnego odrzucenia patcha, którego poprawka celowo nie usuwa, jest uwagą nadal aktualną. Do `conflicts` (`at`, `detail`) oddajesz tylko uwagi nadal aktualne');
   });
 });
 
@@ -525,13 +575,18 @@ type: patch
 title: Fix the term
 created_at: 2026-12-01T00:00:00.000Z
 created_by: agent
+state: pending
 applied: false
 ---
 # Fix the term
 
 Rename foo to bar on the M10 page.
 `;
-const PA_APPLIED_PATCH = PA_PATCH.replace('applied: false', 'applied: true');
+// The shape create-patch writes since 2.2.47: `state` plus the derived `applied`.
+const PA_APPLIED_PATCH = PA_PATCH.replace('state: pending\napplied: false', 'state: applied\napplied: true');
+const PA_REJECTED_REASON = 'M10 says foo is the M30 term';
+// What mark_patch_rejected leaves: `state: rejected`, `applied: false` and the reason.
+const PA_REJECTED_PATCH = PA_PATCH.replace('state: pending\napplied: false', `state: rejected\napplied: false\nrejected_reason: ${PA_REJECTED_REASON}`);
 
 describe('a run of patch-application from its imported, released Workflow project (M75, M66)', () => {
   let dir: string;
@@ -751,20 +806,74 @@ describe('a run of patch-application from its imported, released Workflow projec
     expect(JSON.parse(report.decisions[0]!)).toEqual(resolution('deferred'));
   });
 
-  it('[ac:ac-patch-rozstrzygniety-przez-wdrazajace] [ac:ac-wezel-applier-przy-rozstrzygnieciu-de] rejected: the patch keeps applied: false after the run', async () => {
+  it('[ac:ac-przebieg-patch-application-uruchomion-2] P-WF7: a start on a patch already rejected writes nothing, puts the existing reason in conflicts and ends done with outcome partial', async () => {
+    put(dir, PA_PATCH_FILE, PA_REJECTED_PATCH);
+    sh(dir, 'commit', '-q', '-am', 'rejected');
     const started = await start(
       deps({
-        applier: () => applier('rejected', [{ at: 'pages/m10.md', detail: 'M10 says foo is the M30 term', resolution: 'rejected' }]),
+        applier: () => applier('rejected', [{ at: PA_PATCH_PATH, detail: `already rejected: ${PA_REJECTED_REASON}`, resolution: 'rejected' }]),
         verifier: confirmed,
       }),
     );
     await expect(started.run).resolves.toEqual({ state: 'done' });
-    expect(patchText()).toBe(PA_PATCH);
-    expect(sh(dir, 'show', `HEAD:${PA_PATCH_FILE}`)).toBe(PA_PATCH);
-    expect(runCommits().map((c) => c.step)).not.toContain('applyCommit');
+    const report = await started.report;
+    expect(runFile().waiting ?? null).toBeNull();
+    expect(runCommits().map((c) => c.step)).toEqual([STEP_CLOSE]);
+    expect(patchText()).toBe(PA_REJECTED_PATCH);
+    expect(report.outcome).toBe('partial');
+    expect(report.conflicts).toHaveLength(1);
+    expect(report.conflicts[0]).toContain(PA_REJECTED_REASON);
+    expect(JSON.parse(report.decisions[0]!)).toEqual(resolution('rejected'));
   });
 
-  it('[ac:ac-przy-rozstrzygnieciu-already-applied] [ac:ac-wezel-applier-przy-rozstrzygnieciu-ap] already-applied on an unapplied patch: the apply commit changes only the patch flag', async () => {
+  it('[ac:ac-przebieg-patch-application-z-rozstrzy] P-WF8: a content-assessed rejected on a pending patch commits only the patch state and reason; the run ends done with outcome partial', async () => {
+    const started = await start(
+      deps({
+        applier: () => {
+          put(dir, PA_PATCH_FILE, PA_REJECTED_PATCH);
+          return applier('rejected', [{ at: 'pages/m10.md', detail: PA_REJECTED_REASON, resolution: 'rejected' }]);
+        },
+        verifier: confirmed,
+      }),
+    );
+    await expect(started.run).resolves.toEqual({ state: 'done' });
+    const report = await started.report;
+    const commits = runCommits();
+    expect(commits.map((c) => c.step)).toEqual(['applyCommit', STEP_CLOSE]);
+    const apply = commits[0]!;
+    expect(apply.files.filter((f) => !f.startsWith(PA_RUNS_DIR))).toEqual([PA_PATCH_FILE]);
+    expect(sh(dir, 'show', `${apply.sha}:${PA_PATCH_FILE}`)).toBe(PA_REJECTED_PATCH);
+    expect(sh(dir, 'show', `${apply.sha}~1:${PA_PATCH_FILE}`)).toBe(PA_PATCH);
+    expect(sh(dir, 'show', `HEAD:pages/m10.md`)).toBe('# M10\n\nfoo\n');
+    expect(report.outcome).toBe('partial');
+    expect(report.conflicts).toHaveLength(1);
+    expect(JSON.parse(report.decisions[0]!)).toEqual(resolution('rejected'));
+  });
+
+  it('[ac:ac-przebieg-patch-application-z-rozstrzy-2] P-WF9: rejected with an exhausted verify loop — an empty fixCommit uses up the round, the run goes to gaps (never failed or waiting) and ends partial', async () => {
+    const started = await start(
+      deps({
+        applier: () => {
+          put(dir, PA_PATCH_FILE, PA_REJECTED_PATCH);
+          return applier('rejected', [{ at: 'pages/m10.md', detail: PA_REJECTED_REASON, resolution: 'rejected' }]);
+        },
+        verifier: () => ({ verdict: 'gaps', findings: [{ at: PA_PATCH_PATH, text: 'the rejection names no contradicting page' }] }),
+        fixer: () => ({ decisions: [], conflicts: [] }),
+        gaps: () => ({ conflicts: [{ at: PA_PATCH_PATH, detail: 'the rejection names no contradicting page' }] }),
+      }),
+      { maxRounds: 1 },
+    );
+    await expect(started.run).resolves.toEqual({ state: 'done' });
+    const report = await started.report;
+    expect(turns.map((t) => pinOf(t).path)).toEqual(['applier', 'verify[0]/verifier', 'verify[1]/fixer', 'verify[1]/verifier', 'gaps']);
+    expect(runFile().waiting ?? null).toBeNull();
+    expect(runCommits().map((c) => c.step)).toEqual(['applyCommit', STEP_CLOSE]);
+    expect(patchText()).toBe(PA_REJECTED_PATCH);
+    expect(report.outcome).toBe('partial');
+    expect(report.conflicts).toHaveLength(2);
+  });
+
+  it('[ac:ac-przy-rozstrzygnieciu-already-applied] [ac:ac-wezel-applier-przy-rozstrzygnieciu-ap] already-applied on a pending patch: the apply commit changes only the patch state', async () => {
     const started = await start(
       deps({
         applier: () => {
@@ -783,13 +892,14 @@ describe('a run of patch-application from its imported, released Workflow projec
     expect(sh(dir, 'show', `${apply.sha}~1:${PA_PATCH_FILE}`)).toBe(PA_PATCH);
   });
 
-  it('[ac:ac-przebieg-patch-application-uruchomion] [ac:ac-raport-przebiegu-patch-application-ur] a run on a patch with applied: true ends done and its report carries already-applied in decisions', async () => {
+  it('[ac:ac-przebieg-patch-application-uruchomion] [ac:ac-raport-przebiegu-patch-application-ur] a run on a patch in state applied ends done with an empty commit and its report carries already-applied in decisions', async () => {
     put(dir, PA_PATCH_FILE, PA_APPLIED_PATCH);
     sh(dir, 'commit', '-q', '-am', 'applied');
     const started = await start(deps({ applier: () => applier('already-applied'), verifier: confirmed }));
     await expect(started.run).resolves.toEqual({ state: 'done' });
     const report = await started.report;
     expect(runCommits().map((c) => c.step)).toEqual([STEP_CLOSE]);
+    expect(patchText()).toBe(PA_APPLIED_PATCH);
     expect(report.outcome).toBe('done');
     expect(JSON.parse(report.decisions[0]!)).toMatchObject({ decision: 'already-applied' });
   });

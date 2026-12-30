@@ -30,7 +30,8 @@ export const CHAT_ROW: ContextTypeRow = {
   // stop the host. Reported to the specification as a patch.
   requires: ['pages'],
   // 2.2.8 (brief §3.1): `get_patch` and `mark_patch_applied` work only on a patch
-  // pinned to a `patch` thread.
+  // pinned to a `patch` thread; 2.2.47 (P-CT1): `mark_patch_rejected` likewise,
+  // so a `chat` thread does not have it.
   // 2.2.18 (M05 `iatop5pj`, M77 `v11xnvt3`): `others` also carries
   // `workflow-runs:dispatch` and `workflow:dispatch`. Whether a turn gets
   // them is decided by level 1 — the project type's mode toward others: a
@@ -43,6 +44,7 @@ export const CHAT_ROW: ContextTypeRow = {
     except: [
       { operation: 'get_patch', reason: 'works only on the patch pinned to a `patch` thread' },
       { operation: 'mark_patch_applied', reason: 'works only on the patch pinned to a `patch` thread' },
+      { operation: 'mark_patch_rejected', reason: 'works only on the patch pinned to a `patch` thread' },
     ],
   },
   entry: ['default'],

@@ -1,7 +1,7 @@
 import { Link } from '@tanstack/react-router';
 import { FileWarning } from 'lucide-react';
 import { encodePatchPath, type PatchListItemView } from '../../lib/patches-api.js';
-import { AppliedBadge } from '../AppliedBadge.js';
+import { PatchStateBadge } from '../AppliedBadge.js';
 import { Badge } from '../../host-ui-kit/actions/Badge.js';
 import { PatchWorkflowRunBadges } from '../workflow-runs/PatchWorkflowRunActions.js';
 
@@ -87,8 +87,9 @@ export function ReleaseUnknownPatches({ patches }: { patches: readonly PatchList
 }
 
 /**
- * One patch row: Title, the `patch_kind` badge, the Applied badge (`applied ✅`
- * / `pending ⏳`, a missing field reads `pending`) and "Open" → the patch page.
+ * One patch row: Title, the `patch_kind` badge, the state badge (`pending ⏳`
+ * / `applied ✅` / `rejected ✖`, from the resolved `state`) and "Open" → the
+ * patch page.
  *
  * 2.1.199 (ui-view `releases-list`, M66 `k4f5501k`): the row keeps the place
  * for the workflow engine's fragment — the badge of the patch's last run
@@ -96,28 +97,51 @@ export function ReleaseUnknownPatches({ patches }: { patches: readonly PatchList
  * state that is not final, the same component as on the patch page. The row
  * renders at once; the fragment appears when the run list answers, and is
  * gone without the capability `pages`.
+ *
+ * 2.2.47 (M23 `m23ui01`, ACs `ac-karta-release-u-na-releases-pokazuje-2/-3`):
+ * a `rejected` patch gets a second line with its reason, cut to one line
+ * (line breaks folded, overflow ellipsed), the full text in the tooltip. The
+ * same row serves the „Patches” block and the „Release unknown” group.
  */
 function ReleasePatchRow({ patch }: { patch: PatchListItemView }) {
+  const reason = patch.state === 'rejected' ? (patch.rejectedReason ?? '').trim() : '';
   return (
     <div
-      className="flex items-center gap-2 px-3 py-1.5 rounded-md"
+      className="px-3 py-1.5 rounded-md"
       style={{ background: 'var(--c-panel)', border: '1px solid var(--c-hair)' }}
       data-patch-row={patch.path}
     >
-      <span className="flex-1 min-w-0 text-[12px] font-medium truncate" style={{ color: 'var(--c-ink)' }} title={patch.path}>
-        {patch.title}
-      </span>
-      <Badge label={patch.patchKind} mono small foreground="var(--c-muted)" />
-      <AppliedBadge applied={patch.applied} small />
-      <PatchWorkflowRunBadges patchPath={patch.path} />
-      <Link
-        to="/patches/$path"
-        params={{ path: encodePatchPath(patch.path) }}
-        className="text-[11.5px] shrink-0"
-        style={{ color: 'var(--c-accent)' }}
-      >
-        Open
-      </Link>
+      <div className="flex items-center gap-2">
+        <span className="flex-1 min-w-0 text-[12px] font-medium truncate" style={{ color: 'var(--c-ink)' }} title={patch.path}>
+          {patch.title}
+        </span>
+        <Badge label={patch.patchKind} mono small foreground="var(--c-muted)" />
+        <PatchStateBadge state={patch.state} small />
+        <PatchWorkflowRunBadges patchPath={patch.path} />
+        <Link
+          to="/patches/$path"
+          params={{ path: encodePatchPath(patch.path) }}
+          className="text-[11.5px] shrink-0"
+          style={{ color: 'var(--c-accent)' }}
+        >
+          Open
+        </Link>
+      </div>
+      {reason !== '' && (
+        <div
+          className="mt-0.5 text-[11.5px] truncate whitespace-nowrap"
+          style={{ color: 'var(--c-muted)' }}
+          title={reason}
+          data-patch-rejected-reason
+        >
+          {oneLine(reason)}
+        </div>
+      )}
     </div>
   );
+}
+
+/** The reason folded to one line: every run of whitespace, line breaks included, becomes one space. */
+function oneLine(text: string): string {
+  return text.replace(/\s+/g, ' ');
 }

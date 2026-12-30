@@ -100,7 +100,7 @@ const T = {
   /** `szablon-current-patch-tresc` */
   CURRENT_PATCH_TRESC: [
     "<!-- atrybuty gatunku, wnoszone do ramy nośnika: -->",
-    "patch_kind=\"{rodzaj rozbieżności}\" applied=\"true|false\" release=\"{nazwa release'u przypięcia — tylko gdy jest znany}\"",
+    "patch_kind=\"{rodzaj rozbieżności}\" state=\"pending|applied|rejected\" rejected_reason=\"{powód — tylko przy state=rejected}\" release=\"{nazwa release'u przypięcia — tylko gdy jest znany}\"",
     "",
     "<!-- proza postawy agenta wobec artefaktu: -->",
     "This thread exists to resolve the patch at `path` — a coding agent filed it",
@@ -108,7 +108,14 @@ const T = {
     "specification. Its content is NOT in this prompt — read it with get_patch,",
     "then apply its findings to the specification (edit the relevant",
     "pages/entities).",
-    "`applied` says whether this patch was already folded into the spec once.",
+    "`state` says what already happened to this patch:",
+    "  - pending — it waits; resolve it.",
+    "  - rejected — it was judged contrary to the specification, for the reason",
+    "    in `rejected_reason`. Do not apply it and do not call mark_patch_applied",
+    "    or mark_patch_rejected; tell the user the reason and that a rejection is",
+    "    reverted in the UI.",
+    "  - applied — it was already folded into the spec once. Do not apply it again",
+    "    unless asked to explicitly, and do not reject it.",
     "This patch is a proposal, not a source of truth: what the specification says",
     "now is stated only by its content, and what it said by its releases.",
   ].join('\n'),
@@ -250,7 +257,7 @@ const T = {
   ].join('\n'),
   /** `szablon-tooling-patch-tools` */
   TOOLING_PATCH_TOOLS: [
-    "  <mcp name=\"patch-tools\">get_patch, mark_patch_applied</mcp>",
+    "  <mcp name=\"patch-tools\">get_patch, mark_patch_applied, mark_patch_rejected</mcp>",
   ].join('\n'),
 };
 
@@ -751,7 +758,7 @@ describe('M44 / M36 — the carriers', () => {
     expect(lines.at(-1)).toBe(frameClose);
   });
 
-  it('[entity:szablon-current-patch-tresc] M23 contributes the template verbatim to the frame: patch_kind, applied, release only when known, and the posture prose', () => {
+  it('[entity:szablon-current-patch-tresc] M23 contributes the template verbatim to the frame: patch_kind, state, rejected_reason only when rejected, release only when known, and the posture prose', () => {
     const [attrsLine, prose] = dropNotes(T.CURRENT_PATCH_TRESC).split(/\n\n+/);
     const frame = (attributes: string): string =>
       fill(T.CURRENT_PATCH_RAMA, [
@@ -763,11 +770,30 @@ describe('M44 / M36 — the carriers', () => {
       build({ contextType: 'patch', patch: patch('p-1.md', { patch_kind: 'drift', release: '0.2.0' }) }),
       'current_patch',
     );
+    const noReason = (line: string): string => line.replace(/ rejected_reason="[^"]*"/, '');
     expect(withRelease).toBe(
+      frame(
+        fill(noReason(attrsLine!), [
+          ['{rodzaj rozbieżności}', 'drift'],
+          ['pending|applied|rejected', 'pending'],
+          ["{nazwa release'u przypięcia — tylko gdy jest znany}", '0.2.0'],
+        ]),
+      ),
+    );
+    // A rejected patch carries its reason.
+    const rejected = block(
+      build({
+        contextType: 'patch',
+        patch: patch('p-1.md', { patch_kind: 'drift', release: '0.2.0', state: 'rejected', rejected_reason: 'contradicts M10' }),
+      }),
+      'current_patch',
+    );
+    expect(rejected).toBe(
       frame(
         fill(attrsLine!, [
           ['{rodzaj rozbieżności}', 'drift'],
-          ['true|false', 'false'],
+          ['pending|applied|rejected', 'rejected'],
+          ['{powód — tylko przy state=rejected}', 'contradicts M10'],
           ["{nazwa release'u przypięcia — tylko gdy jest znany}", '0.2.0'],
         ]),
       ),
@@ -778,7 +804,7 @@ describe('M44 / M36 — the carriers', () => {
       'current_patch',
     );
     expect(appliedUnknown).toBe(
-      frame(fill(attrsLine!.replace(/ release="[^"]*"$/, ''), [['{rodzaj rozbieżności}', 'gap'], ['true|false', 'true']])),
+      frame(fill(noReason(attrsLine!).replace(/ release="[^"]*"$/, ''), [['{rodzaj rozbieżności}', 'gap'], ['pending|applied|rejected', 'applied']])),
     );
   });
 });

@@ -35,7 +35,7 @@
  *    type; the engine checks them before each instance (`waiting: node-unrunnable`);
  *  - `422 WORKFLOW_SETTING_INVALID` — a settings key outside the description's `settings`, or a
  *    value against its declaration; checked before the loop lock;
- *  - `422 WORKFLOW_RUN_UNSUPPORTED` — a resume of a run file whose `$schemaVersion` is not 3;
+ *  - `422 WORKFLOW_RUN_UNSUPPORTED` — a resume of a run file whose `$schemaVersion` is outside 3, 4 (2.2.47);
  *  - `422 ANSWER_REQUIRED` — a resume of a `waiting` run without an answer;
  *  - `422 ANSWER_NOT_EXPECTED` — an answer to a run without `waiting`;
  *  - `404 WORKFLOW_RUN_NOT_FOUND` — a resume of an unknown run.
@@ -686,6 +686,8 @@ export async function admitOrQueueWorkflowStart(
     if (!head) throw new Error('workflow engine: the commit repository has no commit');
 
     // M66 `vhzwphy5`: the description's settings values and the command registry, frozen.
+    // 2.2.47: the full registry entries, `params` included; the file is then written as version 4
+    // iff some entry carries `params` (`newWorkflowRunFile`, coupling M66 → M26).
     const settings: Record<string, unknown> = { ...newRun!.settings };
     if (project.readCommands) settings.commands = project.readCommands();
     const file = newWorkflowRunFile({

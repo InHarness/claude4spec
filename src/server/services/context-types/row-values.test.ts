@@ -28,7 +28,8 @@ describe('context-type row values (brief §3.1, 2.2.8)', () => {
     const row = CONTEXT_TYPE_REGISTRY.chat;
     expect(row.cells.self).toEqual(['*:read', '*:write', 'threads:dispatch']);
     expect(row.cells.others).toEqual(['*:read', 'threads:dispatch', 'consultations:dispatch', 'workflow-runs:dispatch', 'workflow:dispatch']);
-    expect(exceptOps('chat')).toEqual(['get_patch', 'mark_patch_applied']);
+    // 2.2.47 (P-CT1): `mark_patch_rejected` works only on the patch pinned to a `patch` thread.
+    expect(exceptOps('chat')).toEqual(['get_patch', 'mark_patch_applied', 'mark_patch_rejected']);
   });
 
   it('[section:3f5ej79s] patch requires patches', () => {
@@ -46,6 +47,8 @@ describe('context-type row values (brief §3.1, 2.2.8)', () => {
     // 2.2.18 (M02 `6exnmup9`): `plans:write` is gone from the row.
     expect(row.cells.self).toEqual(['*:read']);
     expect(row.cells.others).toEqual(['*:read']);
+    // The patch writes (`mark_patch_applied`, `mark_patch_rejected`) are `patches:write`,
+    // which `*:read` never admits, so the row excepts only the patch read.
     expect(exceptOps('pages_reader')).toEqual(['get_patch']);
   });
 

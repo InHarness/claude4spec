@@ -1,5 +1,5 @@
 /**
- * 2.1.26 — the window's 78 `spec-operation` records (79 since 2.1.46 added `shadow-diff`, 80 since 2.1.47 added `accept-shadow`; 2.1.48 changed `get-plan`'s `powody.cli`; 77 since 2.1.55 deleted `push-release`, `list-release-pushes` and `get-release-push`; 80 since 2.1.64 added `run-remote`, `get-run` and `cancel-run`; 88 since 2.1.89 added the eight M62 code-root reads; 89 since 2.1.93 added `list-code-spec-projects`; 92 since 2.1.95 added `list-spec-project-briefs`, `get-spec-project-brief` and `spec-project-release-diff`; 93 since 2.1.97 added `reject-shadow`; 94 since 2.1.98 added `shadow-conflict`; 95 since 2.1.99 added `save-external-skills-locally`; 96 since 2.1.106 added `shadow-file-diff`; 98 since 2.1.114 added `run-workflow` and `stop-workflow`; 99 since 2.1.118 added `spec-project-release-show`; 98 since 2.1.121 replaced `list-spec-project-briefs` and `get-spec-project-brief` with `get-spec-project-scope`; 99 since 2.1.124 added `list-runs`; 100 since 2.1.129 added `get-workflow-description`, 2.1.129 also `list-workflows` and `update-workflow-description`; 108 since 2.1.134 added M65's `write-code-file`, `smart-replace`, `move-code-file` and `delete-code-file`; 109 since 2.1.149 added M66's `list-workflow-node-types`; 111 since 2.1.198 gave the catalog M66's `get-run-overview` and `get-run-diff`; 114 since 2.1.198 also gave it M70's `get-workflow-overview`, `get-workflow-nodes` and `edit-workflow-description`; 115 since 2.2.10 added M66's `get-run-input`, 116 since 2.2.10 also added M66's `get-my-step`, 117 since 2.2.10 also added M66's `submit-result`, 118 since 2.2.10 also added M66's `validate-result` — its mirror carries `zasieg: project` instead of the release's `workspace` until the filed patch is accepted; 121 since 2.2.8 added `get-dependencies`, `list-commands` and `run-command`; 120 since 2.2.43 deleted `save-external-skills-locally`), as `release-diff --from
+ * 2.1.26 — the window's 78 `spec-operation` records (79 since 2.1.46 added `shadow-diff`, 80 since 2.1.47 added `accept-shadow`; 2.1.48 changed `get-plan`'s `powody.cli`; 77 since 2.1.55 deleted `push-release`, `list-release-pushes` and `get-release-push`; 80 since 2.1.64 added `run-remote`, `get-run` and `cancel-run`; 88 since 2.1.89 added the eight M62 code-root reads; 89 since 2.1.93 added `list-code-spec-projects`; 92 since 2.1.95 added `list-spec-project-briefs`, `get-spec-project-brief` and `spec-project-release-diff`; 93 since 2.1.97 added `reject-shadow`; 94 since 2.1.98 added `shadow-conflict`; 95 since 2.1.99 added `save-external-skills-locally`; 96 since 2.1.106 added `shadow-file-diff`; 98 since 2.1.114 added `run-workflow` and `stop-workflow`; 99 since 2.1.118 added `spec-project-release-show`; 98 since 2.1.121 replaced `list-spec-project-briefs` and `get-spec-project-brief` with `get-spec-project-scope`; 99 since 2.1.124 added `list-runs`; 100 since 2.1.129 added `get-workflow-description`, 2.1.129 also `list-workflows` and `update-workflow-description`; 108 since 2.1.134 added M65's `write-code-file`, `smart-replace`, `move-code-file` and `delete-code-file`; 109 since 2.1.149 added M66's `list-workflow-node-types`; 111 since 2.1.198 gave the catalog M66's `get-run-overview` and `get-run-diff`; 114 since 2.1.198 also gave it M70's `get-workflow-overview`, `get-workflow-nodes` and `edit-workflow-description`; 115 since 2.2.10 added M66's `get-run-input`, 116 since 2.2.10 also added M66's `get-my-step`, 117 since 2.2.10 also added M66's `submit-result`, 118 since 2.2.10 also added M66's `validate-result` — its mirror carries `zasieg: project` instead of the release's `workspace` until the filed patch is accepted; 121 since 2.2.8 added `get-dependencies`, `list-commands` and `run-command`; 120 since 2.2.43 deleted `save-external-skills-locally`; 121 since 2.2.47 added `mark-patch-rejected`), as `release-diff --from
  * initial --to 2.1.26` returns them, in the fields a catalog row answers for:
  * `nazwa`, scope, mediation, the four channel values with the channel entries of
  * `powody`, `efekty`, `idempotencja`, `opisTresci`, `reguly`, `kodyBledow` and
@@ -1056,8 +1056,28 @@ export const SPEC_OPERATION_RECORDS: readonly SpecOperationRecord[] = [
     idempotencja: 'tak',
     opisTresci: 'n/d',
     reguly: [{ id: 'echo-free' }, { id: 'error-code-once' }, { id: 'reachable-error-code' }, { id: 'error-navigation' }, { id: 'explicit-addressing' }, { id: 'operation-only-write' }],
-    kodyBledow: ['PATCH_NOT_FOUND', 'INVALID_ARGUMENT', 'PATCH_INVALID_FRONTMATTER'],
+    // 2.2.47 — + PATCH_TRANSITION_DENIED and INVALID_FIELD_VALUE.
+    kodyBledow: ['PATCH_NOT_FOUND', 'INVALID_ARGUMENT', 'PATCH_INVALID_FRONTMATTER', 'PATCH_TRANSITION_DENIED', 'INVALID_FIELD_VALUE'],
     narzedzia: { internal: ['patch-tools-mark-patch-applied'] },
+  },
+  // 2.2.47 (M23 `z0xgexf6`) — the patch thread's rejection; no `decyzja-czlowieka` tag.
+  {
+    slug: 'mark-patch-rejected',
+    nazwa: 'mark_patch_rejected',
+    przedmiot: 'patches', dzialanie: 'write', cele: [], towarzyszy: null,
+    zasieg: 'project',
+    mediacja: 'direct',
+    internal: 'direct',
+    cli: 'n/a',
+    mcp: 'n/a',
+    rest: 'direct',
+    powody: { cli: 'jedyny realny wołający stwierdza sprzeczność patcha w wątku, nie w terminalu', mcp: 'odrzucenie składa wątek, który patch ocenia; kanał `mcp` nie ma wątku zakotwiczonego w patchu' },
+    efekty: ['plik', 'ui-notify'],
+    idempotencja: 'tak',
+    opisTresci: 'n/d',
+    reguly: [{ id: 'echo-free' }, { id: 'error-code-once' }, { id: 'reachable-error-code' }, { id: 'error-navigation' }, { id: 'explicit-addressing' }, { id: 'operation-only-write' }],
+    kodyBledow: ['PATCH_NOT_FOUND', 'INVALID_ARGUMENT', 'PATCH_INVALID_FRONTMATTER', 'PATCH_TRANSITION_DENIED', 'INVALID_FIELD_VALUE'],
+    narzedzia: { internal: ['patch-tools-mark-patch-rejected'] },
   },
   {
     slug: 'mark-plan-applied',
@@ -2751,9 +2771,43 @@ export const SPEC_OPERATION_RECORDS: readonly SpecOperationRecord[] = [
     efekty: ['plik'],
     idempotencja: 'nie',
     opisTresci: 'n/d',
-    reguly: [{ id: 'error-code-once' }, { id: 'reachable-error-code' }, { id: 'error-navigation' }, { id: 'echo-free' }],
-    kodyBledow: ['COMMAND_NOT_AVAILABLE'],
+    // 2.2.47 (record `run-command`): `run` is the only echo of input; the value refusals and the missing `sh`.
+    reguly: [
+      { id: 'error-code-once' },
+      { id: 'reachable-error-code' },
+      { id: 'error-navigation' },
+      {
+        id: 'echo-free',
+        wykluczenie:
+          '`run` jest jedynym echem wejścia: tylko z niego agent wyczyta, jakie słowa faktycznie biegły po cytowaniu i pominięciu parametrów bez wartości',
+      },
+    ],
+    kodyBledow: ['COMMAND_NOT_AVAILABLE', 'INVALID_ARGUMENT', 'COMMAND_SHELL_UNAVAILABLE'],
     narzedzia: { internal: ['implementation-tools-run-command'] },
+  },
+  // 2.2.47 (brief §2.5; M68 `nr8w64oi`) — the read of run_command's retained output.
+  {
+    slug: 'get-command-output',
+    nazwa: 'get_command_output',
+    przedmiot: 'commands', dzialanie: 'read', cele: [], towarzyszy: 'run_command',
+    zasieg: 'project',
+    mediacja: 'direct',
+    internal: 'direct',
+    cli: 'n/a',
+    mcp: 'n/a',
+    rest: 'n/a',
+    powody: {
+      cli: 'zachowane wyjście należy do wątku, który uruchomił komendę narzędziem agenta, a terminal nie ma wątku',
+      mcp: 'zachowane wyjście należy do wątku, który uruchomił komendę narzędziem agenta, a zewnętrzny harness nie uruchamia komend tym narzędziem',
+      rest: 'zachowane wyjście należy do wątku, który uruchomił komendę narzędziem agenta, a interfejs nie ma takiego wyjścia',
+    },
+    efekty: ['brak'],
+    idempotencja: 'tak',
+    opisTresci: 'n/d',
+    reguly: [{ id: 'echo-free' }, { id: 'error-code-once' }, { id: 'reachable-error-code' }, { id: 'error-navigation' }],
+    kodyBledow: ['COMMAND_OUTPUT_NOT_AVAILABLE', 'INVALID_ARGUMENT'],
+    narzedzia: { internal: ['implementation-tools-get-command-output'] },
+    podsumowanie: 'Doczytuje zachowane wyjście komendy uruchomionej w tym wątku oknami linii albo trafieniami wzorca.',
   },
 ];
 
@@ -2800,6 +2854,8 @@ export const CATALOGUE_TOOL_RECORDS: Readonly<Record<string, { server: string; n
   'implementation-tools-get-dependencies': { server: 'implementation-tools', name: 'get_dependencies' },
   'implementation-tools-list-commands': { server: 'implementation-tools', name: 'list_commands' },
   'implementation-tools-run-command': { server: 'implementation-tools', name: 'run_command' },
+  // 2.2.47 (brief §2.5): the rendering of `get_command_output`.
+  'implementation-tools-get-command-output': { server: 'implementation-tools', name: 'get_command_output' },
   // 2.1.198 (M66 `vk0kul02`): the renderings of `get_run_overview` / `get_run_diff`.
   'workflow-tools-get-run-overview': { server: 'workflow-tools', name: 'get_run_overview' },
   'workflow-tools-get-run-diff': { server: 'workflow-tools', name: 'get_run_diff' },

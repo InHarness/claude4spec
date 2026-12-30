@@ -504,11 +504,13 @@ export function gateQuestionAgain(question: string, answer: string): string {
  * M66 `rj12047l`: the checks of `kind` — the commands of that kind of the
  * run's command set ({@link runCommandSet}, the set the run froze in its
  * `settings`), in the registry's order. A check's `name` is the command's `id`.
+ * 2.2.47 (M73 `kd2voqf2`): a command with params carries them, so the
+ * executor inserts their defaults (or refuses before start).
  */
 export function checkCommandsOf(settings: Readonly<Record<string, unknown>> | null | undefined, kind: string): ImplementationCheck[] {
   return runCommandSet(settings as Record<string, unknown> | null | undefined)
     .filter((c) => c.kind === kind)
-    .map((c) => ({ name: c.id, run: c.run, timeoutSeconds: c.timeoutSeconds }));
+    .map((c) => ({ name: c.id, run: c.run, timeoutSeconds: c.timeoutSeconds, ...(c.params.length > 0 ? { params: c.params } : {}) }));
 }
 
 /**
@@ -600,6 +602,14 @@ const checksExecutor: WorkflowNodeExecutor = {
     try {
       for (const check of checkCommandsOf(ctx.read.settings, str(ctx.fields.kind))) {
         const result = await ctx.services.runCommand(check, controller.signal);
+        if (result.refused) {
+          // M73 `kd2voqf2`: a refusal before start is not a port — no later command, no `fail`, no finding.
+          return {
+            kind: 'waiting',
+            reason: ENGINE_WAITING_REASON,
+            question: `The check ${check.name} (\`${check.run}\`) was refused before start: ${result.refused.code}: ${result.refused.message}. Fix the command or the platform, then answer to run the checks again?`,
+          };
+        }
         if (!result.timedOut && result.exitCode === 0) continue;
         if (!result.timedOut && result.exitCode === CHECK_COMMAND_NOT_FOUND) {
           return {

@@ -200,6 +200,7 @@ import {
   abortChildTurns,
   missingRequiredArtifact,
   runAgentTurn,
+  turnRemainingMs,
   type ActiveAdapter,
   type AgentTurnDeps,
   type AgentTurnInput,
@@ -236,6 +237,7 @@ import {
 } from '@inharness-ai/agent-adapters/claude-code';
 import {
   AgentTurnError,
+  ASK_TURN_TIMEOUT_MS,
   assertTurnClockInvariants,
   BACKGROUND_HOLD_CAP_MS,
   IDLE_TIMEOUT_MS,
@@ -2420,15 +2422,35 @@ describe('runAgentTurn — server-side turn timeout (0-1-110-to-next)', () => {
 
   /**
    * The invariant that gives `AdapterBackgroundHoldExpiredError` its meaning.
-   * If the cap ever reached or passed the turn timeout, a hold expiry would
+   * If the cap plus grace ever reached a turn limit, a hold expiry would
    * surface as a bare `AdapterTimeoutError` and we would lose the distinction
-   * between "the hold expired" and "the turn hung" — different bugs, different
-   * fixes.
+   * between "the hold expired" and "the turn hung". It holds for EVERY turn
+   * limit — 24 h and 15 min alike; the idle clock has no inequality with the cap.
    */
-  it('[ac:ac-wartosc-timeoutms-przekazywana-do-ada] keeps the idle clock strictly above hold cap + grace', () => {
-    // 0.2.107: otherwise idle expiry could pre-empt the typed hold-expired error.
-    expect(IDLE_TIMEOUT_MS).toBeGreaterThan(BACKGROUND_HOLD_CAP_MS + BACKGROUND_WAKEUP_GRACE_MS);
-    expect(TURN_TIMEOUT_MS).toBeGreaterThan(BACKGROUND_HOLD_CAP_MS);
+  it('[ac:ac-wartosc-timeoutms-przekazywana-do-ada] keeps every turn limit strictly above hold cap + grace', () => {
+    const capPlusGrace = BACKGROUND_HOLD_CAP_MS + BACKGROUND_WAKEUP_GRACE_MS;
+    expect(capPlusGrace).toBe(315_000);
+    expect(TURN_TIMEOUT_MS).toBeGreaterThan(capPlusGrace);
+    expect(ASK_TURN_TIMEOUT_MS).toBeGreaterThan(capPlusGrace);
+
+    const clocks = {
+      turnLimitsMs: { TURN_TIMEOUT_MS, ASK_TURN_TIMEOUT_MS },
+      idleTimeoutMs: IDLE_TIMEOUT_MS,
+      holdCapMs: BACKGROUND_HOLD_CAP_MS,
+      graceMs: BACKGROUND_WAKEUP_GRACE_MS,
+    };
+    expect(() => assertTurnClockInvariants(clocks)).not.toThrow();
+    // A limit equal to cap + grace, or below it, is refused — whichever limit it is.
+    expect(() =>
+      assertTurnClockInvariants({ ...clocks, turnLimitsMs: { TURN_TIMEOUT_MS, ASK_TURN_TIMEOUT_MS: capPlusGrace } }),
+    ).toThrow(/ASK_TURN_TIMEOUT_MS.*must exceed hold cap \+ grace/);
+    expect(() =>
+      assertTurnClockInvariants({ ...clocks, turnLimitsMs: { TURN_TIMEOUT_MS: capPlusGrace - 1, ASK_TURN_TIMEOUT_MS } }),
+    ).toThrow(/TURN_TIMEOUT_MS.*must exceed hold cap \+ grace/);
+    // The retired rules are gone: no 10x rule, no idle > cap + grace rule.
+    expect(() =>
+      assertTurnClockInvariants({ ...clocks, turnLimitsMs: { ASK_TURN_TIMEOUT_MS }, idleTimeoutMs: 60_000 }),
+    ).not.toThrow();
   });
 
   it('[ac:ac-backstop-timeoutms-przekazywany-do-ad] keeps the timeoutMs backstop at least an order of magnitude above the idle clock', async () => {
@@ -2447,14 +2469,29 @@ describe('runAgentTurn — server-side turn timeout (0-1-110-to-next)', () => {
    */
   it('refuses a non-finite idle budget at module load', () => {
     const clocks = {
-      turnTimeoutMs: TURN_TIMEOUT_MS,
+      turnLimitsMs: { TURN_TIMEOUT_MS, ASK_TURN_TIMEOUT_MS },
       idleTimeoutMs: IDLE_TIMEOUT_MS,
       holdCapMs: BACKGROUND_HOLD_CAP_MS,
       graceMs: BACKGROUND_WAKEUP_GRACE_MS,
     };
     expect(() => assertTurnClockInvariants(clocks)).not.toThrow();
     expect(() => assertTurnClockInvariants({ ...clocks, idleTimeoutMs: Infinity })).toThrow(/idleTimeoutMs must be finite/);
-    expect(() => assertTurnClockInvariants({ ...clocks, turnTimeoutMs: 9 * IDLE_TIMEOUT_MS })).toThrow(/10x/);
+  });
+
+  /**
+   * The library reads a `null` or `Infinity` cap as "disarm the cap"; the
+   * invariant refuses both, so such an edit fails the boot.
+   */
+  it('[ac:ac-cap-oczekiwania-na-zadania-w-tle-nigd] refuses a null or Infinity hold cap in the turn-clock invariants', () => {
+    const clocks = {
+      turnLimitsMs: { TURN_TIMEOUT_MS, ASK_TURN_TIMEOUT_MS },
+      idleTimeoutMs: IDLE_TIMEOUT_MS,
+      holdCapMs: BACKGROUND_HOLD_CAP_MS,
+      graceMs: BACKGROUND_WAKEUP_GRACE_MS,
+    };
+    expect(Number.isFinite(BACKGROUND_HOLD_CAP_MS)).toBe(true);
+    expect(() => assertTurnClockInvariants({ ...clocks, holdCapMs: null })).toThrow(/holdCapMs must be finite/);
+    expect(() => assertTurnClockInvariants({ ...clocks, holdCapMs: Infinity })).toThrow(/holdCapMs must be finite/);
   });
 
   /**
@@ -3933,12 +3970,12 @@ describe('runAgentTurn — the profile gate covers the inline servers too', () =
     }
   });
 
-  it('2.1.4: a patch thread mounts patch-tools (get_patch, mark_patch_applied) on top of chat\'s set — 2.1.18: minus transagent-tools', async () => {
+  it('[entity:szablon-tooling-patch-tools] 2.1.4: a patch thread mounts patch-tools (get_patch, mark_patch_applied, 2.2.47: mark_patch_rejected) on top of chat\'s set — 2.1.18: minus transagent-tools', async () => {
     expect(await mountedFor('patch', 'p.md')).toEqual(
       ['c4s-tools', 'patch-tools', 'plan-tools', 'skill-tools', 'workspace-tools'].sort(),
     );
     expect(String(hoisted.lastExecute?.systemPrompt)).toContain(
-      '<mcp name="patch-tools">get_patch, mark_patch_applied</mcp>',
+      '  <mcp name="patch-tools">get_patch, mark_patch_applied, mark_patch_rejected</mcp>',
     );
   });
 
@@ -4111,8 +4148,8 @@ describe('runAgentTurn — transagent-tools only on a top-level chat thread (2.1
     expect(Object.keys(servers)).not.toContain('transagent-tools');
     expect(prompt).not.toMatch(/<mcp name="[^"]*">[^<]*\blist_patches\b/);
     expect(JSON.stringify(hoisted.lastExecute?.allowedTools ?? [])).not.toContain('list_patches');
-    // patch-tools itself carries only the thread's own two operations.
-    expect(prompt).toContain('<mcp name="patch-tools">get_patch, mark_patch_applied</mcp>');
+    // patch-tools itself carries only the thread's own three operations.
+    expect(prompt).toContain('<mcp name="patch-tools">get_patch, mark_patch_applied, mark_patch_rejected</mcp>');
   });
 
   it('[section:iatop5pj] a top-level chat thread has list_plans on transagent-tools; a delegated chat thread and a patch thread do not, and plan-tools carries no list', async () => {
@@ -4988,39 +5025,174 @@ describe('runAgentTurn — claude CLI unavailable', () => {
 });
 
 /**
- * 0.2.107: silence is detected by the LIBRARY's idle clock (`idleTimeoutMs`,
- * agent-adapters >= 0.9.11). What stays ours: passing the budget, mapping
- * `AdapterIdleTimeoutError` to `IDLE_TIMEOUT`, and the Stop-like side effects
- * of an idle end — the queue cleared and broadcast, the children stopped.
+ * The idle clock is the LIBRARY's cumulative budget (`idleTimeoutMs`,
+ * agent-adapters >= 0.9.11): it counts only time with nothing outstanding
+ * (model generation included), stands during an open tool call, subagent and
+ * background task, and is never reset. Its behaviour is the library's model;
+ * what stays ours, and what these tests pin: the contract of the hand-over
+ * (the budget, armed iff the turn limit exceeds it, never re-armed by the host
+ * on an adapter event), mapping `AdapterIdleTimeoutError` to `IDLE_TIMEOUT`,
+ * and the Stop-like side effects of an idle end — the queue cleared and
+ * broadcast, the children stopped.
  */
-describe('runAgentTurn — library idle clock (0.2.107)', () => {
+describe('runAgentTurn — library idle clock', () => {
   function withQueue(deps: AgentTurnDeps, queued: string[]) {
     (deps.chatService as unknown as { clearQueued: () => string[] }).clearQueued = () => queued.splice(0);
   }
 
-  it('[ac:ac-tura-w-ktorej-adapter-milczy-dluzej-n] hands the adapter the interactive idle budget next to the backstop', async () => {
+  it('[ac:ac-czas-generacji-odpowiedzi-modelu-licz] [ac:ac-zegar-bezczynnosci-stoi-dopoki-w-turz] [ac:ac-zegar-bezczynnosci-stoi-dopoki-w-turz-2] [ac:ac-zegar-bezczynnosci-stoi-dopoki-w-turz-3] hands a 24 h turn the library\'s cumulative idle budget next to the turn limit', async () => {
     hoisted.events = [{ type: 'result', sessionId: 's1' }];
     const { deps } = makeDeps();
 
     await runAgentTurn(deps, makeInput());
 
+    // The library's clock is the one that counts generation and stands while
+    // a tool call, a subagent or a background task is open — the host only
+    // hands it the budget, and does so once per adapter call.
     expect(hoisted.lastExecute?.idleTimeoutMs).toBe(IDLE_TIMEOUT_MS);
     expect(hoisted.lastExecute?.idleTimeoutMs).toBe(3_600_000);
     expect(hoisted.lastExecute?.timeoutMs).toBe(TURN_TIMEOUT_MS);
   });
 
-  it('gives a turn with its own `timeoutMs` (`ask`) no idle clock', async () => {
+  it('arms the idle clock by the limit\'s value, not the route: a server-function turn given the 24 h limit gets it', async () => {
     hoisted.events = [{ type: 'result', sessionId: 's1' }];
     const { deps } = makeDeps();
 
-    await runAgentTurn(deps, { ...makeInput(), timeoutMs: 15 * 60_000 });
+    await runAgentTurn(deps, { ...makeInput(), timeoutMs: TURN_TIMEOUT_MS });
 
-    expect(hoisted.lastExecute?.timeoutMs).toBe(15 * 60_000);
+    expect(hoisted.lastExecute?.timeoutMs).toBe(TURN_TIMEOUT_MS);
+    expect(hoisted.lastExecute?.idleTimeoutMs).toBe(IDLE_TIMEOUT_MS);
+  });
+
+  for (const limit of [15 * 60_000, IDLE_TIMEOUT_MS]) {
+    it(`[ac:ac-tura-z-limitem-krotszym-niz-budzet-ze] gives a turn whose limit is not longer than the budget (${limit} ms) no idle clock`, async () => {
+      hoisted.events = [{ type: 'result', sessionId: 's1' }];
+      const { deps } = makeDeps();
+
+      await runAgentTurn(deps, { ...makeInput(), timeoutMs: limit });
+
+      expect(hoisted.lastExecute?.timeoutMs).toBe(limit);
+      // No idle clock handed over — the library cannot end the turn with
+      // `AdapterIdleTimeoutError`, so it never ends with IDLE_TIMEOUT.
+      expect(hoisted.lastExecute).not.toHaveProperty('idleTimeoutMs');
+    });
+  }
+
+  it('[ac:ac-tura-funkcji-serwera-bez-podanego-lim] a server-function turn with the default limit (ASK_TURN_TIMEOUT_MS, 15 min) gets adapter options with no idle clock', async () => {
+    hoisted.events = [{ type: 'result', sessionId: 's1' }];
+    const { deps } = makeDeps();
+
+    await runAgentTurn(deps, { ...makeInput(), timeoutMs: ASK_TURN_TIMEOUT_MS });
+
+    expect(hoisted.lastExecute?.timeoutMs).toBe(900_000);
     expect(hoisted.lastExecute).not.toHaveProperty('idleTimeoutMs');
   });
 
+  it('[ac:ac-zdarzenie-adaptera-nie-zeruje-budzetu] an adapter event does not reset the budget: the host never re-arms the clock mid-call', async () => {
+    hoisted.events = [
+      { type: 'text_delta', text: 'working…' },
+      { type: 'tool_use', toolName: 'Read', toolUseId: 'tu1', input: { file_path: 'a.md' } },
+      { type: 'tool_result', toolUseId: 'tu1', summary: 'ok' },
+      { type: 'text_delta', text: 'more…' },
+      { type: 'result', sessionId: 's1' },
+    ];
+    const { deps } = makeDeps();
+    const deadlines: Array<number | undefined> = [];
+    hoisted.beforeEvent = () => {
+      deadlines.push(deps.activeAdapters.get('t1')?.turnDeadline);
+    };
+
+    await runAgentTurn(deps, makeInput());
+
+    // One adapter call, one budget: no event leads to a second `execute` (the
+    // only way the host could hand the library a fresh budget), and the turn
+    // deadline stays where the call started.
+    expect(hoisted.executes).toHaveLength(1);
+    expect(hoisted.executes[0]?.idleTimeoutMs).toBe(IDLE_TIMEOUT_MS);
+    expect(new Set(deadlines).size).toBe(1);
+  });
+
+  it('[ac:ac-tura-z-wywolaniem-narzedzia-ktore-nie] a turn with a tool call that never returns ends only at the turn limit — TIMEOUT, not IDLE_TIMEOUT', async () => {
+    hoisted.events = [
+      { type: 'tool_use', toolName: 'mcp__wedged__call', toolUseId: 'tu1', input: {} },
+      // No `tool_result` ever comes: the library's idle clock stands; only the
+      // turn limit (`timeoutMs`) fires.
+      { type: 'error', error: new AdapterTimeoutError('claude-code', TURN_TIMEOUT_MS), phase: 'runtime' },
+    ];
+    const { deps } = makeDeps();
+    const events: Array<Record<string, unknown>> = [];
+
+    const err = await runAgentTurn(deps, { ...makeInput(), onEvent: (e) => events.push(e as never) }).catch(
+      (e: unknown) => e,
+    );
+
+    expect(hoisted.lastExecute?.timeoutMs).toBe(TURN_TIMEOUT_MS);
+    expect((err as AgentTurnError).code).toBe('TIMEOUT');
+    expect(events.filter((e) => e.type === 'error').map((e) => e.code)).toEqual(['TIMEOUT']);
+  });
+
+  it('[ac:ac-hold-ktorego-ostatni-postep-przypada] a hold without progress whose cap zero point falls within one cap of the end of the limit ends with the time-limit error, not BACKGROUND_HOLD_EXPIRED', async () => {
+    hoisted.events = [
+      { type: 'background_task_started', taskId: 'bg1', taskType: 'shell', description: 'sleep 900' },
+      { type: 'result', sessionId: 's1' },
+      // Parked: the turn limit runs out before the hold cap does.
+      { type: 'error', error: new AdapterTimeoutError('claude-code', 15 * 60_000), phase: 'runtime' },
+    ];
+    const { deps } = makeDeps();
+    const events: Array<Record<string, unknown>> = [];
+
+    const err = await runAgentTurn(deps, {
+      ...makeInput(),
+      timeoutMs: 15 * 60_000,
+      onEvent: (e) => events.push(e as never),
+    }).catch((e: unknown) => e);
+
+    expect((err as AgentTurnError).code).toBe('TIMEOUT');
+    expect((err as AgentTurnError).code).not.toBe('BACKGROUND_HOLD_EXPIRED');
+    expect(events.filter((e) => e.type === 'error').map((e) => e.code)).toEqual(['TIMEOUT']);
+  });
+
+  it('stores the turn deadline (start of the adapter call + turn limit) in the registry entry, and the turn\'s tools read the time left from it', async () => {
+    hoisted.events = [{ type: 'text_delta', text: 'working…' }, { type: 'result', sessionId: 's1' }];
+    const { deps } = makeDeps();
+    const limit = 15 * 60_000;
+    let seen: { deadline?: number; remaining: number | null; before: number; after: number } | null = null;
+    let before = 0;
+    hoisted.beforeEvent = () => {
+      if (seen) return;
+      const now = Date.now();
+      seen = {
+        deadline: deps.activeAdapters.get('t1')?.turnDeadline,
+        remaining: turnRemainingMs(deps.activeAdapters, 't1', now),
+        before,
+        after: now,
+      };
+    };
+    before = Date.now();
+
+    await runAgentTurn(deps, { ...makeInput(), timeoutMs: limit });
+
+    expect(seen).not.toBeNull();
+    const s = seen as unknown as { deadline: number; remaining: number; before: number; after: number };
+    expect(s.deadline).toBeGreaterThanOrEqual(s.before + limit);
+    expect(s.deadline).toBeLessThanOrEqual(s.after + limit);
+    expect(s.remaining).toBe(s.deadline - s.after);
+    expect(s.remaining).toBeLessThanOrEqual(limit);
+  });
+
+  it('turnRemainingMs: null without a turn or a deadline, floored at 0 past the deadline', () => {
+    const registry = new Map<string, Pick<ActiveAdapter, 'turnDeadline'>>([
+      ['running', { turnDeadline: 10_000 }],
+      ['no-call-yet', {}],
+    ]);
+    expect(turnRemainingMs(registry, 'running', 4_000)).toBe(6_000);
+    expect(turnRemainingMs(registry, 'running', 12_000)).toBe(0);
+    expect(turnRemainingMs(registry, 'no-call-yet', 0)).toBeNull();
+    expect(turnRemainingMs(registry, 'absent', 0)).toBeNull();
+  });
+
   for (const how of ['delivered', 'thrown'] as const) {
-    it(`[ac:ac-tura-w-ktorej-adapter-milczy-dluzej-n] ends an idle turn with IDLE_TIMEOUT, clears the queue and stops the children (${how})`, async () => {
+    it(`[ac:ac-tura-ktorej-czas-bez-pracy-w-toku-sum] ends a turn whose no-work time reaches the budget with IDLE_TIMEOUT, clears the queue and stops the children (${how})`, async () => {
       const idle = new AdapterIdleTimeoutError('claude-code', IDLE_TIMEOUT_MS);
       hoisted.events = [{ type: 'text_delta', text: 'thinking about it…' }];
       if (how === 'delivered') hoisted.events.push({ type: 'error', error: idle, phase: 'runtime' });
@@ -5051,7 +5223,7 @@ describe('runAgentTurn — library idle clock (0.2.107)', () => {
     });
   }
 
-  it('[ac:ac-tura-w-ktorej-adapter-milczy-dluzej-n] keeps AdapterAbortError a user Stop — ABORTED, queue untouched', async () => {
+  it('keeps AdapterAbortError a user Stop — ABORTED, queue untouched', async () => {
     hoisted.events = [{ type: 'error', error: new AdapterAbortError('claude-code'), phase: 'runtime' }];
     const { deps } = makeDeps();
     const clearQueued = vi.fn(() => []);
@@ -5962,7 +6134,14 @@ describe('runAgentTurn — the turn argument: host pool, handler servers, profil
   it('[ac:ac-watek-context-type-patch-ma-zamontowa] a patch thread has patch-tools mounted', async () => {
     const { mounted, toolsOf } = await turnFor('patch', { patchPath: 'p.md' });
     expect(mounted).toContain('patch-tools');
-    expect(toolsOf('patch-tools')).toEqual(['get_patch', 'mark_patch_applied']);
+    expect(toolsOf('patch-tools')).toEqual(['get_patch', 'mark_patch_applied', 'mark_patch_rejected']);
+  });
+
+  it('[ac:ac-watek-chat-nie-ma-narzedzia-mark-patc] P-CT1: a chat thread has no mark_patch_rejected — neither mounted nor named in <tooling>', async () => {
+    const { mounted, toolsOf, prompt } = await turnFor('chat');
+    expect(mounted).not.toContain('patch-tools');
+    for (const server of mounted) expect(toolsOf(server) ?? [], server).not.toContain('mark_patch_rejected');
+    expect(prompt).not.toMatch(/<mcp name="[^"]*">[^<]*\bmark_patch_rejected\b/);
   });
 
   // ── 2.1.88 (M21 `m21bauth` / `m21ctxreg`, M23 `m23pctx1` / `jbcb06l2`) — the brief
@@ -6391,7 +6570,7 @@ describe('runAgentTurn — the turn argument: host pool, handler servers, profil
   });
 
   it('[ac:ac-liczba-encji-mcp-tool-serwera-patch-t] the number of patch-tools mcp-tool entities equals the number of tools mounted in a patch thread — patch-tools only where a row names it', async () => {
-    const PATCH_TOOL_ENTITIES = ['patch-tools-get-patch', 'patch-tools-mark-patch-applied'];
+    const PATCH_TOOL_ENTITIES = ['patch-tools-get-patch', 'patch-tools-mark-patch-applied', 'patch-tools-mark-patch-rejected'];
     const { mounted, servers } = await turnFor('patch', { patchPath: 'p.md' });
     expect(mounted).toContain('patch-tools');
     // The surface the turn really mounted: listTools() on the patch-tools instance, not the <tooling> line.
@@ -8129,7 +8308,7 @@ describe('runAgentTurn — brief_implementation (2.1.103)', () => {
     // 2.1.106 (M65 `qcaf58bk`, `eyds5h71`): the code changes; 2.1.115: the loop's own tools are the
     // engine's (`workflow-tools`); 2.1.121 (M23 `m23mcp01`, M21 `mb8v7ra9`): `create_patch` and
     // `mark_brief_implemented`; 2.1.122 (M65 `1zgve19j`): one set for every node, no `get_brief`,
-    // the command tools `list_commands` and `run_command` included.
+    // the command tools `list_commands` and `run_command` included; 2.2.47: `get_command_output` next to them.
     const WHOLE = [
       'get_dependencies',
       'write_code_file',
@@ -8138,6 +8317,7 @@ describe('runAgentTurn — brief_implementation (2.1.103)', () => {
       'delete_code_file',
       'list_commands',
       'run_command',
+      'get_command_output',
       'create_patch',
       'mark_brief_implemented',
     ];

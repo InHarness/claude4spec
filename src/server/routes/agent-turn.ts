@@ -356,6 +356,17 @@ export interface ActiveAdapter {
    */
   cascadeReason?: TurnAbortReason;
   /**
+   * 2.2.47 (M05 `yeplbpzz`, `cfxw2emz`): the turn deadline — epoch ms of the
+   * start of the CURRENT adapter call plus the turn limit (the `timeoutMs`
+   * handed to `adapter.execute`). Refreshed at every adapter call of the turn
+   * (a merged-dispatch iteration starts a new call, and the library arms its
+   * limit per call). Every tool of the turn reads the time left from it through
+   * `turnRemainingMs` — `run_command` derives its effective limit from it
+   * (M68 → M05). Absent until the first adapter call (and on hand-built
+   * entries).
+   */
+  turnDeadline?: number;
+  /**
    * 0.2.111 (M46): the CLI session this turn is running — the row's
    * `last_session_id` at registration (the session a resuming turn continues),
    * refreshed by `recordSession` when the adapter reports its id. The banka
@@ -525,6 +536,23 @@ export async function abortAllTurns(
   if (timer) clearTimeout(timer);
 }
 
+/**
+ * 2.2.47 (M05 `yeplbpzz`): the time the turn running in `threadId` has left —
+ * its registry entry's turn deadline minus `now`, floored at 0. `null` when no
+ * turn runs under the id or its first adapter call has not started yet (no
+ * deadline recorded). The accessor the turn's tools read the remaining time
+ * through (M68 `run_command`'s effective limit).
+ */
+export function turnRemainingMs(
+  activeAdapters: ReadonlyMap<string, Pick<ActiveAdapter, 'turnDeadline'>>,
+  threadId: string,
+  now: number = Date.now(),
+): number | null {
+  const deadline = activeAdapters.get(threadId)?.turnDeadline;
+  if (deadline == null) return null;
+  return Math.max(0, deadline - now);
+}
+
 /** 0.2.107: a parent turn that ended on its own clock, not by a human Stop. */
 export type ChildCascadeReason = 'parent-idle' | 'parent-timeout';
 
@@ -615,6 +643,7 @@ export function cancelPendingForRequest(
  */
 import {
   AgentTurnError,
+  ASK_TURN_TIMEOUT_MS,
   assertTurnClockInvariants,
   BACKGROUND_HOLD_CAP_MS,
   backgroundHoldExpiredMessage,
@@ -625,9 +654,11 @@ import {
 export { AgentTurnError, type AgentTurnErrorCode, isMainModelEvent } from '../../shared/agent-turn.js';
 
 // 0.2.107: against the library's REAL grace, not a hand-kept copy — a raised
-// library default must fail the boot here, not pass a stale sum.
+// library default must fail the boot here, not pass a stale sum. Every turn
+// limit is checked: the chat limit and the headless / default server-function
+// limit (a server-function caller may otherwise pass only the chat limit).
 assertTurnClockInvariants({
-  turnTimeoutMs: TURN_TIMEOUT_MS,
+  turnLimitsMs: { TURN_TIMEOUT_MS, ASK_TURN_TIMEOUT_MS },
   idleTimeoutMs: IDLE_TIMEOUT_MS,
   holdCapMs: BACKGROUND_HOLD_CAP_MS,
   graceMs: BACKGROUND_WAKEUP_GRACE_MS,
@@ -2100,7 +2131,8 @@ export async function runAgentTurn(
             briefPath: thread.briefPath ?? null,
             briefService: deps.briefService,
           }, deps.projectId ?? null),
-        // M23 `patch-tools`: `get_patch` + `mark_patch_applied`, closed over the thread's `patch_path`.
+        // M23 `patch-tools`: `get_patch`, `mark_patch_applied` and (2.2.47) `mark_patch_rejected`,
+        // closed over the thread's `patch_path`.
         'patch-tools': () =>
           thread.patchPath
             ? buildPatchToolsServer({
@@ -2442,6 +2474,15 @@ export async function runAgentTurn(
         throw refusal;
       }
     }
+    /**
+     * 2.2.47 (M05 `cfxw2emz`): the turn limit — the caller's (`ask` and the
+     * server-function turn pass theirs) or the chat route's 24 h backstop. The
+     * idle clock is armed by the limit's VALUE, never by the route: only a limit
+     * longer than the idle budget (`IDLE_TIMEOUT_MS`, 60 min) gets one, because
+     * in a shorter turn the clock could never run out before the limit.
+     */
+    const turnLimitMs = input.timeoutMs ?? TURN_TIMEOUT_MS;
+    const armIdleClock = turnLimitMs > IDLE_TIMEOUT_MS;
     const baseExecuteArgs = {
       systemPrompt,
       model: input.model,
@@ -2529,16 +2570,20 @@ export async function runAgentTurn(
       autoApproveTools,
       onUserInput: input.onUserInput,
       /**
-       * `ask` passes its own tighter 15 min and gets NO idle clock: its bound is
-       * the whole policy, and 15 min cannot be the 10x backstop over any idle
-       * budget worth having. An interactive chat turn (and a bubble child, which
-       * passes no `timeoutMs`) gets the 24 h backstop plus the library's
-       * cumulative idle clock — `IDLE_TIMEOUT_MS`, see `shared/agent-turn.ts`.
-       * Invariant: timeoutMs >= 10 x idleTimeoutMs > claude_backgroundHoldCapMs + grace.
+       * `timeoutMs` is always the turn limit. `idleTimeoutMs` (the library's
+       * cumulative, never-reset idle clock — see `shared/agent-turn.ts`) is
+       * passed iff the limit is longer than `IDLE_TIMEOUT_MS`: a 24 h turn (the
+       * chat route, a bubble child, a server-function turn given the 24 h limit)
+       * arms it; `ask` and a 15 min server-function turn do not — their limit
+       * alone bounds the turn, so they never end with `IDLE_TIMEOUT`.
+       * Invariant: every turn limit (24 h chat, 15 min `ask`, the default
+       * server-function limit) > claude_backgroundHoldCapMs +
+       * claude_backgroundGraceMs (315 000 ms); the idle clock has no inequality
+       * with the hold cap. A hold whose cap zero point falls within one cap of
+       * the end of the limit ends with the time-limit error (accepted risk).
        */
-      ...(input.timeoutMs != null
-        ? { timeoutMs: input.timeoutMs }
-        : { timeoutMs: TURN_TIMEOUT_MS, idleTimeoutMs: IDLE_TIMEOUT_MS }),
+      timeoutMs: turnLimitMs,
+      ...(armIdleClock ? { idleTimeoutMs: IDLE_TIMEOUT_MS } : {}),
       ...(streamingInput ? { streamingInput: true } : {}),
       // 0.1.90 hard layer: resolved, absolute scope handed to the native sandbox
       // every turn (hot-reload). 0.1.130: always present — disallowedPaths always carries
@@ -2561,6 +2606,11 @@ export async function runAgentTurn(
       // captures across queries. That distinction is the entire fix. Held in a
       // local only so the binding check below can look at THIS query's set.
       const mountedForQuery = buildMcpServersForExecute();
+      // 2.2.47 (M05 `yeplbpzz`): turn deadline = start of THIS adapter call +
+      // the turn limit, recorded in the registry entry before the call starts so
+      // a tool of the turn never reads a stale (or missing) deadline.
+      const registered = deps.activeAdapters.get(thread.id);
+      if (registered?.adapter === adapter) registered.turnDeadline = Date.now() + turnLimitMs;
       const stream = adapter.execute({
         ...baseExecuteArgs,
         mcpServers: mountedForQuery,

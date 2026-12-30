@@ -84,10 +84,11 @@ const BRIEF_PROJECT: Partial<SystemPromptInput> = {
   bindingSkill: { slug: 'brief-authoring', title: 'Brief authoring', source: 'host-skill' },
 };
 
-// 2.1.4: a patch thread mounts chat's set plus its own `patch-tools`.
+// 2.1.4: a patch thread mounts chat's set plus its own `patch-tools`
+// (2.2.47: get_patch, mark_patch_applied and mark_patch_rejected).
 const PATCH_INVENTORY = [
   ...FULL_INVENTORY,
-  { name: 'patch-tools', tools: ['get_patch', 'mark_patch_applied'] },
+  { name: 'patch-tools', tools: ['get_patch', 'mark_patch_applied', 'mark_patch_rejected'] },
 ];
 
 const PEERS_UNIQUE: PeerProject[] = [

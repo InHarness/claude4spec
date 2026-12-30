@@ -1,7 +1,13 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import type { GitCommitResult, GitPublishResult, GitUpstreamPathResult } from '../../shared/git.js';
-import { STEP_START, TRAILER_STEP, TRAILER_WORKFLOW_RUN } from '../../shared/workflow-runs.js';
+import {
+  STEP_START,
+  TRAILER_STEP,
+  TRAILER_WORKFLOW_RUN,
+  WORKFLOW_RUN_SCHEMA_VERSION,
+  WORKFLOW_RUN_SCHEMA_VERSION_PARAMS,
+} from '../../shared/workflow-runs.js';
 import { newWorkflowRunIdOf, workflowRunBaseId } from '../workflows/start.js';
 import type { GitRepoRoot } from '../services/git.js';
 import type { RunnerHostStatus } from '../../shared/runner-hosts.js';
@@ -47,7 +53,9 @@ import { mapRunnerApiCode, putRunOverHttp, type PutRun } from './runner-runs-cli
  *     thread's project; an id outside the workspace is `RUN_PROJECT_NOT_FOUND`;
  *  6. the check of the ONE minimal c4s version of every workflow
  *     ({@link REMOTE_RUN_MIN_C4S_VERSION}) against the environment recipe
- *     (`kcxoa7qg`);
+ *     (`kcxoa7qg`); 2.2.47: with a known recipe also the bar of the project's
+ *     config file version and, on a continuation, of the run file version, at
+ *     the base sha ({@link FILE_VERSION_PARAMS_MIN_C4S_VERSION});
  *  7. the trust export into `private` (`jlgucjnq`): the plugin-trust export of
  *     the workspace home (M31 `yqlkq2xm`) — every project of the workspace
  *     with a trust granted on this machine — verbatim and always, also with
@@ -594,26 +602,108 @@ export function compareVersions(a: string, b: string): number | null {
  */
 export const REMOTE_RUN_MIN_C4S_VERSION = '2.2.30';
 
-/** `kcxoa7qg`: only a known `schemaVersion` with a readable `c4sVersion` lower than {@link REMOTE_RUN_MIN_C4S_VERSION} refuses. */
-function checkRecipeVersion(recipeText: string | null): void {
-  if (recipeText === null) return;
+/**
+ * `kcxoa7qg` point 2: only a known `schemaVersion` with a readable `c4sVersion` lower than
+ * {@link REMOTE_RUN_MIN_C4S_VERSION} refuses. Returns the pinned c4s version when the recipe has
+ * the known `schemaVersion` and an exact `c4sVersion` — the bars of point 3 apply only then —
+ * else `null` (no recipe, unreadable, unknown `schemaVersion`, no exact version: no refusal).
+ */
+function checkRecipeVersion(recipeText: string | null): string | null {
+  if (recipeText === null) return null;
   let recipe: unknown;
   try {
     recipe = JSON.parse(recipeText);
   } catch {
-    return;
+    return null;
   }
-  if (!recipe || typeof recipe !== 'object' || Array.isArray(recipe)) return;
+  if (!recipe || typeof recipe !== 'object' || Array.isArray(recipe)) return null;
   const { schemaVersion, c4sVersion } = recipe as Record<string, unknown>;
-  if (schemaVersion !== KNOWN_RECIPE_SCHEMA_VERSION) return;
+  if (schemaVersion !== KNOWN_RECIPE_SCHEMA_VERSION) return null;
   // An unreadable version is no refusal either.
-  if (typeof c4sVersion !== 'string') return;
+  if (typeof c4sVersion !== 'string') return null;
   const order = compareVersions(c4sVersion, REMOTE_RUN_MIN_C4S_VERSION);
-  if (order !== null && order < 0) {
+  if (order === null) return null;
+  if (order < 0) {
     fail(
       'RUN_C4S_VERSION_INCOMPATIBLE',
       `the environment recipe pins c4s ${c4sVersion}, lower than ${REMOTE_RUN_MIN_C4S_VERSION}, the minimal c4s version of a Remote Run`,
       `raise \`c4sVersion\` in ${ENVIRONMENT_RECIPE_PATH} to at least ${REMOTE_RUN_MIN_C4S_VERSION}`,
+    );
+  }
+  return c4sVersion;
+}
+
+/**
+ * 2.2.47 (`kcxoa7qg` point 3, M26 `hozcm4w5`, M66 `vhzwphy5`): the first c4s release that reads a
+ * file version — the release that introduced config `7` (`params` of a command) and run file `4`
+ * (a frozen command set with `params`).
+ *
+ * ASSUMPTION — the specification names no number for that c4s release; it is taken to be 2.2.44,
+ * the specification release that introduced both versions (by the rule of
+ * {@link REMOTE_RUN_MIN_C4S_VERSION}: the release number follows the specification release).
+ */
+export const FILE_VERSION_PARAMS_MIN_C4S_VERSION = '2.2.44';
+
+/** The config version from which `params` are read (M26 `hozcm4w5`, M68 `v38b9gxj`). */
+const CONFIG_PARAMS_SCHEMA_VERSION = 7;
+
+/**
+ * 2.2.47 (`kcxoa7qg` point 3): file version → the first c4s release that reads it. A version
+ * below the table's first entry, and every version below the one introduced with `params`, raises
+ * no bar above {@link REMOTE_RUN_MIN_C4S_VERSION}; a version above the last entry takes the
+ * last entry's release (the newest version this master knows the reader of).
+ */
+const CONFIG_VERSION_MIN_C4S: ReadonlyArray<readonly [number, string]> = [
+  [CONFIG_PARAMS_SCHEMA_VERSION - 1, REMOTE_RUN_MIN_C4S_VERSION],
+  [CONFIG_PARAMS_SCHEMA_VERSION, FILE_VERSION_PARAMS_MIN_C4S_VERSION],
+];
+const RUN_FILE_VERSION_MIN_C4S: ReadonlyArray<readonly [number, string]> = [
+  [WORKFLOW_RUN_SCHEMA_VERSION, REMOTE_RUN_MIN_C4S_VERSION],
+  [WORKFLOW_RUN_SCHEMA_VERSION_PARAMS, FILE_VERSION_PARAMS_MIN_C4S_VERSION],
+];
+
+/** The release of the highest table entry not above `version`, else the one minimal c4s version. */
+function minC4sForFileVersion(table: ReadonlyArray<readonly [number, string]>, version: number): string {
+  let bar = REMOTE_RUN_MIN_C4S_VERSION;
+  for (const [v, release] of table) if (version >= v) bar = release;
+  return bar;
+}
+
+/** The integer `$schemaVersion` of a JSON file's text, or `null` (no file, unreadable, none, not an integer). */
+function fileSchemaVersionOf(text: string | null): number | null {
+  if (text === null) return null;
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(text);
+  } catch {
+    return null;
+  }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return null;
+  const version = (parsed as Record<string, unknown>).$schemaVersion;
+  return typeof version === 'number' && Number.isInteger(version) ? version : null;
+}
+
+/**
+ * 2.2.47 (`kcxoa7qg` point 3, couplings M55 → M26 and M55 → M66): the version of a file read at
+ * the base sha raises the c4s bar — the recipe pinning `pinned`, older than the release that reads
+ * that version, refuses with `RUN_C4S_VERSION_INCOMPATIBLE`. A file without `$schemaVersion`, or
+ * unreadable, raises no bar.
+ */
+function checkFileVersionBar(
+  pinned: string,
+  what: string,
+  text: string | null,
+  table: ReadonlyArray<readonly [number, string]>,
+): void {
+  const version = fileSchemaVersionOf(text);
+  if (version === null) return;
+  const bar = minC4sForFileVersion(table, version);
+  const order = compareVersions(pinned, bar);
+  if (order !== null && order < 0) {
+    fail(
+      'RUN_C4S_VERSION_INCOMPATIBLE',
+      `${what} at the base sha has $schemaVersion ${version}, which c4s reads from ${bar} — the environment recipe pins c4s ${pinned}`,
+      `raise \`c4sVersion\` in ${ENVIRONMENT_RECIPE_PATH} to at least ${bar}`,
     );
   }
 }
@@ -1044,6 +1134,11 @@ interface PreparedOrder {
   /** 2.2.30 (`4lg02grk`): the argv carries `--progress-file {{progressFile}}` (the host offers `run-progress`). */
   progress: boolean;
   continuation?: RunContinuation;
+  /**
+   * 2.2.47 (`kcxoa7qg` point 3): a continuation's run file of the resumed workflow run — absolute,
+   * in the `workflow-runs` root of the Remote Run's project — read at the base sha for its version.
+   */
+  runFileAbs?: string;
 }
 
 /**
@@ -1267,9 +1362,32 @@ export async function runRemote(deps: RunRemoteDeps, input: RunRemoteInput): Pro
       ? await prepareContinuation(deps, input, repo!, homeAbs, input.fromRunId)
       : await prepareOrder(deps, input, task!, settings, rootPath, workspace.name);
 
-  // The one minimal c4s version against the recipe at the base sha (`kcxoa7qg`).
+  // The one minimal c4s version against the recipe at the base sha (`kcxoa7qg` point 2).
   const recipeAbs = path.join(homeAbs, ENVIRONMENT_RECIPE_PATH);
-  checkRecipeVersion(await deps.git.showFile(order.baseSha, recipeAbs, repo!));
+  const pinned = checkRecipeVersion(await deps.git.showFile(order.baseSha, recipeAbs, repo!));
+  // 2.2.47 (`kcxoa7qg` point 3, `xispdfof` step 6, `fdu51xri` step 7): with a known recipe the
+  // versions of the project's config file and, on a continuation, of the run file, both at the base
+  // sha, raise the bar — before the registry row and any `PUT`.
+  if (pinned !== null) {
+    const runProject = deps.projects().find((p) => p.id === order.projectId);
+    if (runProject) {
+      const configAbs = path.join(path.dirname(runProject.plansRoot), 'config.json');
+      checkFileVersionBar(
+        pinned,
+        `the config file .claude4spec/config.json of project '${order.projectId}'`,
+        await deps.git.showFile(order.baseSha, configAbs, repo!),
+        CONFIG_VERSION_MIN_C4S,
+      );
+    }
+    if (order.runFileAbs !== undefined) {
+      checkFileVersionBar(
+        pinned,
+        `the run file ${path.basename(order.runFileAbs)} of the resumed workflow run`,
+        await deps.git.showFile(order.baseSha, order.runFileAbs, repo!),
+        RUN_FILE_VERSION_MIN_C4S,
+      );
+    }
+  }
 
   // Step 7 (`jlgucjnq`): the trust export of the workspace home into `private`, verbatim and always.
   const trust = await trustOf(
@@ -1583,7 +1701,13 @@ async function prepareContinuation(
   const continuation: RunContinuation = { parentRunId };
   // 2.2.30 (`1ebjftvg`, `4lg02grk`): `--progress-file {{progressFile}}` only to a host offering `run-progress`.
   const progress = host.capabilities.includes(RUN_PROGRESS_CAPABILITY);
+  // 2.2.47 (`kcxoa7qg` point 3, coupling M55 → M66): the run file `<resumeId>.json` of the resumed
+  // run, in the `workflow-runs` root of the Remote Run's project (the rule of `startRunIdOf`).
+  const runProject = projects.find((p) => p.id === task.projectId)!;
+  const runsDir = runProject.workflowRunsRoot ?? path.join(path.dirname(runProject.plansRoot), 'workflow-runs');
+  const runFileAbs = path.join(runsDir, `${parent.resumeId}.json`);
   return {
+    ...(relativeInside(runsDir, runFileAbs) !== null ? { runFileAbs } : {}),
     host,
     repoUrl: (upstream as { status: 'ok'; remote: string }).remote,
     baseSha: parent.tipSha,

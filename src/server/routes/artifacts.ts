@@ -5,7 +5,21 @@ import type { PlanReadPayload, PlanService } from '../services/plan.js';
 import type { FileVersionService, FileVersionListItem, FileVersionDetail } from '../services/file-version.js';
 import type { ChatService } from '../services/chat.js';
 import { chatArtifact, artifactRootId, type ArtifactKind } from '../services/chat-artifacts.js';
-import { headerContractOf } from '../../shared/root-kinds.js';
+import {
+  companionOwnerOf,
+  derivedPredecessor,
+  executionStateFieldOf,
+  fieldDomainValues,
+  fieldInDomain,
+  headerContractOf,
+  headerFieldContract,
+  requiredCompanion,
+  resolveFieldValue,
+  withResolvedExecutionState,
+  type HeaderContract,
+  type HeaderFieldValue,
+  type PatchState,
+} from '../../shared/root-kinds.js';
 import { pinArtifactThread } from '../services/artifact-pin.js';
 import type {
   ArtifactFrontmatterUpdateRequest,
@@ -65,8 +79,15 @@ interface ArtifactListResult {
 }
 
 interface ArtifactKindAdapter {
-  /** Called only with a query {@link assertDeclaredListQuery} admitted for the kind. */
-  list(query: Record<string, unknown>): ArtifactListResult;
+  /**
+   * Called only with a query {@link assertDeclaredListQuery} admitted for the
+   * kind. `executionState` is the parsed value of the execution-state filter
+   * (the parameter named after the kind's execution-state field, a value of its
+   * domain; {@link parseExecutionStateFilter}), compared with the RESOLVED
+   * state; `undefined` = no filter. The route resolves the rows' `frontmatter`
+   * afterwards ({@link withResolvedExecutionState}).
+   */
+  list(query: Record<string, unknown>, executionState: HeaderFieldValue | undefined): ArtifactListResult;
   /**
    * The detail route's read — see {@link parseDetailProjection} for the two
    * projections. 2.2.10: a kind on the artifact read contract (brief) answers
@@ -77,7 +98,24 @@ interface ArtifactKindAdapter {
     read: ArtifactDetailRead,
   ): Promise<ArtifactResponse | BriefReadPayload | PatchReadPayload | PlanReadPayload>;
   updateContent(path: string, content: string, expectedHash: string): Promise<ArtifactWriteResponse>;
-  updateFrontmatter(path: string, frontmatter: Record<string, unknown>): Promise<ArtifactWriteResponse>;
+  /**
+   * The header write of a kind without {@link writeHeader} (plan, brief), which
+   * merges under its own per-path lock. 2.2.47: patch has none — its only
+   * header write is `writeHeader`.
+   */
+  updateFrontmatter?(path: string, frontmatter: Record<string, unknown>): Promise<ArtifactWriteResponse>;
+  /**
+   * 2.2.47 (M36 `0wsf113n`) — a kind whose service runs the whole header write
+   * in its per-path critical section (patch: `PatchService.writeHeader` in its
+   * `KeyedQueue`): `prepare` gets the header read under the lock and returns the
+   * header to write (validation, derived predecessor, companion removal). The
+   * route prefers it over {@link updateFrontmatter}; a kind without it (plan,
+   * brief) keeps its own per-path locking for the merge.
+   */
+  writeHeader?(
+    path: string,
+    prepare: (fileHeader: Record<string, unknown>) => Record<string, unknown>,
+  ): Promise<ArtifactWriteResponse>;
   /**
    * 2.2.8 (M36 `m36bind01`) — the pin's only per-kind part: the artifact file
    * must exist (the kind's not-found refusal, a 404, before any row is
@@ -125,20 +163,65 @@ export { pinArtifactThread };
 
 /**
  * 2.1.167 (M36 `9p8nltkf`, endpoint `GET /api/artifacts/:kind`) — the query
- * parameters each kind's list declares. The family carries the mechanism; the
- * VALUES are the owning modules' (brief: M21, patch: M23, plan: M10):
- *   - brief: `?implemented=`, plus the `limit` / `offset` window of `list_briefs`;
- *   - patch: `?release=` (2.1.121, replacing `?brief=`) and `?applied=`;
- *   - plan: `?search=` (title or path), `?applied=`, `?order=` and the window.
- * A parameter given for a kind that does not declare it is a 400 — never a
- * silently ignored filter, which would answer with the very list the caller was
- * trying to narrow.
+ * parameters each kind's list declares besides its execution-state filter. The
+ * family carries the mechanism; the VALUES are the owning modules' (brief: M21,
+ * patch: M23, plan: M10):
+ *   - brief: the `limit` / `offset` window of `list_briefs`;
+ *   - patch: `?release=` (2.1.121, replacing `?brief=`);
+ *   - plan: `?search=` (title or path), `?order=` and the window.
+ * 2.2.47 (brief §1.3): the execution-state filter is not listed here — its
+ * parameter is named after the field the kind's header contract marks as the
+ * execution state ({@link listQueryDeclarationsOf}): `?implemented=` (brief),
+ * `?applied=` (plan), `?state=` (patch). A parameter given for a kind that does
+ * not declare it — `?applied=` on patch included — is a 400, never a silently
+ * ignored filter, which would answer with the very list the caller was trying
+ * to narrow.
  */
 const LIST_QUERY_DECLARATIONS: Record<ArtifactKind, readonly string[]> = {
-  brief: ['implemented', 'limit', 'offset'],
-  patch: ['release', 'applied'],
-  plan: ['search', 'applied', 'order', 'limit', 'offset'],
+  brief: ['limit', 'offset'],
+  patch: ['release'],
+  plan: ['search', 'order', 'limit', 'offset'],
 };
+
+/** The header contract of a kind's root kind — the source of its mutable fields and execution state. */
+function artifactHeaderContract(kind: ArtifactKind): HeaderContract {
+  const rootKind = chatArtifact(kind).rootKind;
+  const contract = headerContractOf(rootKind);
+  if (!contract) throw new Error(`root kind '${rootKind}' declares no header contract`);
+  return contract;
+}
+
+/** Every list parameter of a kind: its execution-state field's name first, then {@link LIST_QUERY_DECLARATIONS}. */
+function listQueryDeclarationsOf(kind: ArtifactKind): string[] {
+  const stateField = executionStateFieldOf(artifactHeaderContract(kind));
+  return [...(stateField ? [stateField] : []), ...(LIST_QUERY_DECLARATIONS[kind] ?? [])];
+}
+
+/**
+ * 2.2.47 (brief §1.3, endpoint `GET /api/artifacts/:kind`) — the execution-state
+ * filter: the query parameter named after the contract's execution-state field,
+ * its values that field's domain (`true` / `false` for a boolean domain, spelled
+ * as such in the query). Omitted means "all"; per L4's Optional filters
+ * convention there is no `all` literal — any value outside the domain is a 400.
+ */
+function parseExecutionStateFilter(
+  contract: HeaderContract,
+  query: Record<string, unknown>,
+): HeaderFieldValue | undefined {
+  const field = executionStateFieldOf(contract);
+  if (field === undefined) return undefined;
+  const raw = query[field];
+  if (raw === undefined) return undefined;
+  const values = fieldDomainValues(contract, field) ?? [];
+  const match = values.find((v) => String(v) === raw);
+  if (match === undefined) {
+    throw new DomainError(
+      'VALIDATION',
+      `?${field} must be one of ${values.map((v) => `'${String(v)}'`).join(', ')} (omit for all), got ${JSON.stringify(raw)}`,
+    );
+  }
+  return match;
+}
 
 /** The plan list's two orders (M10): `created` is the default, `updated` the other. */
 const PLAN_LIST_ORDERS = ['created', 'updated'] as const;
@@ -150,7 +233,7 @@ type PlanListOrder = (typeof PLAN_LIST_ORDERS)[number];
  * once (Express hands it over as an array, which no filter of the family reads).
  */
 function assertDeclaredListQuery(kind: ArtifactKind, query: Record<string, unknown>): void {
-  const declared = LIST_QUERY_DECLARATIONS[kind] ?? [];
+  const declared = listQueryDeclarationsOf(kind);
   const undeclared = Object.keys(query).filter((k) => !declared.includes(k));
   if (undeclared.length > 0) {
     throw new DomainError(
@@ -182,31 +265,121 @@ function parsePlanOrder(raw: unknown): PlanListOrder {
 }
 
 /**
- * `?applied=true|false` — the plan/patch execution-flag filter (0.2.14), the
- * same shape as brief's `?implemented=`. Omitting the parameter means "all";
- * per L4's Optional filters convention there is no `any`/`all` literal.
+ * 2.2.47 (M36 `m36l4fam`, `7kzxldee`) — the generic frontmatter guard, read
+ * only from the root kind's header contract; it names no field of any kind.
+ *
+ * Step 1, {@link assertFrontmatterKeysAndValues}, needs no file: a key outside
+ * the contract's mutable fields — a predecessor included, since a predecessor is
+ * never mutable — is `IMMUTABLE_FIELD` with every blocked key named; a value
+ * outside its field's domain is `INVALID_FIELD_VALUE` naming field and value. A
+ * mutable field without a domain accepts any value.
+ *
+ * Step 2, {@link assertFrontmatterCompanions}, runs on the MERGED state: the
+ * file header with every domain field resolved first (its predecessor
+ * included, {@link resolveFieldValue}), the sent keys over it. For each field
+ * declaring a companion, when the write touches the field or its companion:
+ * a merged value requiring the companion with the companion missing, or empty
+ * after `trim`, is `INVALID_FIELD_VALUE`; a companion sent while the merged
+ * value does not require it is `INVALID_FIELD_VALUE` too. So sending the
+ * companion alone passes when the file already carries the requiring value.
  */
-function parseAppliedFilter(raw: unknown): boolean | undefined {
-  if (raw === undefined) return undefined;
-  if (raw === 'true') return true;
-  if (raw === 'false') return false;
-  throw new DomainError('VALIDATION', `?applied must be 'true' or 'false' (omit for all)`);
+export function assertFrontmatterKeysAndValues(contract: HeaderContract, sent: Record<string, unknown>): void {
+  const mutable = new Set(contract.mutable);
+  const blocked = Object.keys(sent).filter((k) => !mutable.has(k));
+  if (blocked.length > 0) {
+    throw new DomainError(
+      'IMMUTABLE_FIELD',
+      `cannot mutate immutable frontmatter keys: ${blocked.join(', ')} (mutable: ${[...mutable].join(', ')})`,
+    );
+  }
+  for (const [field, value] of Object.entries(sent)) {
+    if (!fieldInDomain(contract, field, value)) {
+      const domain = headerFieldContract(contract, field)?.domain;
+      const allowed = domain === 'boolean' ? 'true, false' : (domain ?? []).map((v) => JSON.stringify(v)).join(', ');
+      throw new DomainError(
+        'INVALID_FIELD_VALUE',
+        `invalid value for frontmatter field '${field}': ${JSON.stringify(value)} (allowed: ${allowed})`,
+      );
+    }
+  }
+}
+
+/** Does the write touch a field with a companion, or a companion? Only then does step 2 need the file header. */
+export function frontmatterWriteNeedsCompanionCheck(contract: HeaderContract, sent: Record<string, unknown>): boolean {
+  return Object.keys(sent).some(
+    (k) => headerFieldContract(contract, k)?.companion !== undefined || companionOwnerOf(contract, k) !== undefined,
+  );
+}
+
+export function assertFrontmatterCompanions(
+  contract: HeaderContract,
+  sent: Record<string, unknown>,
+  fileHeader: Readonly<Record<string, unknown>>,
+): void {
+  const has = (o: Readonly<Record<string, unknown>>, k: string) => Object.prototype.hasOwnProperty.call(o, k);
+  const fields = contract.fields ?? {};
+  // The file header with each domain field resolved (predecessor first), the sent keys over it.
+  const resolved: Record<string, unknown> = { ...fileHeader };
+  for (const name of Object.keys(fields)) {
+    if (fields[name]!.domain !== undefined) resolved[name] = resolveFieldValue(contract, name, fileHeader);
+  }
+  const merged: Record<string, unknown> = { ...resolved, ...sent };
+  for (const name of Object.keys(fields)) {
+    const companion = fields[name]!.companion;
+    if (!companion) continue;
+    if (!has(sent, name) && !has(sent, companion.field)) continue;
+    const value = merged[name];
+    if (requiredCompanion(contract, name, value) !== undefined) {
+      const c = merged[companion.field];
+      if (typeof c !== 'string' || c.trim() === '') {
+        throw new DomainError(
+          'INVALID_FIELD_VALUE',
+          `frontmatter field '${name}': ${JSON.stringify(value)} requires a non-empty '${companion.field}'` +
+            (has(sent, companion.field) ? `, got ${JSON.stringify(sent[companion.field])}` : ''),
+        );
+      }
+    } else if (has(sent, companion.field)) {
+      throw new DomainError(
+        'INVALID_FIELD_VALUE',
+        `invalid value for frontmatter field '${companion.field}': ${JSON.stringify(sent[companion.field])} ` +
+          `is allowed only when '${name}' is ${JSON.stringify(companion.at)} (it is ${JSON.stringify(value)})`,
+      );
+    }
+  }
+}
+
+/**
+ * 2.2.47 (M36 `7kzxldee` „Zapis pochodnych”) — the header an accepted write
+ * leaves in the file: the sent keys merged over the file header; for each sent
+ * field with a predecessor, the predecessor derived through the reverse
+ * mapping; for each sent field with a companion, the companion removed when
+ * the value does not require it. Read from the contract alone — no field names.
+ */
+export function mergeFrontmatterWrite(
+  contract: HeaderContract,
+  sent: Record<string, unknown>,
+  fileHeader: Readonly<Record<string, unknown>>,
+): Record<string, unknown> {
+  const next: Record<string, unknown> = { ...fileHeader, ...sent };
+  for (const [field, value] of Object.entries(sent)) {
+    const decl = headerFieldContract(contract, field);
+    if (!decl || decl.domain === undefined || !fieldInDomain(contract, field, value)) continue;
+    const pred = derivedPredecessor(contract, field, value as HeaderFieldValue);
+    if (pred) next[pred.field] = pred.value;
+    if (decl.companion && requiredCompanion(contract, field, value) === undefined) {
+      delete next[decl.companion.field];
+    }
+  }
+  return next;
 }
 
 function buildBriefAdapter(deps: ArtifactsRouterDeps & { brief: BriefService }): ArtifactKindAdapter {
   const { brief: briefs } = deps;
   return {
-    list(query) {
-      let implemented: boolean | undefined;
-      if (query.implemented === undefined) {
-        implemented = undefined;
-      } else if (query.implemented === 'true') {
-        implemented = true;
-      } else if (query.implemented === 'false') {
-        implemented = false;
-      } else {
-        throw new DomainError('VALIDATION', `?implemented must be 'true' or 'false' (omit for all)`);
-      }
+    list(query, executionState) {
+      // `implemented` is boolean, default false, without a predecessor: the
+      // service's `implemented === true` comparison IS the resolved value.
+      const implemented = executionState === undefined ? undefined : executionState === true;
       // Maps listBriefs()'s already-fetched frontmatter/hash directly — no
       // second frontmatter-indexer lookup or file_version query per row.
       // The ORDER is the owning module's (M21, release axis); this endpoint
@@ -280,14 +453,16 @@ function buildBriefAdapter(deps: ArtifactsRouterDeps & { brief: BriefService }):
 function buildPatchAdapter(deps: ArtifactsRouterDeps & { patch: PatchService }): ArtifactKindAdapter {
   const { patch: patches } = deps;
   return {
-    list(query) {
+    list(query, executionState) {
       // 2.1.121 (M23 `m23akc01`): `?release=` replaces `?brief=`.
       const release = typeof query.release === 'string' ? query.release : undefined;
-      const applied = parseAppliedFilter(query.applied);
+      // 2.2.47 (brief §1.3): `?state=` — compared by the service with the
+      // RESOLVED `state` (predecessor `applied` included); `?applied=` is gone.
+      const state = executionState as PatchState | undefined;
       // Maps listPatches()'s already-fetched frontmatter/hash directly — no
       // second frontmatter-indexer lookup or file_version query per row.
       return {
-        rows: patches.listPatches({ release, applied }).map((item) => ({
+        rows: patches.listPatches({ release, state }).map((item) => ({
           path: item.path,
           frontmatter: item.frontmatter,
           hash: item.hash,
@@ -310,11 +485,11 @@ function buildPatchAdapter(deps: ArtifactsRouterDeps & { patch: PatchService }):
       const p = await patches.updateContent({ path, content, expectedHash });
       return { path: p.path, frontmatter: p.frontmatter, hash: p.hash };
     },
-    async updateFrontmatter(path, frontmatter) {
-      if (typeof frontmatter.applied !== 'boolean') {
-        throw new DomainError('VALIDATION', 'applied must be a boolean');
-      }
-      const p = await patches.updateFrontmatter({ path, applied: frontmatter.applied });
+    // 2.2.47 (M36 `0wsf113n`): the route's ONLY header write — read, validation, derived
+    // `applied`, `rejected_reason` removal and write in the service's per-path
+    // `KeyedQueue`, the lock every other write of the patch file takes.
+    async writeHeader(path, prepare) {
+      const p = await patches.writeHeader({ path, prepare, changedBy: 'user' });
       return { path: p.path, frontmatter: p.frontmatter, hash: p.hash };
     },
     async pinTitle(path) {
@@ -334,9 +509,11 @@ function buildPlanAdapter(deps: ArtifactsRouterDeps & { plan: PlanService }): Ar
    */
   const address = (path: string) => plans.assertAddressedPlan(path);
   return {
-    list(query) {
+    list(query, executionState) {
       const search = typeof query.search === 'string' ? query.search : undefined;
-      const applied = parseAppliedFilter(query.applied);
+      // `applied` is boolean, default false, without a predecessor: the
+      // service's `applied === true` comparison IS the resolved value.
+      const applied = executionState === undefined ? undefined : executionState === true;
       const order = parsePlanOrder(query.order);
       /*
        * 2.1.27 (M10 `m10api00`, `list_plans` rest: direct) — this route IS the
@@ -676,7 +853,13 @@ export function artifactsRouter(deps: ArtifactsRouterDeps): Router {
       const kind = req.params.kind as ArtifactKind;
       const query = req.query as Record<string, unknown>;
       assertDeclaredListQuery(kind, query);
-      const { rows, total } = adapters[kind].list(query);
+      const contract = artifactHeaderContract(kind);
+      const executionState = parseExecutionStateFilter(contract, query);
+      const result = adapters[kind].list(query, executionState);
+      // 2.2.47 (brief §1.3, DTO `ArtifactListItem`): `frontmatter` carries the
+      // RESOLVED execution state — the file and its `hash` stay as they are.
+      const rows = result.rows.map((row) => ({ ...row, frontmatter: withResolvedExecutionState(contract, row.frontmatter) }));
+      const { total } = result;
       res.json(total === undefined ? { data: rows } : { data: rows, total });
     } catch (err) {
       next(err);
@@ -755,23 +938,39 @@ export function artifactsRouter(deps: ArtifactsRouterDeps): Router {
       // 2.2.8 (M36 `m36l4fam`, brief §6): the mutable fields come from the
       // root-kind declaration of the subject — `headerContractOf` of the
       // subject's root kind (plans: title, applied; briefs: implemented;
-      // patches: applied) — never from an artifact registry. The route knows no
-      // field names: adding a field to the kind's contract does not touch it.
+      // patches: state, rejected_reason) — never from an artifact registry. The
+      // route knows no field names: adding a field to the kind's contract does
+      // not touch it. 2.2.47 (M36 `7kzxldee`): the guard validates values and the
+      // companion rule too (see {@link assertFrontmatterKeysAndValues}).
+      // 2.2.47 (M36 `0wsf113n`): read, the merged-state companion check, the
+      // derived predecessor, the companion removal and the write are one
+      // critical section under the kind's per-path lock when the kind offers
+      // `writeHeader` (patch); plan and brief, which declare neither
+      // predecessor nor companion, merge under their own per-path lock.
       // The version axis is that same declaration's (`inVersionAxis: false`):
       // the version write compares bodies only, so a header-only write adds no
       // version (M36 `w0gma02l`).
       const rootKind = chatArtifact(kind).rootKind;
       const contract = headerContractOf(rootKind);
       if (!contract) throw new Error(`root kind '${rootKind}' declares no header contract`);
-      const mutable = new Set(contract.mutable);
-      const invalid = Object.keys(frontmatter).filter((k) => !mutable.has(k));
-      if (invalid.length > 0) {
-        throw new DomainError(
-          'IMMUTABLE_FIELD',
-          `cannot mutate immutable frontmatter keys: ${invalid.join(', ')} (mutable: ${[...mutable].join(', ')})`,
-        );
+      assertFrontmatterKeysAndValues(contract, frontmatter);
+      const adapter = adapters[kind];
+      if (adapter.writeHeader) {
+        const out = await adapter.writeHeader(path, (fileHeader) => {
+          if (frontmatterWriteNeedsCompanionCheck(contract, frontmatter)) {
+            assertFrontmatterCompanions(contract, frontmatter, fileHeader);
+          }
+          return mergeFrontmatterWrite(contract, frontmatter, fileHeader);
+        });
+        res.json({ data: out });
+        return;
       }
-      const out = await adapters[kind].updateFrontmatter(path, frontmatter);
+      if (frontmatterWriteNeedsCompanionCheck(contract, frontmatter)) {
+        const current = (await adapters[kind].get(path, { full: true })) as ArtifactResponse;
+        assertFrontmatterCompanions(contract, frontmatter, current.frontmatter ?? {});
+      }
+      if (!adapter.updateFrontmatter) throw new Error(`artifact kind '${kind}' has no header write`);
+      const out = await adapter.updateFrontmatter(path, frontmatter);
       res.json({ data: out });
     } catch (err) {
       next(err);
@@ -823,7 +1022,15 @@ export function artifactsRouter(deps: ArtifactsRouterDeps): Router {
       // call; they now all use `GET .../threads` (which pages properly), so
       // merging it meant a second chat_thread scan per detail fetch whose
       // result nothing read — and one silently capped at the default limit.
-      res.json({ data: await adapters[kind].get(path, parseDetailProjection(req.query as Record<string, unknown>)) });
+      const detail = await adapters[kind].get(path, parseDetailProjection(req.query as Record<string, unknown>));
+      // 2.2.47 (brief §1.3): both projections carry the RESOLVED execution
+      // state in `frontmatter`; the file and its `hash` are untouched.
+      const fm = (detail as { frontmatter?: unknown }).frontmatter;
+      const data =
+        fm && typeof fm === 'object' && !Array.isArray(fm)
+          ? { ...detail, frontmatter: withResolvedExecutionState(artifactHeaderContract(kind), fm as Record<string, unknown>) }
+          : detail;
+      res.json({ data });
     } catch (err) {
       next(err);
     }

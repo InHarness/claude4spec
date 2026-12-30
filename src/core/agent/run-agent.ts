@@ -311,8 +311,9 @@ export async function runAgent(params: AgentParams): Promise<AgentResult> {
     attachedKind = 'plan';
   } else if (patchAttachPath !== undefined) {
     // Ta sama generyczna trasa dowiazania; dla `kind=patch` (binding anchor)
-    // serwer zaklada NOWY watek `patch` z `patch_path`. Patch `applied: true`
-    // nie jest odrzucany — trasa tego nie sprawdza i CLI tez nie.
+    // serwer zaklada NOWY watek `patch` z `patch_path`. Patch w stanie `applied`
+    // albo `rejected` nie jest odrzucany — trasa stanu nie sprawdza i CLI tez nie
+    // (2.2.47); co agent z takim patchem robi, mowi blok `<current_patch>`.
     threadId = await postAttach('patch', `${apiBase}${patchAttachPath}`);
     attachedKind = 'patch';
   } else if (params.consultation) {

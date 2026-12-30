@@ -182,8 +182,9 @@ describe('POST /api/releases with a running workflow run (M17 1gm93tt7)', () => 
 /**
  * M17 (endpoint `post-api-releases`): a release is created only on request — by
  * a human through the interface or REST, or through the MCP tool — never by an
- * automatic trigger. Outside the service itself, the only production callers
- * of `createRelease(` are the REST route and the MCP `release_create` tool.
+ * automatic trigger. 2.2.47 (M17 `xy3wxevh`): `createRelease(` is a step of
+ * the one release sequence `releaseCreateOperation(`, whose only production
+ * callers are the REST route and the MCP `release_create` tool.
  */
 describe('createRelease has no automatic triggers', () => {
   const serverDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -201,11 +202,15 @@ describe('createRelease has no automatic triggers', () => {
     source.replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|[^:])\/\/.*$/gm, '$1');
 
   it('[ac:ac-brak-auto-triggerow-dla-createrelease-d] no auto-triggers for createRelease — a release is only manual, through MCP/REST/UI; a grep of the code finds no other callers', () => {
-    const callers = productionSources(serverDir)
-      .filter((file) => /\.createRelease\(/.test(withoutComments(fs.readFileSync(file, 'utf8'))))
-      .map((file) => path.relative(serverDir, file).split(path.sep).join('/'))
-      .sort();
+    const callersOf = (pattern: RegExp): string[] =>
+      productionSources(serverDir)
+        .filter((file) => pattern.test(withoutComments(fs.readFileSync(file, 'utf8'))))
+        .map((file) => path.relative(serverDir, file).split(path.sep).join('/'))
+        .sort();
 
-    expect(callers).toEqual(['mcp/release-tools/index.ts', 'routes/releases.ts']);
+    // `createRelease()` is called only by the release sequence of the service…
+    expect(callersOf(/\.createRelease\(/)).toEqual(['services/release.ts']);
+    // …and the sequence only by the channels.
+    expect(callersOf(/\.releaseCreateOperation\(/)).toEqual(['mcp/release-tools/index.ts', 'routes/releases.ts']);
   });
 });

@@ -64,38 +64,18 @@ export function releasesRouter(
         throw new DomainError('VALIDATION', 'acknowledgedRunId must be a string');
       }
       const acknowledgedRunId = rawAcknowledgedRunId as string | undefined;
-      // 2.1.47 (M17 g4rsukyw): the release mutex covers the transaction AND the
-      // commit-on-release — a creation waits while a shadow acceptance (or
-      // another creation) holds it. 2.1.121 (M17 1gm93tt7): a workflow run
-      // `running` in the repository refuses 409 RELEASE_WORKFLOW_RUNNING first,
-      // before the mutex — 2.1.139: unless the body acknowledges exactly that run.
-      await releases.assertNoWorkflowRunning(acknowledgedRunId);
-      const created = await releases.withReleaseMutex(async () => {
-        const release = releases.createRelease(
-          { name: body.name ?? '', description: body.description ?? '' },
-          'user',
-        );
-        ws?.broadcast({ kind: 'release:created', releaseId: release.id, name: release.name });
-        // M28: best-effort git commit AFTER the release is persisted. Non-fatal —
-        // gitSync rides this synchronous response and never blocks release
-        // creation. 2.1.14 (M17 hybasevj): `null` when the `commitOnRelease` gate
-        // did not let it through (no detected repository, detached/unborn HEAD
-        // — 2.1.111: no config switch gates it); the UI reacts only to
-        // `status: 'error'`. 2.1.131 (M28 33dtpmme): the commit lands on the
-        // current HEAD, so `gitSync` carries `status`, `sha`, `branch` (plus
-        // `message`/`recovery` on failure) — no `switched`. The metadata file
-        // was written by `createRelease` above whatever the repository state.
-        const gitSync = gitService ? await gitService.commitOnRelease(release) : null;
-        return { ...release, gitSync };
-      });
-      // 2.1.55 (M17 w6cocvik, M28 sw1u84nn): best-effort push of the branch the
-      // release commit landed on — after the commit released the repository
-      // lock (and outside the release mutex: a slow remote never holds up the
-      // next release). Its own field, separate from the commit's `gitSync`;
-      // `null` when the push gate did not let it through. A failed push never
-      // fails the release.
-      const gitPush = gitService ? await gitService.pushOnRelease(created.gitSync) : null;
-      const answer: CreateReleaseResponse = { ...created, gitPush };
+      // 2.2.47 (M17 xy3wxevh): the one release sequence of every channel —
+      // refusal while a run holds the loop lock (2.1.139: lifted only by the
+      // consent of this channel), mutex, createRelease, broadcast, commit,
+      // mutex released, push, answer with `gitSync` and `gitPush`.
+      const answer: CreateReleaseResponse = await releases.releaseCreateOperation(
+        { name: body.name ?? '', description: body.description ?? '', acknowledgedRunId },
+        'user',
+        {
+          gitService: gitService ?? null,
+          broadcast: (release) => ws?.broadcast({ kind: 'release:created', releaseId: release.id, name: release.name }),
+        },
+      );
       res.status(201).json(answer);
     } catch (err) {
       next(err);

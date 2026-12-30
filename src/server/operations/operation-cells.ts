@@ -140,6 +140,8 @@ export const OPERATION_CELLS: Readonly<Record<string, OperationCell>> = {
   list_patches: cell('patches', 'read', [], 'spawn_child_turn'),
   create_patch: cell('patches', 'write', [target('specProject', 'patches', 'write')]),
   mark_patch_applied: cell('patches', 'write'),
+  // 2.2.47 (spec-operation `mark-patch-rejected`).
+  mark_patch_rejected: cell('patches', 'write'),
 
   // ── plans ───────────────────────────────────────────────────────────────
   get_plan: cell('plans', 'read'),
@@ -168,6 +170,8 @@ export const OPERATION_CELLS: Readonly<Record<string, OperationCell>> = {
   // ── commands ────────────────────────────────────────────────────────────
   list_commands: cell('commands', 'read'),
   run_command: cell('commands', 'dispatch'),
+  /** 2.2.47 (record `get-command-output`): the companion read of `run_command`'s retained output. */
+  get_command_output: cell('commands', 'read', [], 'run_command'),
 
   // ── releases ────────────────────────────────────────────────────────────
   release_list: cell('releases', 'read'),

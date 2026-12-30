@@ -19,6 +19,7 @@ import type {
   ArtifactWriteResponse,
   PatchKind,
 } from '../../shared/entities.js';
+import { PATCH_STATES, type PatchState } from '../../shared/root-kinds.js';
 import { handle, apiFetch } from './api-core.js';
 import { encodeArtifactPath, stem } from './artifact-path.js';
 
@@ -43,8 +44,14 @@ export interface PatchListItemView {
   title: string;
   releaseRef: string | undefined;
   patchKind: PatchKind;
-  /** 0.2.14: replaced `status: awaiting | completed`. Absent frontmatter key = `false`. */
-  applied: boolean;
+  /**
+   * 2.2.47 (M23 `m23fmt01`): replaced the boolean `applied`. The server sends
+   * `frontmatter.state` already RESOLVED by the kind's contract (predecessor
+   * `applied`, default `pending`, a dead `status` key ignored).
+   */
+  state: PatchState;
+  /** `frontmatter.rejected_reason` — present only under `state: rejected`. */
+  rejectedReason?: string;
   createdAt: string;
   createdBy: string;
   lastModified: string;
@@ -62,6 +69,20 @@ export interface PatchDetailResponse extends PatchArtifactView {
 }
 
 const VALID_PATCH_KINDS: ReadonlySet<string> = new Set(['drift', 'missing', 'incorrect', 'clarification']);
+const VALID_PATCH_STATES: ReadonlySet<string> = new Set(PATCH_STATES);
+
+/**
+ * 2.2.47 (M23 `m23fmt01`, `lusu09tw`) — the ONE client-side resolver of a
+ * patch's state, used by the list view here and by the patch page. The server
+ * returns `frontmatter.state` already RESOLVED by the kind's contract
+ * (predecessor `applied`, default `pending`; a dead `status` key ignored); a
+ * value outside the domain — which the server never sends — reads as the
+ * default, `pending`.
+ */
+export function patchStateOf(frontmatter: Record<string, unknown> | null | undefined): PatchState {
+  const raw = frontmatter?.state;
+  return typeof raw === 'string' && VALID_PATCH_STATES.has(raw) ? (raw as PatchState) : 'pending';
+}
 
 function deriveTitle(path: string, frontmatter: Record<string, unknown>, body: string): string {
   const h1 = body.match(/^#\s+(.+)$/m);
@@ -75,17 +96,20 @@ function toPatchListItemView(item: ArtifactListItem): PatchListItemView {
     title?: unknown;
     release?: unknown;
     patch_kind?: unknown;
-    applied?: unknown;
+    state?: unknown;
+    rejected_reason?: unknown;
     created_at?: unknown;
     created_by?: unknown;
   };
   const createdAt = fm.created_at instanceof Date ? fm.created_at.toISOString() : String(fm.created_at ?? '');
+  const state = patchStateOf(item.frontmatter);
   return {
     path: item.path,
     title: typeof fm.title === 'string' && fm.title.length > 0 ? fm.title : stem(item.path),
     releaseRef: typeof fm.release === 'string' && fm.release.length > 0 ? fm.release : undefined,
     patchKind: VALID_PATCH_KINDS.has(String(fm.patch_kind)) ? (fm.patch_kind as PatchKind) : 'clarification',
-    applied: fm.applied === true,
+    state,
+    ...(state === 'rejected' ? { rejectedReason: typeof fm.rejected_reason === 'string' ? fm.rejected_reason : '' } : {}),
     createdAt,
     createdBy: String(fm.created_by ?? ''),
     lastModified: item.updatedAt ?? createdAt,
@@ -97,11 +121,13 @@ export function toPatchArtifactView(data: ArtifactResponse): PatchArtifactView {
 }
 
 export const patchesApi = {
-  async list(opts: { release?: string; applied?: boolean } = {}): Promise<PatchListItemView[]> {
+  async list(opts: { release?: string; state?: PatchState } = {}): Promise<PatchListItemView[]> {
     const qs = new URLSearchParams();
     // 2.1.121 (M23 `m23akc01`): `?release=` replaces `?brief=`.
     if (opts.release !== undefined) qs.set('release', opts.release);
-    if (opts.applied !== undefined) qs.set('applied', String(opts.applied));
+    // 2.2.47: `?state=` replaces `?applied=` (now a 400 on patch); the server
+    // compares it with the RESOLVED state.
+    if (opts.state !== undefined) qs.set('state', opts.state);
     const url = qs.toString() ? `/api/artifacts/patch?${qs.toString()}` : '/api/artifacts/patch';
     const env = await handle<Envelope<ArtifactListItem[]>>(await apiFetch(url));
     return env.data.map(toPatchListItemView);
@@ -137,6 +163,13 @@ export const patchesApi = {
     return env.data;
   },
 
+  /**
+   * 2.2.47 (M23 `m23api01`, dto `artifact-frontmatter-update-request`) — the
+   * patch's mutable fields are `state` and `rejected_reason` only:
+   * `{ frontmatter: { state, rejected_reason? } }`, the reason sent only with
+   * `rejected` (the Settings popover, via `useSetPatchState`). `applied` is the
+   * server-written derivative — sending it is a 400 IMMUTABLE_FIELD.
+   */
   async updateFrontmatter(
     patchPath: string,
     frontmatter: Record<string, unknown>,

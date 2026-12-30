@@ -47,7 +47,9 @@ import { workflowRunFileFields, type WorkflowRunFileFieldValue } from './node-ty
 import {
   WORKFLOW_NODE_INSTANCE_STATUSES,
   WORKFLOW_RUNS_KIND,
-  WORKFLOW_RUN_SCHEMA_VERSION,
+  WORKFLOW_RUN_SCHEMA_VERSIONS,
+  isSupportedWorkflowRunSchemaVersion,
+  workflowRunSchemaVersionFor,
   type WorkflowDecision,
   type WorkflowFinding,
   type WorkflowInstancePath,
@@ -74,8 +76,8 @@ export class WorkflowRunFileError extends Error {
 export const WORKFLOW_RUN_UNSUPPORTED = 'WORKFLOW_RUN_UNSUPPORTED';
 
 /**
- * 2.1.129: a run file of another `$schemaVersion` than
- * {@link WORKFLOW_RUN_SCHEMA_VERSION}, or of that version but in the step
+ * 2.1.129: a run file of a `$schemaVersion` outside
+ * {@link WORKFLOW_RUN_SCHEMA_VERSIONS} (2.2.47: `3`, `4`), or of such a version but in the step
  * model's shape (`steps`, no `nodes`) — neither resumed nor read (the start,
  * the resume and the read answer `422 WORKFLOW_RUN_UNSUPPORTED`; the list
  * leaves it out).
@@ -88,7 +90,7 @@ export class WorkflowRunUnsupportedError extends Error {
   ) {
     super(
       reason === undefined
-        ? `${WORKFLOW_RUN_UNSUPPORTED}: the run file has $schemaVersion ${JSON.stringify(version)}; only version ${WORKFLOW_RUN_SCHEMA_VERSION} is supported`
+        ? `${WORKFLOW_RUN_UNSUPPORTED}: the run file has $schemaVersion ${JSON.stringify(version)}; only versions ${WORKFLOW_RUN_SCHEMA_VERSIONS.join(', ')} are supported`
         : `${WORKFLOW_RUN_UNSUPPORTED}: the run file of $schemaVersion ${JSON.stringify(version)} ${reason}`,
     );
     this.name = 'WorkflowRunUnsupportedError';
@@ -305,7 +307,9 @@ function toJson(f: WorkflowRunFile): Record<string, unknown> {
   const nodes: Record<string, unknown> = {};
   for (const [p, n] of Object.entries(f.nodes)) nodes[p] = instanceJson(n);
   return {
-    $schemaVersion: f.$schemaVersion,
+    // 2.2.47 (M66 `vhzwphy5`, coupling M66 → M26): every write stamps the version derived from the
+    // content — `4` iff the frozen command set carries `params`, otherwise `3`.
+    $schemaVersion: workflowRunSchemaVersionFor(f.settings),
     id: f.id,
     workflowProject: f.workflowProject,
     // 2.1.129 (M66 `vhzwphy5`): the release whose marker holds the description, or a draft's copy.
@@ -392,7 +396,9 @@ export function parseWorkflowRunFile(text: string): WorkflowRunFile {
 /** Validates an already-parsed value as a run file. */
 export function toWorkflowRunFile(raw: unknown): WorkflowRunFile {
   const r = obj(raw, '$');
-  if (r.$schemaVersion !== WORKFLOW_RUN_SCHEMA_VERSION) throw new WorkflowRunUnsupportedError(r.$schemaVersion);
+  // 2.2.47 (M66 `vhzwphy5`): the reader accepts `3` and `4`.
+  if (!isSupportedWorkflowRunSchemaVersion(r.$schemaVersion)) throw new WorkflowRunUnsupportedError(r.$schemaVersion);
+  const version = r.$schemaVersion;
   // 2.1.129 (M66 `vhzwphy5`): a version-3 file of the step model is not this shape.
   if (r.steps !== undefined) throw new WorkflowRunUnsupportedError(r.$schemaVersion, 'carries `steps` (the step model); the engine reads only the graph state `cursor` + `nodes`');
   if (r.nodes === undefined || r.nodes === null) {
@@ -414,7 +420,7 @@ export function toWorkflowRunFile(raw: unknown): WorkflowRunFile {
     nodes[p] = instance(n, at);
   }
   return {
-    $schemaVersion: WORKFLOW_RUN_SCHEMA_VERSION,
+    $schemaVersion: version,
     id: str(r.id, 'id'),
     workflowProject: str(r.workflowProject, 'workflowProject'),
     ...source,
@@ -554,7 +560,8 @@ export function newWorkflowRunFile(args: {
 }): WorkflowRunFile {
   workflowRunRelPath(args.id);
   return {
-    $schemaVersion: WORKFLOW_RUN_SCHEMA_VERSION,
+    // 2.2.47 (M66 `vhzwphy5`): `4` iff the frozen command set carries `params`.
+    $schemaVersion: workflowRunSchemaVersionFor(args.settings),
     id: args.id,
     workflowProject: args.workflowProject,
     ...(args.source && 'draft' in args.source

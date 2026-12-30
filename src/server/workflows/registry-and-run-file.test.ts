@@ -38,6 +38,15 @@ import { nextWorkflowRunId } from './start.js';
 import { WORKFLOW_NODE_TYPES, workflowRunFileFields } from './node-types.js';
 
 describe('run file (M66 vhzwphy5)', () => {
+  const baseArgs = () => ({
+    id: 'plan-a',
+    workflowProject: 'demo-flow',
+    source: { release: '1.0.0', releaseSha: 'marker' },
+    input: { kind: 'plan', projectId: 'app-spec', path: 'plan-a.md' },
+    createdBy: 'user',
+    baseSha: 'abc',
+    now: new Date('2026-12-02T10:00:00Z'),
+  });
   const base = () =>
     newWorkflowRunFile({
       id: 'plan-a',
@@ -104,6 +113,24 @@ describe('run file (M66 vhzwphy5)', () => {
     const { nodes: _nodes, ...withoutNodes } = raw;
     expect(() => parseWorkflowRunFile(JSON.stringify(withoutNodes))).toThrow(WorkflowRunUnsupportedError);
     expect(() => parseWorkflowRunFile(JSON.stringify({ ...raw, $schemaVersion: 2 }))).toThrow(/WORKFLOW_RUN_UNSUPPORTED/);
+  });
+
+  it('[section:vhzwphy5] [ac:ac-plik-przebiegu-ktorego-zestaw-komend] the version follows the content: 4 iff settings.commands carries params; the reader takes 3 and 4 only', () => {
+    const params = [{ name: 'files', description: 'test files', required: false, multiple: true }];
+    const commands = [{ id: 'test-files', kind: 'check', run: 'pnpm vitest run {{files}}', timeoutSeconds: 600, params }];
+    const v4 = newWorkflowRunFile({ ...baseArgs(), settings: { commands } });
+    expect(v4.$schemaVersion).toBe(4);
+    const text = serializeWorkflowRunFile(v4);
+    expect(JSON.parse(text)).toMatchObject({ $schemaVersion: 4, settings: { commands } });
+    expect(parseWorkflowRunFile(text)).toMatchObject({ $schemaVersion: 4, settings: { commands } });
+    // Every write stamps the derived version: dropping the params writes 3.
+    expect(JSON.parse(serializeWorkflowRunFile({ ...v4, settings: { commands: [{ ...commands[0], params: [] }] } })).$schemaVersion).toBe(3);
+    expect(base().$schemaVersion).toBe(3);
+    const raw = JSON.parse(serializeWorkflowRunFile(base()));
+    expect(parseWorkflowRunFile(JSON.stringify({ ...raw, $schemaVersion: 3 })).$schemaVersion).toBe(3);
+    for (const version of [2, 5, '4']) {
+      expect(() => parseWorkflowRunFile(JSON.stringify({ ...raw, $schemaVersion: version }))).toThrow(/WORKFLOW_RUN_UNSUPPORTED.*3, 4/);
+    }
   });
 
   it('[section:vhzwphy5] refuses an instance of an unknown status and a key or an `at` that is not an instance path', () => {

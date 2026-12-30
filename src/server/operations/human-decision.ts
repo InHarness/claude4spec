@@ -22,7 +22,10 @@
  * is folding that patch in, not someone else's work; the patch thread's agent
  * sets it whether the thread was opened from the UI button, by a turn command
  * in a terminal or by the bubble dispatcher, and the user still unsets it in
- * the UI. Nor deleting a page or an entity — they come back through
+ * the UI. Nor `mark_patch_rejected` (2.2.47, M23 `z0xgexf6`) — for the same
+ * reason: it declares the patch thread's own judgement that its patch
+ * contradicts the specification and will not be folded in, and the user still
+ * reverts a rejection in the UI. Nor deleting a page or an entity — they come back through
  * versions and releases, and the plan ordering them is already a human's
  * decision.
  *

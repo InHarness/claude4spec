@@ -14,7 +14,8 @@ import { CONTEXT_TYPE_REGISTRY } from './context-types/registry.js';
 import type { AgentTurnDeps, AgentTurnInput } from '../routes/agent-turn.js';
 import { DomainError } from './tags.js';
 import { accessDenied } from '../access/access-denied.js';
-import { AgentTurnError } from '../../shared/agent-turn.js';
+import { AgentTurnError, BACKGROUND_HOLD_CAP_MS, IDLE_TIMEOUT_MS, TURN_TIMEOUT_MS } from '../../shared/agent-turn.js';
+import { BACKGROUND_WAKEUP_GRACE_MS } from '@inharness-ai/agent-adapters/claude-code';
 import { abortChildTurns } from '../routes/agent-turn.js';
 import { DEFAULT_MODEL } from '../../core/agent/models.js';
 import { reasoningToArchitectureConfig } from '../routes/reasoning.js';
@@ -124,7 +125,7 @@ describe('TransagentDispatcher — one delegation path (2.1.193)', () => {
   const toolFor = (
     callerThreadId: string,
     extra: { crossProjectTransagent?: boolean } = {},
-    dispatcherOpts: { callerPlanMode?: boolean } = {},
+    dispatcherOpts: { callerPlanMode?: boolean; abortSignal?: AbortSignal } = {},
   ) =>
     buildTransagentToolsServer({ parentThreadId: callerThreadId, dispatcher: makeDispatcher(dispatcherOpts), ...extra }).tools.find(
       (t) => t.name === 'runTransagent',
@@ -133,7 +134,7 @@ describe('TransagentDispatcher — one delegation path (2.1.193)', () => {
   const callTool = async (
     callerThreadId: string,
     args: Record<string, unknown>,
-    dispatcherOpts: { callerPlanMode?: boolean } = {},
+    dispatcherOpts: { callerPlanMode?: boolean; abortSignal?: AbortSignal } = {},
   ) => {
     const res = (await toolFor(callerThreadId, { crossProjectTransagent: true }, dispatcherOpts).handler({ message: 'go', ...args })) as {
       isError?: boolean;
@@ -822,11 +823,53 @@ describe('TransagentDispatcher — one delegation path (2.1.193)', () => {
     expect(caller.deps.pendingInputs.has('q_2')).toBe(false);
   });
 
-  it('[ac:ac-gdy-tura-zlecona-ginie-od-watchdoga-w] [ac:ac-gdy-tura-zlecona-ginie-od-watchdoga-w-2] [ac:ac-banka-milczaca-dluzej-niz-zegar-idle] the delegated turn ended by its idle clock returns isError IDLE_TIMEOUT with the thread id', async () => {
+  it('[ac:ac-banka-milczaca-dluzej-niz-zegar-idle] [section:tr4ndisp] [section:aq7y2c83] the dispatcher hands the delegated turn the 24 h backstop as its turn limit, in the current and in another project, so the delegated turn arms its own idle clock', async () => {
     const callerId = callerThread();
+    await run({ callerThreadId: callerId });
+    await run({ callerThreadId: callerId, project: TARGET_PROJECT });
+    expect(turnInputs).toHaveLength(2);
+    for (const input of turnInputs) {
+      expect(input.timeoutMs).toBe(TURN_TIMEOUT_MS);
+      // The runtime arms `idleTimeoutMs` iff the limit exceeds the idle budget (M05 `cfxw2emz`).
+      expect(input.timeoutMs!).toBeGreaterThan(IDLE_TIMEOUT_MS);
+    }
+    // A continuation gets the same limit.
+    const first = await run({ callerThreadId: callerId });
+    await run({ callerThreadId: callerId, threadId: first.threadId });
+    expect(turnInputs[3]!.timeoutMs).toBe(TURN_TIMEOUT_MS);
+  });
+
+  it('[ac:ac-gdy-tura-zlecona-ginie-od-watchdoga-w] [ac:ac-gdy-tura-zlecona-ginie-od-watchdoga-w-2] [ac:ac-banka-milczaca-dluzej-niz-zegar-idle] [section:tizku246] [section:eexh96s5] the delegated turn ended by its own idle clock returns isError IDLE_TIMEOUT with the thread id; the caller\'s turn goes on', async () => {
+    const callerId = callerThread();
+    const callerAbort = new AbortController();
     failTurn = new AgentTurnError('IDLE_TIMEOUT', 'Agent went idle');
-    const res = await callTool(callerId, {});
+    // The failing delegation runs on the caller's signal, so the check below means something.
+    const res = await callTool(callerId, {}, { abortSignal: callerAbort.signal });
     expect(res).toMatchObject({ isError: true, body: { code: 'IDLE_TIMEOUT', project: CALLER_PROJECT } });
+    expect(typeof res.body.threadId).toBe('string');
+    // The delegated turn died by its own clock: it ran with the 24 h limit, so its idle clock was armed.
+    expect(turnInputs[0]!.timeoutMs).toBe(TURN_TIMEOUT_MS);
+    // The caller's turn goes on: the failure is a tool result, the caller is not aborted,
+    // and the next delegation of the same turn runs (and may continue the same thread).
+    expect(callerAbort.signal.aborted).toBe(false);
+    failTurn = null;
+    const next = await makeDispatcher({ abortSignal: callerAbort.signal }).run({
+      callerThreadId: callerId,
+      message: 'pick it up',
+      threadId: res.body.threadId as string,
+    });
+    expect(next.threadId).toBe(res.body.threadId);
+    expect(callerAbort.signal.aborted).toBe(false);
+  });
+
+  it('[ac:ac-delegacja-trwajaca-dluzej-niz-cap-hol] [section:y3k4hcxg] the delegated turn\'s limit leaves more than the hold cap, so a delegation outliving the cap ends with hold expiry — surfaced to the caller as isError BACKGROUND_HOLD_EXPIRED with the thread id', async () => {
+    const callerId = callerThread();
+    failTurn = new AgentTurnError('BACKGROUND_HOLD_EXPIRED', 'hold expired');
+    const res = await callTool(callerId, {});
+    expect(turnInputs[0]!.timeoutMs).toBe(TURN_TIMEOUT_MS);
+    expect(TURN_TIMEOUT_MS).toBeGreaterThan(BACKGROUND_HOLD_CAP_MS + BACKGROUND_WAKEUP_GRACE_MS);
+    expect(res.isError).toBe(true);
+    expect(res.body.code).toBe('BACKGROUND_HOLD_EXPIRED');
     expect(typeof res.body.threadId).toBe('string');
   });
 

@@ -71,6 +71,11 @@ import { CANCEL_RUN_SUMMARY, GET_RUN_SUMMARY, RUN_ID_INPUT_SCHEMA } from '../run
 import { LIST_RUNS_ERROR_CODES } from '../runs/run-list.js';
 import * as CODE from '../code-root/code-tools-schema.js';
 import * as CODE_WRITE from '../implementations/code-write-schema.js';
+import {
+  GET_COMMAND_OUTPUT_ERROR_CODES,
+  GET_COMMAND_OUTPUT_INPUT_SCHEMA,
+  GET_COMMAND_OUTPUT_SUMMARY,
+} from '../implementations/command-output-schema.js';
 import * as WFD from '../workflow-description/workflow-description-tools-schema.js';
 import { LIST_WORKFLOWS_ERROR_CODES, LIST_WORKFLOWS_SUMMARY } from '../workflows/list-schema.js';
 import { LIST_WORKFLOW_NODE_TYPES_ERROR_CODES, LIST_WORKFLOW_NODE_TYPES_SUMMARY } from '../workflows/node-types-projection-schema.js';
@@ -844,10 +849,15 @@ export function registerCoreOperations(): void {
 
   // ── M23 Patches ───────────────────────────────────────────────────────────
 
+  /**
+   * 2.2.47 (spec-operation `create-patch`, M23 `yp20j51v`): a new patch carries
+   * `state: pending` and the derived `applied: false` in its frontmatter — the
+   * writers (`core/briefs/create-patch.ts`, `services/patch-write.ts`) do it.
+   */
   registerRow({
     name: 'create_patch',
     summary:
-      'File a patch against a release of this specification: which release, what class of deviation, what drifted. Takes the INTENT, not a finished file — the server writes it.',
+      'File a patch against a release of this specification: which release, what class of deviation, what drifted. Takes the INTENT, not a finished file — the server writes it, with `state: pending` and the derived `applied: false`.',
     scope: 'project',
     mediation: 'direct',
     inputSchema: {
@@ -915,6 +925,11 @@ export function registerCoreOperations(): void {
       ...artifactReadContractInput,
     },
     /**
+     * 2.2.47 (spec-operation `get-patch`) — the header's `frontmatter` carries
+     * `patch_kind`, the RESOLVED `state` (the kind contract's resolver),
+     * `rejected_reason` only under `rejected`, and `brief`; `applied` is no
+     * longer part of the declared shape.
+     *
      * 2.2.10 — the `get-patch` record's four codes: PATCH_NOT_FOUND for an
      * unknown path, INVALID_ARGUMENT and CONTENT_CHANGED cited from the artifact
      * read contract (M36 `0htz88vj`, `7ssg1zgg`), PATCH_INVALID_FRONTMATTER for
@@ -939,24 +954,30 @@ export function registerCoreOperations(): void {
 
   /**
    * 2.1.4 — the patch thread's declaration that the patch is folded into the
-   * spec. One-way from the agent channel (`applied: false` is INVALID_ARGUMENT —
-   * reverting is the user's, in the UI) and idempotent (a repeat writes no file
-   * and notifies no client). No concurrency guard: one boolean flipped in one
-   * direction converges to the same value.
+   * spec. 2.2.47 (spec-operation `mark-patch-applied`, M23 `z0xgexf6`): it
+   * writes `state: applied` and the derived `applied: true`; from the agent
+   * channel only `pending → applied` — a patch already `applied` is a repeat
+   * (no file write, no event), a `rejected` one is PATCH_TRANSITION_DENIED, and
+   * `applied: false` stays INVALID_ARGUMENT. The check and the write are one
+   * critical section under the per-path lock shared with the generic
+   * frontmatter route, so a race is decided by the order of the calls. The
+   * answer is `{ path, state }` (breaking: it was `{ path, applied: true }`).
    */
   registerRow({
     name: 'mark_patch_applied',
     summary:
-      'Declare a patch applied to the specification. One-way from the agent channel — `applied: false` is INVALID_ARGUMENT; only the user unsets it. Idempotent: a repeat writes nothing.',
+      'Declare a patch applied to the specification: sets `state: applied`. Only `pending → applied` from the agent channel — a rejected patch is PATCH_TRANSITION_DENIED and `applied: false` is INVALID_ARGUMENT; the user changes the state in the UI. Idempotent: a repeat writes nothing. Returns `{ path, state }`.',
     scope: 'project',
     mediation: 'direct',
     inputSchema: {
       applied: z.boolean().describe('Only true is accepted from the agent channel.'),
       path: z.string().optional().describe('Patch path relative to the patches root (.claude4spec/patches). Required on every external channel; absent from the internal rendering (isolation).'),
     },
-    // 2.1.26 — the `mark-patch-applied` record's three codes; PATCH_INVALID_FRONTMATTER
+    // 2.1.26 — the `mark-patch-applied` record's codes; PATCH_INVALID_FRONTMATTER
     // comes from the shared loader (`getPatch`) on a file that is not a patch.
-    errorCodes: ['PATCH_NOT_FOUND', 'INVALID_ARGUMENT', 'PATCH_INVALID_FRONTMATTER'],
+    // 2.2.47: + PATCH_TRANSITION_DENIED (apply on `rejected`) and
+    // INVALID_FIELD_VALUE (the kind contract's header check of the write).
+    errorCodes: ['PATCH_NOT_FOUND', 'INVALID_ARGUMENT', 'PATCH_INVALID_FRONTMATTER', 'PATCH_TRANSITION_DENIED', 'INVALID_FIELD_VALUE'],
     // 2.1.102 (M36 `m10appl1`) — the record's `efekty` lose `db`: the write
     // touches only the frontmatter, so it adds no row to the patch's version
     // history (the `patches` axis is content-only).
@@ -977,20 +998,68 @@ export function registerCoreOperations(): void {
   });
 
   /**
+   * 2.2.47 (spec-operation `mark-patch-rejected`, M23 `z0xgexf6`) — the patch
+   * thread's declaration that its patch contradicts the specification and will
+   * not be folded in, with a reason. Frontmatter only: `state: rejected`,
+   * `rejected_reason` and the derived `applied: false`; no version-history
+   * entry. From the agent channel only `pending → rejected`: a patch already
+   * `rejected` is a repeat (no write, no event, the earlier reason kept and
+   * returned with `changed: false`), an `applied` one is
+   * PATCH_TRANSITION_DENIED, a reason empty after trim INVALID_ARGUMENT. Check
+   * and write are one critical section under the shared per-path lock.
+   *
+   * NOT tagged `decyzja-czlowieka` (see `human-decision.ts`). No `cli` command:
+   * the rejection is made by the thread that judges the patch. `rest` is the
+   * generic PATCH /api/artifacts/patch/:path/frontmatter.
+   */
+  registerRow({
+    name: 'mark_patch_rejected',
+    summary:
+      'Declare a patch rejected — it contradicts the specification and will not be folded in — with a reason. Only `pending → rejected` from the agent channel; an applied patch is PATCH_TRANSITION_DENIED, an empty reason INVALID_ARGUMENT. Idempotent: a repeat writes nothing and keeps the earlier reason. Returns `{ path, changed }`, with `rejected_reason` when `changed: false`.',
+    scope: 'project',
+    mediation: 'direct',
+    inputSchema: {
+      reason: z
+        .string()
+        .describe('Why the patch will not be folded into the specification — one or two sentences a human can judge. Must not be empty after trimming.'),
+      path: z.string().optional().describe('Patch path relative to the patches root (.claude4spec/patches). Required on every external channel; absent from the internal rendering (isolation).'),
+    },
+    errorCodes: ['PATCH_NOT_FOUND', 'INVALID_ARGUMENT', 'PATCH_INVALID_FRONTMATTER', 'PATCH_TRANSITION_DENIED', 'INVALID_FIELD_VALUE'],
+    sideEffects: ['file', 'ui-notify'],
+    contentInput: 'n/a',
+    idempotent: true,
+    channels: {
+      internal: direct(),
+      // The record's `powody`, verbatim. `rest` is direct, rendered by the
+      // generic PATCH /api/artifacts/patch/:path/frontmatter (`restEndpoints`:
+      // `patch-api-artifacts-kind-path-frontmatter`, no `restVia`).
+      cli: na('jedyny realny wołający stwierdza sprzeczność patcha w wątku, nie w terminalu'),
+      mcp: na('odrzucenie składa wątek, który patch ocenia; kanał `mcp` nie ma wątku zakotwiczonego w patchu'),
+      rest: direct(),
+    },
+    // The record's `internalTools`: `patch-tools-mark-patch-rejected`.
+    renderings: { internal: ['patch-tools.mark_patch_rejected'] },
+  });
+
+  /**
    * 2.1.26 (M23 `m23mcp01`) — `list_patches`, the read family's list position:
    * the project's patch set, optionally narrowed to one release (`release`, a
-   * release name — 2.1.121, was `brief`) or to the applied state (`applied`). Its one
-   * rendering is `transagent-tools · list_patches` (internal), mounted only on a
-   * top-level `chat` thread — the orchestrator plans a patch series from it and
-   * re-checks the flag after every banka. A `patch` thread, closed on one patch,
-   * never has it. `rest` is `GET /api/artifacts/patch` (`?release`, `?applied`);
-   * 2.1.74 — `cli` is `c4s list-patches`, delegating to that route.
+   * release name — 2.1.121, was `brief`) or to one patch state (2.2.47, breaking:
+   * `state` — `pending` | `applied` | `rejected` — replaces `applied`). The filter
+   * compares the state RESOLVED by the kind contract, and the same value stands
+   * in the row; `pending` means only pending, so a rejected patch never returns
+   * to a queue. Its one rendering is `transagent-tools · list_patches`
+   * (internal), mounted only on a top-level `chat` thread — the orchestrator
+   * queues the pending patches of a series from it and re-lists them after
+   * every banka. A `patch` thread, closed on one patch, never has it. `rest` is
+   * `GET /api/artifacts/patch` (`?release`, `?state`); 2.1.74 — `cli` is
+   * `c4s list-patches`, delegating to that route.
    *
    * The order is the domain's (`PatchService.listPatches`: `created_at`
    * ascending, ties by `path`, undated last by `path`); the window is M39's
    * implicit matrix. A release in the filter that does not exist yields an empty
-   * list, not a refusal; an invalid `applied` value is VALIDATION (the REST
-   * query parser — the internal rendering's schema admits a boolean only).
+   * list, not a refusal; a `state` outside the domain is VALIDATION in every
+   * channel.
    *
    * Class `read`, as `list_briefs` / `list_plans`: `chat` admits it, and the
    * operation never mutates.
@@ -998,7 +1067,7 @@ export function registerCoreOperations(): void {
   registerRow({
     name: 'list_patches',
     summary:
-      "The project's patches — path, title, release, kind, applied flag and creation time, never content — optionally narrowed to one release or to the applied state.",
+      "The project's patches — path, title, release, kind, resolved state and creation time, never content — optionally narrowed to one release or to one patch state (`pending`, `applied`, `rejected`); a patch without `state` is read from its older `applied`, else as pending. An invalid state is VALIDATION.",
     scope: 'project',
     mediation: 'direct',
     inputSchema: {
@@ -1006,10 +1075,10 @@ export function registerCoreOperations(): void {
         .string()
         .optional()
         .describe('Release name of this specification. Omit for every release; a name with no release returns an empty list.'),
-      applied: z
-        .boolean()
+      state: z
+        .string()
         .optional()
-        .describe('Narrow to applied (true) or not yet applied (false). Omit for all.'),
+        .describe('Narrow to one state: `pending`, `applied` or `rejected`. Omit for all.'),
       ...paging,
     },
     errorCodes: ['VALIDATION'],
@@ -3093,7 +3162,7 @@ export function registerCoreOperations(): void {
   );
   releaseOp(
     'release_create',
-    'Create a named release: assigns every unreleased entity_version and file_version row to it in one transaction, then commits to git when git sync is on. Always manual.',
+    'Create a named release: assigns every unreleased entity_version and file_version row to it in one transaction, then commits the release to git and pushes the branch of that commit (gitSync, gitPush), in the one release sequence of every channel. Always manual.',
     'write',
     { name: z.string(), description: z.string() },
     ['db', 'file', 'ui-notify'],
@@ -4478,6 +4547,23 @@ function registerCodeWriteOperations(): void {
  *   (content `n/a`), not idempotent, code `COMMAND_NOT_AVAILABLE` for an id
  *   outside the set. A command without a program is a result field
  *   (`exitCode` 127), not a refusal.
+ *   2.2.47 (record `run-command`; M68 `3jem3087`, `0gigzc06`, `ek6cb95o`,
+ *   `nr8w64oi`): input `id` plus optional `args` (values of the command's
+ *   params by name, string | string[]); codes `COMMAND_NOT_AVAILABLE`,
+ *   `INVALID_ARGUMENT` (a value refused before start) and
+ *   `COMMAND_SHELL_UNAVAILABLE` (a command with params without `sh`). The
+ *   result is `{ id, run, exitCode, timedOut, timeoutCause, output,
+ *   truncated, lines, durationMs, passed, executionId }`; `echo-free` has the
+ *   exclusion `run` (`operation-rules.ts`).
+ *   2.2.47: a cut result carries `truncationHint`, the ready `get_command_output` call.
+ * - `get_command_output` (2.2.47, record `get-command-output`) — cell
+ *   `commands:read`, companion of `run_command`: reads the calling thread's
+ *   retained output by `executionId` through the M39 text-read core; effect
+ *   `none`, idempotent, codes `COMMAND_OUTPUT_NOT_AVAILABLE` and
+ *   `INVALID_ARGUMENT`; no version guard (the output is immutable).
+ *   2.2.47 (record `list-commands`): each item of `commands[]` is `{ id, kind,
+ *   run, timeoutSeconds, params[] }`, a param `{ name, description, required,
+ *   default?, multiple?, pattern? }`, `params: []` for a command without.
  * - `get_dependencies` — cell `sources:read`: the units the pinned unit
  *   depends on (the list from the run file), each with title, goal, status
  *   and the commit SHA of a committed unit only (status and SHA from the git
@@ -4523,13 +4609,41 @@ function registerImplementationToolOperations(): void {
     summary: 'Uruchamia jedną komendę projektu z przyznanego zestawu i zwraca jej kod wyjścia oraz wyjście.',
     scope: 'project',
     mediation: 'direct',
-    inputSchema: { id: z.string().describe('Id of a command returned by `list_commands`.') },
-    errorCodes: ['COMMAND_NOT_AVAILABLE'],
+    inputSchema: {
+      id: z.string().describe('Id of a command returned by `list_commands`.'),
+      args: z
+        .record(z.string(), z.union([z.string(), z.array(z.string())]))
+        .optional()
+        .describe(
+          "Values of the command's declared parameters, by parameter name: a string, or a list of strings for a parameter marked `multiple` (an empty list means no value). Omit a parameter to use its default or to leave an optional one out.",
+        ),
+    },
+    errorCodes: ['COMMAND_NOT_AVAILABLE', 'INVALID_ARGUMENT', 'COMMAND_SHELL_UNAVAILABLE'],
     sideEffects: ['file'],
     contentInput: 'n/a',
     idempotent: false,
     channels: COMMANDS,
     renderings: { internal: ['implementation-tools.run_command'] },
+  });
+  // 2.2.47 (record `get-command-output`, M68 `nr8w64oi`): the companion read of run_command's
+  // retained output, windowed by the M39 text-read core; internal only.
+  const COMMAND_OUTPUT_THREAD = 'zachowane wyjście należy do wątku, który uruchomił komendę narzędziem agenta';
+  registerRow({
+    name: 'get_command_output',
+    summary: GET_COMMAND_OUTPUT_SUMMARY,
+    scope: 'project',
+    mediation: 'direct',
+    inputSchema: GET_COMMAND_OUTPUT_INPUT_SCHEMA,
+    errorCodes: [...GET_COMMAND_OUTPUT_ERROR_CODES],
+    sideEffects: ['none'],
+    idempotent: true,
+    channels: {
+      internal: direct(),
+      cli: na(`${COMMAND_OUTPUT_THREAD}, a terminal nie ma wątku`),
+      mcp: na(`${COMMAND_OUTPUT_THREAD}, a zewnętrzny harness nie uruchamia komend tym narzędziem`),
+      rest: na(`${COMMAND_OUTPUT_THREAD}, a interfejs nie ma takiego wyjścia`),
+    },
+    renderings: { internal: ['implementation-tools.get_command_output'] },
   });
   registerRow({
     name: 'get_dependencies',

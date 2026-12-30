@@ -173,6 +173,228 @@ export interface HeaderContract {
    * rather than carrying content (plans, briefs, patches).
    */
   inVersionAxis?: boolean;
+  /**
+   * 2.2.47 (L13 `l13slice0` „Pole zmienne”, brief §1.3) — the optional per-field
+   * contract of the mutable fields, keyed by field name. A mutable field absent
+   * here declares nothing: no domain, so any value is accepted. Every key names a
+   * field of {@link HeaderContract.mutable}. Read by the helpers below
+   * ({@link fieldInDomain}, {@link executionStateFieldOf},
+   * {@link resolveExecutionState}, {@link derivedPredecessor},
+   * {@link requiredCompanion}); the route and the services never repeat them.
+   */
+  fields?: Readonly<Record<string, HeaderFieldContract>>;
+}
+
+/** A value a header field with a domain may carry. */
+export type HeaderFieldValue = string | boolean;
+
+/**
+ * 2.2.47 (L13 `l13slice0`) — the predecessor of a field: an older header field
+ * that carried the same fact before the field existed, with a two-way mapping.
+ * The predecessor is never mutable itself; a write of the field writes it,
+ * derived through {@link HeaderFieldPredecessor.fromField}.
+ */
+export interface HeaderFieldPredecessor {
+  /** The older header key. */
+  field: string;
+  /** Field value → the predecessor value derived from it (the reverse mapping a write uses). */
+  fromField(value: HeaderFieldValue): unknown;
+  /** Predecessor value → the field value; `undefined` for a value the mapping does not know (counts as absent). */
+  toField(value: unknown): HeaderFieldValue | undefined;
+}
+
+/** 2.2.47 (L13 `l13slice0`) — another header field required when the field carries the value `at`. */
+export interface HeaderFieldCompanion {
+  field: string;
+  at: HeaderFieldValue;
+}
+
+/**
+ * 2.2.47 (L13 `l13slice0` „Pole zmienne”) — the properties a mutable field may
+ * declare; each optional. `default` is required with a `domain`;
+ * `executionState`, `predecessor` and `companion` need a domain (and
+ * `executionState` a default). Checked when a contract is built
+ * ({@link defineHeaderContract}).
+ */
+export interface HeaderFieldContract {
+  /** `boolean`, or the list of allowed values. Omitted: any value is accepted. */
+  domain?: 'boolean' | readonly string[];
+  /** The field's value in a file that does not carry it; required with a domain. */
+  default?: HeaderFieldValue;
+  /** The artifact's execution state: at most one per contract. */
+  executionState?: true;
+  predecessor?: HeaderFieldPredecessor;
+  companion?: HeaderFieldCompanion;
+}
+
+/** The declared contract of one header field, if any. */
+export function headerFieldContract(contract: HeaderContract, field: string): HeaderFieldContract | undefined {
+  return contract.fields?.[field];
+}
+
+/**
+ * Is `value` inside the field's domain? A field without a domain (or without a
+ * declaration) accepts any value.
+ */
+export function fieldInDomain(contract: HeaderContract, field: string, value: unknown): boolean {
+  const domain = headerFieldContract(contract, field)?.domain;
+  if (domain === undefined) return true;
+  if (domain === 'boolean') return typeof value === 'boolean';
+  return typeof value === 'string' && domain.includes(value);
+}
+
+/** The values of a field's domain, as a list (`[true, false]` for `boolean`); `undefined` without a domain. */
+export function fieldDomainValues(contract: HeaderContract, field: string): readonly HeaderFieldValue[] | undefined {
+  const domain = headerFieldContract(contract, field)?.domain;
+  if (domain === undefined) return undefined;
+  return domain === 'boolean' ? [true, false] : domain;
+}
+
+/** The name of the field marked as the execution state, if the contract declares one. */
+export function executionStateFieldOf(contract: HeaderContract): string | undefined {
+  const fields = contract.fields;
+  if (!fields) return undefined;
+  return Object.keys(fields).find((name) => fields[name]!.executionState === true);
+}
+
+/**
+ * The resolved value of a field with a domain in a parsed header (brief §1.3,
+ * read resolution order):
+ *  1. a predecessor that disagrees with the value derived from the field wins;
+ *  2. otherwise the field;
+ *  3. otherwise the predecessor, when the field is absent;
+ *  4. otherwise the default.
+ * A field value outside the domain counts as absent; so does a predecessor
+ * value its mapping does not know. `undefined` for a field without a domain.
+ */
+export function resolveFieldValue(
+  contract: HeaderContract,
+  field: string,
+  frontmatter: Readonly<Record<string, unknown>> | null | undefined,
+): HeaderFieldValue | undefined {
+  const decl = headerFieldContract(contract, field);
+  if (!decl || decl.domain === undefined) return undefined;
+  const fm = frontmatter ?? {};
+  const raw = Object.prototype.hasOwnProperty.call(fm, field) ? fm[field] : undefined;
+  const own = raw !== undefined && fieldInDomain(contract, field, raw) ? (raw as HeaderFieldValue) : undefined;
+  const pred = decl.predecessor;
+  if (pred && Object.prototype.hasOwnProperty.call(fm, pred.field)) {
+    const predRaw = fm[pred.field];
+    const fromPred = pred.toField(predRaw);
+    const predKnown = fromPred !== undefined && fieldInDomain(contract, field, fromPred);
+    if (predKnown) {
+      if (own === undefined) return fromPred; // 3.
+      if (pred.fromField(own) !== predRaw) return fromPred; // 1.
+    }
+  }
+  if (own !== undefined) return own; // 2.
+  return decl.default; // 4.
+}
+
+/** The execution state of a header, resolved ({@link resolveFieldValue}); `undefined` when the contract declares none. */
+export function resolveExecutionState(
+  contract: HeaderContract,
+  frontmatter: Readonly<Record<string, unknown>> | null | undefined,
+): { field: string; value: HeaderFieldValue } | undefined {
+  const field = executionStateFieldOf(contract);
+  if (field === undefined) return undefined;
+  return { field, value: resolveFieldValue(contract, field, frontmatter)! };
+}
+
+/**
+ * A copy of the header carrying the resolved execution state under its field's
+ * name — what list and detail return in `frontmatter`. The header itself is
+ * returned untouched when the contract declares no execution state.
+ */
+export function withResolvedExecutionState<T extends Record<string, unknown>>(contract: HeaderContract, frontmatter: T): T {
+  const resolved = resolveExecutionState(contract, frontmatter);
+  if (!resolved) return frontmatter;
+  return { ...frontmatter, [resolved.field]: resolved.value };
+}
+
+/**
+ * The predecessor write that goes with writing `value` to `field`: the
+ * predecessor key and the value derived through the reverse mapping.
+ * `undefined` when the field declares no predecessor.
+ */
+export function derivedPredecessor(
+  contract: HeaderContract,
+  field: string,
+  value: HeaderFieldValue,
+): { field: string; value: unknown } | undefined {
+  const pred = headerFieldContract(contract, field)?.predecessor;
+  if (!pred) return undefined;
+  return { field: pred.field, value: pred.fromField(value) };
+}
+
+/** Every predecessor key the contract declares (none of them is mutable). */
+export function predecessorFieldsOf(contract: HeaderContract): string[] {
+  return Object.values(contract.fields ?? {}).flatMap((d) => (d.predecessor ? [d.predecessor.field] : []));
+}
+
+/** The companion field `field` requires at `value`, if it requires one there. */
+export function requiredCompanion(contract: HeaderContract, field: string, value: unknown): string | undefined {
+  const companion = headerFieldContract(contract, field)?.companion;
+  return companion && companion.at === value ? companion.field : undefined;
+}
+
+/** The field (and the value) whose companion `companionField` is, if any. */
+export function companionOwnerOf(
+  contract: HeaderContract,
+  companionField: string,
+): { field: string; at: HeaderFieldValue } | undefined {
+  const fields = contract.fields ?? {};
+  for (const name of Object.keys(fields)) {
+    const c = fields[name]!.companion;
+    if (c && c.field === companionField) return { field: name, at: c.at };
+  }
+  return undefined;
+}
+
+/**
+ * Builds a header contract, refusing an invalid per-field declaration: a field
+ * contract for a key that is not mutable; a domain without a default or a
+ * default outside the domain; `executionState`, `predecessor` or `companion`
+ * without a domain (and `executionState` without a default); two execution-state
+ * fields; a predecessor that is mutable or immutable; a companion value outside
+ * the domain or a companion that is not mutable.
+ */
+export function defineHeaderContract<C extends HeaderContract>(contract: C): C {
+  const label = contract.type ?? '(untyped)';
+  const fail = (msg: string): never => {
+    throw new Error(`header contract '${label}': ${msg}`);
+  };
+  const fields = contract.fields ?? {};
+  let executionStates = 0;
+  for (const name of Object.keys(fields)) {
+    const d = fields[name]!;
+    if (!contract.mutable.includes(name)) fail(`field '${name}' declares a contract but is not mutable`);
+    if (d.domain !== undefined && d.default === undefined) fail(`field '${name}' has a domain but no default`);
+    if (d.default !== undefined) {
+      if (d.domain === undefined) fail(`field '${name}' has a default but no domain`);
+      if (!fieldInDomain(contract, name, d.default)) fail(`field '${name}': default ${JSON.stringify(d.default)} is outside its domain`);
+    }
+    if (d.executionState === true) {
+      executionStates += 1;
+      if (d.domain === undefined || d.default === undefined) fail(`field '${name}' is the execution state but lacks a domain or a default`);
+    }
+    if (d.predecessor) {
+      if (d.domain === undefined) fail(`field '${name}' has a predecessor but no domain`);
+      const p = d.predecessor.field;
+      if (p === name || contract.mutable.includes(p) || contract.immutable.includes(p)) {
+        fail(`field '${name}': predecessor '${p}' must be neither mutable nor immutable`);
+      }
+    }
+    if (d.companion) {
+      if (d.domain === undefined) fail(`field '${name}' has a companion but no domain`);
+      if (!fieldInDomain(contract, name, d.companion.at)) fail(`field '${name}': companion value ${JSON.stringify(d.companion.at)} is outside its domain`);
+      if (!contract.mutable.includes(d.companion.field) || d.companion.field === name) {
+        fail(`field '${name}': companion '${d.companion.field}' must be another mutable field`);
+      }
+    }
+  }
+  if (executionStates > 1) fail('declares more than one execution-state field');
+  return contract;
 }
 
 /**
@@ -320,28 +542,62 @@ export const BASE_REACTION_ID = 'm02-file-changed';
  */
 export const SIDEBAR_REDUCER_ID = 'm02-sidebar-reducer';
 
-export const PLAN_HEADER: HeaderContract = {
+// 2.2.47 (brief §1.3) — the per-field declarations: plan `title` (no domain)
+// and `applied` (boolean, default false, execution state); brief `implemented`
+// (boolean, default false, execution state); patch `state`
+// (pending|applied|rejected, default pending, execution state, predecessor
+// `applied` with `applied = (state == applied)`, companion `rejected_reason`
+// at `rejected`) and `rejected_reason` (no domain).
+export const PLAN_HEADER: HeaderContract = defineHeaderContract({
   type: 'plan',
   immutable: PLAN_IMMUTABLE_FRONTMATTER_KEYS,
   mutable: ['title', 'applied'],
   // 2.1.102 — `nagłówek w osi wersji: nie`.
   inVersionAxis: false,
-};
-export const BRIEF_HEADER: HeaderContract = {
+  fields: {
+    title: {},
+    applied: { domain: 'boolean', default: false, executionState: true },
+  },
+});
+export const BRIEF_HEADER: HeaderContract = defineHeaderContract({
   type: 'brief',
   immutable: BRIEF_IMMUTABLE_FRONTMATTER_KEYS,
   mutable: ['implemented'],
   // 2.1.102 — `nagłówek w osi wersji: nie`.
   inVersionAxis: false,
-};
-export const PATCH_HEADER: HeaderContract = {
+  fields: {
+    implemented: { domain: 'boolean', default: false, executionState: true },
+  },
+});
+
+/** 2.2.47 — the domain of the patch `state` field. */
+export const PATCH_STATES = ['pending', 'applied', 'rejected'] as const;
+export type PatchState = (typeof PATCH_STATES)[number];
+
+export const PATCH_HEADER: HeaderContract = defineHeaderContract({
   type: 'patch',
   immutable: PATCH_IMMUTABLE_FRONTMATTER_KEYS,
-  // 0.2.14: `status` → `applied` (boolean), the same flag the plan carries.
-  mutable: ['applied'],
+  // 2.2.47: `state` replaces the boolean `applied`, which stays in the file as
+  // its predecessor (derived, never mutable); `rejected_reason` is the
+  // companion of `state: rejected`.
+  mutable: ['state', 'rejected_reason'],
   // 2.1.102 — `nagłówek w osi wersji: nie`.
   inVersionAxis: false,
-};
+  fields: {
+    state: {
+      domain: PATCH_STATES,
+      default: 'pending',
+      executionState: true,
+      predecessor: {
+        field: 'applied',
+        fromField: (state) => state === 'applied',
+        toField: (applied) => (applied === true ? 'applied' : applied === false ? 'pending' : undefined),
+      },
+      companion: { field: 'rejected_reason', at: 'rejected' },
+    },
+    rejected_reason: {},
+  },
+});
 
 /**
  * 2.1.9 (M52 `i5frb6it`) — the change contract of a skill package's `SKILL.md`:
