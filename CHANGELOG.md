@@ -5,11 +5,41 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [2.2.47] - 2026-12-30
+
+Covers 2.2.35–2.2.47: the intermediate versions were never published to npm.
+
+### Breaking
+
+- **A patch has a state instead of the `applied` flag.** `pending`, `applied` or `rejected`. `GET /api/patches` filters by `?state=` (`?applied=` is refused with 400), `c4s list-patches --status` takes `pending|applied|rejected`, and the agent tools return and filter by `state`. The `applied` field can no longer be written directly.
+- **Skills are no longer read from `.claude/skills`**, neither the project's nor the one in the home directory. Skills and writing styles come from projects and plugins. "Save as local skills" and `POST /api/external-skills/local` are gone; the ZIP download and the CLI stay.
+- **Project config version 7.** A config is saved as version 7 only when one of its commands has parameters. Older versions of the app do not load such a project, and a Remote Run of it needs `c4sVersion` 2.2.47 in `.c4s-runner/environment.json`.
+- **Most agent turns have no shell.** Only the main chat keeps `Bash`, outside plan mode and with file access unlocked.
 
 ### Added
 
+- **Project commands take parameters.** A command in `commands` can declare `params` and place them in `run` as `{{name}}`, so an agent can run a single test file without a separate command. Values are checked before the start and inserted as quoted shell words.
+- **Full output of a command.** `run_command` returns a short excerpt, and the agent reads the rest with the new tool `get_command_output`.
+- **Queue of workflow runs.** When another run holds the repository, a new run can wait for its turn: "Queue run" in the UI, `c4s run-workflow --queue`, and always when an agent starts it. A waiting run can be cancelled.
+- **Rejecting a patch.** A patch can be rejected with a reason, by an agent or in the UI. The patch page and the release card show the state and the reason.
+- **Releases by the codebase agent.** The agent of a codebase project can create a release of that project after you agree to it.
 - **Changed files on the GIT page.** The workspace's GIT page lists the uncommitted files of the repository per project, between the repository state and the actions: one collapsible group per project with files, with a „Releases →” link to that project's releases list, then „Outside projects” without a link, and „N more files not shown” when the list is cut at 1000 entries. The list refreshes on `git:status-changed` and when the window regains focus; a failed read shows an error in place of the section while the rest of the page keeps working. New read-only endpoint `GET /api/git/changes` (M28), which takes no repository lock and creates no `index.lock`.
+- Host API 2.6.0: `startSeededThread` accepts an optional `planMode`.
+
+### Changed
+
+- **Creating a release is the same everywhere.** A release made by an agent is now pushed too, like one made in the UI.
+- **Time limits of commands.** The fixed 10-minute cap is gone: a command gets its own `timeoutSeconds`, shortened only when the agent's turn is about to end.
+- `get_code_diff` without `to` compares with the working tree, untracked files included.
+- `@inharness-ai/agent-adapters` 0.21.0.
+
+### Fixed
+
+- Opening a chat thread shows a loading state, and a failed load shows an error with Retry instead of an empty thread or a return to the list.
+- "Fix it with Agent" starts with plan mode off, so the agent can make the repair.
+- The server log no longer prints the full agent configuration of a turn.
+
+[2.2.47]: https://github.com/InHarness/claude4spec/compare/v2.2.34...v2.2.47
 
 ## [2.2.34] - 2026-12-25
 
